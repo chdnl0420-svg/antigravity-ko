@@ -29,6 +29,7 @@ Node.js 가 없어도 돼요. 없으면 Antigravity 에 들어 있는 Node 로 �
   - 생각 강도 항목에 마우스: 그 강도의 성능·비쌈 점수와 단가
   - 성능 = Artificial Analysis 지능 지수, 비쌈 = 지수 측정 비용(출력 토큰 × 출력 단가)을 고를 수 있는 선택지 중 최고값 100으로 환산
   - 수치는 `data/models.json` (2026-11-26 기준)
+- **단계 목록 자동 스크롤**: 펼친 단계 목록(도구 그룹·생각·진행 상황)이 새 단계를 따라 내려가요. 위로 스크롤하면 멈추고, 맨 아래로 내리면 다시 따라가요.
 - **에이전트 한국어 답변 규칙(선택)**: `install-korean-rule.cmd` 를 실행하면 `%USERPROFILE%\.gemini\config\rules\korean.md` 전역 규칙이 추가돼서 에이전트가 항상 한국어로 답해요.
 
 에이전트 답변과 내가 쓴 메시지 본문은 번역하지 않아요(문장이 깨지지 않게). 코드 편집기·터미널·입력창 안의 글자도 그대로 둬요.
@@ -53,6 +54,7 @@ Node.js 가 없어도 돼요. 없으면 Antigravity 에 들어 있는 Node 로 �
 | `patch.js` | app.asar 백업·패치·복원 (외부 패키지 없음) |
 | `src/renderer_translator.js` | 화면 번역 |
 | `src/model_info.js` | 모델 메뉴 가격·성능 표시 |
+| `src/autoscroll.js` | 단계 목록 자동 스크롤 |
 | `src/ko_main.js` | 네이티브 메뉴·대화상자 번역, 미번역 문구 수집 |
 | `data/dict.json`, `data/templates.json` | 번역 사전 (`build_dict.js` 가 생성) |
 | `data/manual.json` | 직접 고친 번역 (자동 번역보다 우선) |

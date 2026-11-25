@@ -89,6 +89,13 @@
     "{0} minutes ago": "{0}분 전",
     "{0} hours ago": "{0}시간 전",
     "{0} days ago": "{0}일 전",
-    "Thought for {0}s": "{0}초 동안 생각함"
+    "Thought for {0}s": "{0}초 동안 생각함",
+    "Exited with code {0}": "종료 코드 {0}",
+    "Exited with code {0}.": "종료 코드 {0}",
+    "Ran {0}": "실행함: {0}",
+    "Ran command: {0}": "명령 실행함: {0}",
+    "Analyzed {0}": "분석함: {0}",
+    "Listed directory {0}": "폴더 목록 확인: {0}",
+    "Created {0}": "{0} 생성함"
   }
 }

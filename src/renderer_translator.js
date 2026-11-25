@@ -31,6 +31,9 @@
       const hit = DICT.get(s);
       if (hit !== undefined) return hit;
       if (s.length > 400 || !/[A-Za-z]/.test(s)) return null;
+      // 경과 시간 "1h 2m 3s" / "4m 23s" / "15s" (숫자만)
+      const dur = /^(?:(\d+)h )?(?:(\d+)m )?(\d+)s$/.exec(s);
+      if (dur) return (dur[1] ? dur[1] + '시간 ' : '') + (dur[2] ? dur[2] + '분 ' : '') + dur[3] + '초';
       if (cache.has(s)) return cache.get(s);
       let out = null;
       for (const t of TPLS) {
@@ -56,7 +59,7 @@
     }
 
     // 코드·입력창, 그리고 에이전트 답변·사용자 메시지 본문(내용물)은 번역하지 않는다.
-    const CONTENT_SEL = '[data-testid="agent-response"],[data-testid="user-message-content"],[data-testid="user-message-bubble"],[data-testid="browser-subagent-thinking"],[data-testid="side-question-followup-thinking"],[data-testid="vcs-commit-message"],[data-testid="automation-instructions-markdown"],[data-testid="pending-user-messages"],[data-testid="queued-messages-card"]';
+    const CONTENT_SEL = '[data-markdown-root],[data-testid="user-message-content"],[data-testid="user-message-bubble"],[data-testid="browser-subagent-thinking"],[data-testid="side-question-followup-thinking"],[data-testid="vcs-commit-message"],[data-testid="automation-instructions-markdown"],[data-testid="pending-user-messages"],[data-testid="queued-messages-card"]';
     const SKIP_SEL = 'script,style,code,pre,textarea,input,kbd,samp,[contenteditable=""],[contenteditable="true"],.monaco-editor,.cm-editor,.xterm,[data-ag-ko-skip],' + CONTENT_SEL;
     function skipped(el) {
       try { return !!(el && el.closest && el.closest(SKIP_SEL)); } catch { return false; }

@@ -29,6 +29,7 @@ Node.js 가 없어도 돼요. 없으면 Antigravity 에 들어 있는 Node 로 �
   - 생각 강도 항목에 마우스: 그 강도의 성능·비쌈 점수와 단가
   - 성능 = Artificial Analysis 지능 지수, 비쌈 = 지수 측정 비용(출력 토큰 × 출력 단가)을 고를 수 있는 선택지 중 최고값 100으로 환산
   - 수치는 `data/models.json` (2026-11-26 기준)
+- **남은 사용량 게이지**: 입력창의 모델 버튼 옆에 현재 모델 그룹의 남은 사용량(주간·5시간 한도 중 더 적은 쪽)을 동그라미 게이지와 %로 보여 줘요. 누르면 그룹별 주간·5시간 한도를 글자와 가로 게이지, 초기화까지 남은 시간으로 보여 줘요. 1분마다 갱신해요.
 - **단계 목록 자동 스크롤**: 펼친 단계 목록(도구 그룹·생각·진행 상황)이 새 단계를 따라 내려가요. 위로 스크롤하면 멈추고, 맨 아래로 내리면 다시 따라가요.
 - **에이전트 전역 규칙(선택)**: `install-rules.cmd` 를 실행하면 `%USERPROFILE%\.gemini\config\rules\` 에 두 규칙이 추가돼요.
   - `korean.md`: 답변·계획·검색어를 항상 한국어로
@@ -57,6 +58,7 @@ Node.js 가 없어도 돼요. 없으면 Antigravity 에 들어 있는 Node 로 �
 | `src/renderer_translator.js` | 화면 번역 |
 | `src/model_info.js` | 모델 메뉴 가격·성능 표시 |
 | `src/autoscroll.js` | 단계 목록 자동 스크롤 |
+| `src/usage_gauge.js` | 남은 사용량 게이지·툴팁 (앱의 로컬 RPC `RetrieveUserQuotaSummary` 사용) |
 | `src/ko_main.js` | 네이티브 메뉴·대화상자 번역, 미번역 문구 수집 |
 | `data/dict.json`, `data/templates.json` | 번역 사전 (`build_dict.js` 가 생성) |
 | `data/manual.json` | 직접 고친 번역 (자동 번역보다 우선) |

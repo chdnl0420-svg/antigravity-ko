@@ -22,7 +22,9 @@
       }
       re += '$';
       const prefix = parts[0], suffix = parts.length > 1 ? parts[parts.length - 1] : '';
-      if (prefix.length + suffix.length < 3) continue; // 너무 일반적인 패턴은 건너뜀
+      // 너무 일반적인 패턴은 건너뜀. 단, 가운데 고정 문구가 길고 뚜렷하면(예: " · Exited with code ") 허용
+      const longestLit = Math.max(...parts.filter((_, i) => i % 2 === 0).map(x => x.trim().length));
+      if (prefix.length + suffix.length < 3 && longestLit < 8) continue;
       TPLS.push({ re: new RegExp(re), order, ko, prefix, suffix });
     }
 
@@ -32,8 +34,8 @@
       if (hit !== undefined) return hit;
       if (s.length > 400 || !/[A-Za-z]/.test(s)) return null;
       // 경과 시간 "1h 2m 3s" / "4m 23s" / "15s" (숫자만)
-      const dur = /^(?:(\d+)h )?(?:(\d+)m )?(\d+)s$/.exec(s);
-      if (dur) return (dur[1] ? dur[1] + '시간 ' : '') + (dur[2] ? dur[2] + '분 ' : '') + dur[3] + '초';
+      const dur = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(s);
+      if (dur && (dur[1] || dur[2] || dur[3])) return [dur[1] && dur[1] + '시간', dur[2] && dur[2] + '분', dur[3] && dur[3] + '초'].filter(Boolean).join(' ');
       if (cache.has(s)) return cache.get(s);
       let out = null;
       for (const t of TPLS) {

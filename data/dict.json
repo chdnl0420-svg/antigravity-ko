@@ -1681,7 +1681,7 @@
  "Quote Selection": "선택 영역 인용",
  "Radar": "레이더",
  "Ran": "실행함",
- "Ran command": "명령을 실행했어요",
+ "Ran command": "명령 실행함",
  "Read": "읽기",
  "Read Browser Page in Browser": "브라우저에서 브라우저 페이지 읽기",
  "Read files": "파일 읽기",
@@ -3640,6 +3640,13 @@
  "Extra High": "매우 높음",
  "Voice Mode": "음성 모드",
  "Expected behavior": "예상 동작",
+ "file": "파일",
+ "files": "파일",
+ "artifact": "아티팩트",
+ "artifacts": "아티팩트",
+ "Explored, ran command": "탐색, 명령 실행",
+ "Explored, ran commands": "탐색, 명령 실행",
+ "Ran commands": "명령 실행함",
  "No automations yet": "아직 자동화가 없어요",
  "Error": "오류"
 }

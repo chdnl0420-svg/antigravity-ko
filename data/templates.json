@@ -644,6 +644,10 @@
   "지원되지 않는 이미지 콘텐츠 유형: {0}"
  ],
  [
+  "Explored {0}, ran commands, edited {1}",
+  "{0} 탐색, 명령 실행, {1} 편집"
+ ],
+ [
   "Failed to fetch image (status {0})",
   "이미지를 가져오지 못했어요 (상태 {0})"
  ],
@@ -662,6 +666,14 @@
  [
   "Where the agent runs, current: {0}",
   "에이전트 실행 위치, 현재: {0}"
+ ],
+ [
+  "Explored {0}, ran command, edited {1}",
+  "{0} 탐색, 명령 실행, {1} 편집"
+ ],
+ [
+  "Explored, ran commands, edited {0}",
+  "탐색, 명령 실행, {0} 편집"
  ],
  [
   "Account this MCP server uses: {0}",
@@ -702,6 +714,10 @@
  [
   "{0}. Starting in local workspace.",
   "{0}. 로컬 워크스페이스에서 시작해요."
+ ],
+ [
+  "Explored, ran command, edited {0}",
+  "탐색, 명령 실행, {0} 편집"
  ],
  [
   "Cannot resolve artifact URI: {0}",
@@ -1140,6 +1156,10 @@
   "{0}. 사이트 정보 보기"
  ],
  [
+  "Explored {0}, ran commands",
+  "{0} 탐색, 명령 실행"
+ ],
+ [
   "Added {0} and installed {1}.",
   "{0}을(를) 추가하고 {1}을(를) 설치했어요."
  ],
@@ -1202,6 +1222,10 @@
  [
   "Couldn't {0} conversation",
   "대화를 {0}하지 못했어요"
+ ],
+ [
+  "Explored {0}, ran command",
+  "{0} 탐색, 명령 실행"
  ],
  [
   "Bounding box on page {0}",
@@ -1278,6 +1302,10 @@
  [
   "Downloads, {0}% complete",
   "다운로드 {0}% 완료"
+ ],
+ [
+  "Ran commands, edited {0}",
+  "명령 실행, {0} 편집"
  ],
  [
   "Adding plugins from {0}",
@@ -1392,6 +1420,14 @@
   "브라우저에 '{0}' 입력 중"
  ],
  [
+  "Ran command, edited {0}",
+  "명령 실행, {0} 편집"
+ ],
+ [
+  "{0} · Exited with code {1}",
+  "{0} · 종료 코드 {1}"
+ ],
+ [
   "Amended commit on {0}.",
   "{0}의 커밋을 수정했어요."
  ],
@@ -1496,6 +1532,10 @@
   "브라우저에 '{0}' 입력함"
  ],
  [
+  "· Exited with code {0}",
+  "· 종료 코드 {0}"
+ ],
+ [
   "All changes since {0}",
   "{0} 이후 모든 변경 사항"
  ],
@@ -1582,6 +1622,10 @@
  [
   "{0} is not a function",
   "{0}은(는) 함수가 아니에요"
+ ],
+ [
+  "Explored {0}, edited {1}",
+  "{0} 탐색, {1} 편집"
  ],
  [
   "Add shortcut for {0}",
@@ -1690,6 +1734,10 @@
  [
   "Exited with code {0}",
   "종료 코드 {0}"
+ ],
+ [
+  "Explored, edited {0}",
+  "탐색, {0} 편집"
  ],
  [
   "Agent finished: {0}",
@@ -2488,6 +2536,10 @@
   "{0}시간 전"
  ],
  [
+  "Messaging {0}",
+  "{0}에 메시지 보내는 중"
+ ],
+ [
   "Aux pane {0}",
   "보조 창 {0}"
  ],
@@ -2618,6 +2670,10 @@
  [
   "Analyzed {0}",
   "분석함: {0}"
+ ],
+ [
+  "Messaged {0}",
+  "{0}에 메시지 보냄"
  ],
  [
   "Back to {0}",

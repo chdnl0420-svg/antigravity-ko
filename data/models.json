@@ -1,0 +1,33 @@
+{
+  "updated": "2026-11-26",
+  "sources": {
+    "price": "Gemini: aistudio.google.com/docs/pricing, Claude: Anthropic API 가격표, GPT-OSS: Vertex AI 참고값(집계 사이트)",
+    "score": "Artificial Analysis Intelligence Index (artificialanalysis.ai, 모델별 페이지). tok = 지수 측정에 쓴 출력 토큰(백만)"
+  },
+  "families": [
+    { "key": "Gemini 4 Neon", "price": { "in": 3, "out": 15 },
+      "offered": ["low", "medium", "high", "xhigh"],
+      "efforts": { "low": { "score": 44, "tok": 28.3 }, "medium": { "score": 55, "tok": 62.9 }, "high": { "score": 60, "tok": 123 }, "xhigh": { "score": 62, "tok": 283 } } },
+    { "key": "Gemini 4 Carbon", "price": { "in": 2, "out": 10, "until": "2026-12-01", "next": { "in": 4, "out": 20 } },
+      "offered": ["low", "medium", "high"],
+      "efforts": { "low": { "score": 54, "tok": 83.9 }, "medium": { "score": 58, "tok": 124 }, "high": { "score": 60, "tok": 205 } } },
+    { "key": "Gemini 4 Argon", "price": { "in": 2, "out": 10, "until": "2026-12-01", "next": { "in": 4, "out": 20 } },
+      "offered": ["low", "medium", "high"],
+      "efforts": { "medium": { "score": 48, "tok": 81.7 }, "high": { "score": 51, "tok": 113 } } },
+    { "key": "Gemini 4 Hydrogen", "price": { "in": 1.5, "out": 7.5 },
+      "offered": ["low", "medium", "high", "xhigh"],
+      "efforts": { "low": { "score": 27, "tok": 20.3 }, "medium": { "score": 41, "tok": 54.4 }, "high": { "score": 51, "tok": 110 }, "xhigh": { "score": 54, "tok": 304 } } },
+    { "key": "Gemini 3.8 Flash", "price": { "in": 0.75, "out": 3.75, "until": "2027-01-01", "next": { "in": 1.5, "out": 7.5 } },
+      "offered": ["low", "medium", "high"],
+      "efforts": { "low": { "score": 22 }, "medium": { "score": 30, "tok": 83.9 }, "high": { "score": 31, "tok": 126 } } },
+    { "key": "Claude Opus 5.5", "price": { "in": 4, "out": 20 },
+      "offered": ["low", "medium", "high"],
+      "efforts": { "low": { "score": 35, "tok": 21.1 }, "medium": { "score": 48, "tok": 42.5 }, "high": { "score": 52, "tok": 56.1 }, "xhigh": { "score": 58, "tok": 101 }, "max": { "score": 59, "tok": 218 } } },
+    { "key": "Claude Sonnet 5.5", "price": { "in": 2, "out": 10 },
+      "offered": ["low", "medium", "high"],
+      "efforts": { "low": { "score": 26, "tok": 21.3 }, "medium": { "score": 31, "tok": 29.4 }, "high": { "score": 41, "tok": 54.7 }, "xhigh": { "score": 50, "tok": 111 }, "max": { "score": 55, "tok": 335 } } },
+    { "key": "GPT-OSS 120B", "price": { "in": 0.09, "out": 0.36 }, "note": "단가는 Vertex AI 기준 참고값이에요. 점수는 High 기준이에요.",
+      "offered": ["medium"],
+      "efforts": { "high": { "score": 4, "tok": 72.4 } } }
+  ]
+}

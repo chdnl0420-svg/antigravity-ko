@@ -1,0 +1,3058 @@
+[
+ [
+  "When toggled on, {0} will use your AI credits to fulfill model requests once you're out of model quota. {1} will always use your model quota first before using AI credits.",
+  "켜면 모델 할당량을 모두 사용한 뒤에 {0}이(가) AI 크레딧으로 모델 요청을 처리해요. {1}은(는) 항상 모델 할당량을 먼저 사용한 뒤 AI 크레딧을 사용해요."
+ ],
+ [
+  "Browser tools run on {0}, the SSH host this window is connected to, and Chrome there isn't accepting remote debugging. Complete these steps on {1}, not on this computer:",
+  "브라우저 도구는 이 창이 연결된 SSH 호스트 {0}에서 실행되는데, 그곳의 Chrome이 원격 디버깅을 허용하지 않아요. 이 컴퓨터가 아니라 {1}에서 다음 단계를 완료하세요:"
+ ],
+ [
+  "You have {0} conversations in progress. Updating will interrupt them, and they will automatically resume once the update completes.",
+  "진행 중인 대화가 {0}개 있어요. 업데이트하면 대화가 중단되지만 업데이트가 끝나면 자동으로 다시 시작돼요."
+ ],
+ [
+  "Agents created by this {0} run in a dedicated {1} with its own permissions. You can change the permissions in the {2} settings page.",
+  "이 {0}에서 만든 에이전트는 자체 권한을 가진 전용 {1}에서 실행돼요. {2} 설정 페이지에서 권한을 변경할 수 있어요."
+ ],
+ [
+  "Exceeded the rules token budget. Full rule content ({0} tokens) was replaced with a lightweight file-path pointer in context.",
+  "규칙 토큰 예산을 초과했어요. 전체 규칙 내용({0}개 토큰)이 컨텍스트에서 간단한 파일 경로 포인터로 대체되었어요."
+ ],
+ [
+  "A variant declares \"{0}\" but the base config does not define it, so the variant is ignored. Add it to the base config.",
+  "변형이 \"{0}\"을(를) 선언했지만 기본 구성에 정의되어 있지 않아 변형이 무시돼요. 기본 구성에 추가하세요."
+ ],
+ [
+  "All tools in this MCP server ({0} tokens) exceeded the customization budget and were excluded from context.",
+  "이 MCP 서버의 모든 도구({0}개 토큰)가 사용자 지정 예산을 초과해 컨텍스트에서 제외되었어요."
+ ],
+ [
+  "You have {0} conversations in progress. Updating will cancel them and you'll need to manually restart them.",
+  "진행 중인 대화가 {0}개 있어요. 업데이트하면 대화가 취소되며 직접 다시 시작해야 해요."
+ ],
+ [
+  "No server is listening on port {0} inside the remote workspace. Start it, or ask the agent to, then retry.",
+  "원격 워크스페이스 내부의 {0} 포트에서 수신 대기 중인 서버가 없어요. 서버를 시작하거나 에이전트에게 요청한 뒤 다시 시도하세요."
+ ],
+ [
+  "{0} {1} in this MCP server ({2} tokens) exceeded the customization budget and were excluded from context.",
+  "이 MCP 서버의 {0} {1}({2}개 토큰)이(가) 사용자 지정 예산을 초과해 컨텍스트에서 제외되었어요."
+ ],
+ [
+  "Resume the conversation to start its workspace again, then start the server on port {0} and retry.",
+  "대화를 재개해 워크스페이스를 다시 시작한 다음, 포트 {0}에서 서버를 시작하고 다시 시도하세요."
+ ],
+ [
+  "These plugins in {0} may have looser code review. Review their contents before adding the bundle.",
+  "{0}의 이 플러그인들은 코드 검토가 느슨할 수 있어요. 번들을 추가하기 전에 내용을 검토하세요."
+ ],
+ [
+  "This plugin in {0} may have looser code review. Review its contents before adding the bundle.",
+  "{0}의 이 플러그인은 코드 검토가 느슨할 수 있어요. 번들을 추가하기 전에 내용을 검토하세요."
+ ],
+ [
+  "{0} {1} exceeded the rules budget and {2} demoted from full inline content to a file-path pointer.",
+  "{0} {1}이(가) 규칙 예산을 초과해 {2} 전체 인라인 콘텐츠에서 파일 경로 포인터로 강등되었어요."
+ ],
+ [
+  "Invalid mermaid header: \"{0}\". Expected \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\", etc.",
+  "잘못된 mermaid 헤더: \"{0}\". \"graph TD\", \"flowchart LR\", \"stateDiagram-v2\" 등이 필요해요."
+ ],
+ [
+  "You need {0} AI Credits to send messages. To continue using {1} now, purchase more AI Credits.",
+  "메시지를 보내려면 AI 크레딧 {0}개가 필요해요. 지금 {1}을(를) 계속 사용하려면 AI 크레딧을 더 구매하세요."
+ ],
+ [
+  "MCP server {0} requires authentication: sign in to \"{1}\" in the Accounts section of plugin \"{2}\"",
+  "MCP 서버 {0}에 인증이 필요해요: 플러그인 \"{2}\"의 계정 섹션에서 \"{1}\"에 로그인하세요"
+ ],
+ [
+  "When toggled on, {0} collects usage data to help Google enhance performance and features.",
+  "켜면 {0}이(가) Google의 성능과 기능 개선을 돕기 위해 사용 데이터를 수집해요."
+ ],
+ [
+  "{0} that may offload routine steps to Hydrogen. Same {1}-level quality, fewer tokens used.",
+  "반복적인 단계를 Hydrogen 에 맡길 수 있는 {0}이에요. {1} 수준의 품질 그대로 토큰은 더 적게 써요."
+ ],
+ [
+  "File exceeds the {0}MB display limit ({1}MB), so it can't be opened or downloaded here.",
+  "파일이 {0}MB 표시 제한({1}MB)을 초과해 여기서 열거나 다운로드할 수 없어요."
+ ],
+ [
+  "There was an error determining the code changes that this undo action will make: {0}",
+  "이 실행 취소가 만들 코드 변경 사항을 확인하는 중 오류가 발생했어요: {0}"
+ ],
+ [
+  "{0} folders in this project could not be loaded because their locations are invalid.",
+  "위치가 잘못되어 이 프로젝트의 폴더 {0}개를 불러올 수 없어요."
+ ],
+ [
+  "Exceeded the customization token budget ({0} tokens) and was excluded from context.",
+  "사용자 지정 토큰 예산({0}개)을 초과해 컨텍스트에서 제외되었어요."
+ ],
+ [
+  "Your quota for {0} has been reached. Switch to another available model to continue.",
+  "{0}의 할당량에 도달했어요. 계속하려면 사용 가능한 다른 모델로 전환하세요."
+ ],
+ [
+  "Your quota for {0} will reset on {1}. Switch to another available model to continue.",
+  "{0}의 할당량이 {1}에 초기화돼요. 계속하려면 사용 가능한 다른 모델로 전환하세요."
+ ],
+ [
+  "Microphone access for {0} was denied. Quit and reopen the app to be asked again.",
+  "{0}의 마이크 접근이 거부되었어요. 앱을 종료한 뒤 다시 열면 다시 요청해요."
+ ],
+ [
+  "No visible messages in last {0} steps. Activate Load older messages to continue.",
+  "최근 {0}단계에 표시되는 메시지가 없어요. 이전 메시지 불러오기를 실행해 계속하세요."
+ ],
+ [
+  "Recording shortcut for {0}. Press keys to bind, Enter to save, Escape to cancel.",
+  "{0} 단축키 기록 중. 키를 눌러 지정하고, Enter로 저장하고, Escape로 취소하세요."
+ ],
+ [
+  "Credentials expire in {0}. Refresh credentials to keep this automation running",
+  "자격 증명이 {0} 후 만료돼요. 이 자동화를 계속 실행하려면 자격 증명을 새로 고치세요"
+ ],
+ [
+  "The {0} MCP server requires configuration parameters before it can be started.",
+  "{0} MCP 서버는 시작하기 전에 구성 매개변수가 필요해요."
+ ],
+ [
+  "{0}, all already installed. Adding the bundle installs plugins it gains later.",
+  "{0}, 모두 이미 설치됨. 번들을 추가하면 이후 추가되는 플러그인도 설치돼요."
+ ],
+ [
+  "{0}. Disabling or removing the bundle applies only to the ones it installed.",
+  "{0}. 번들을 사용 중지하거나 제거하면 번들이 설치한 항목에만 적용돼요."
+ ],
+ [
+  "Can\\u2019t create this path \\u2014 \\u201c{0}\\u201d is a file, not a folder.",
+  "이 경로를 만들 수 없어요 — “{0}”은(는) 폴더가 아니라 파일이에요."
+ ],
+ [
+  "Check if there is a typo in {0}, or open the page in your external browser.",
+  "{0}에 오타가 없는지 확인하거나 외부 브라우저에서 페이지를 여세요."
+ ],
+ [
+  "The selected {0} can't be found. Pick another {1} from the {2} selector to send.",
+  "선택한 {0}을(를) 찾을 수 없어요. 보내려면 {2} 선택기에서 다른 {1}을(를) 고르세요."
+ ],
+ [
+  "Receive product updates, tips, and promotions from Google {0} via email.",
+  "Google {0}의 제품 업데이트, 팁, 프로모션을 이메일로 받아요."
+ ],
+ [
+  "{0} is no longer available. Runs will fail until you pick another model.",
+  "{0}을(를) 더 이상 사용할 수 없어요. 다른 모델을 선택하기 전까지 실행이 실패해요."
+ ],
+ [
+  "Compare responses from {0} models side-by-side to find the best result.",
+  "{0}개 모델의 응답을 나란히 비교해 최상의 결과를 찾으세요."
+ ],
+ [
+  "The folder \\u201c{0}\\u201d does not exist. Would you like to create it?",
+  "폴더 “{0}”이(가) 없어요. 만들까요?"
+ ],
+ [
+  "{0} {1} in {2} exceeded the customization budget and {3} excluded from context.",
+  "{2}의 {0} {1}이(가) 사용자 지정 예산을 초과해 {3} 컨텍스트에서 제외되었어요."
+ ],
+ [
+  "You have used some of your weekly limit, it will fully refresh in {0}.",
+  "주간 한도를 일부 사용했어요. {0} 후에 완전히 초기화돼요."
+ ],
+ [
+  "You have used some of your 5-hour limit, it will fully refresh in {0}.",
+  "5시간 한도를 일부 사용했어요. {0} 후에 완전히 초기화돼요."
+ ],
+ [
+  "All {0} will be revoked. The plugin will ask before doing this again.",
+  "모든 {0}이(가) 취소돼요. 플러그인이 이 작업을 하기 전에 다시 물어봐요."
+ ],
+ [
+  "Automatically create a new {0} workspace when the conversation starts",
+  "대화가 시작될 때 새 {0} 워크스페이스 자동 생성"
+ ],
+ [
+  "Failed to load text layer for page {0}: Text layer data unavailable",
+  "{0}페이지의 텍스트 레이어를 불러오지 못했어요: 텍스트 레이어 데이터를 사용할 수 없어요"
+ ],
+ [
+  "A project's private resources must all belong to one owner ({0}).",
+  "프로젝트의 비공개 리소스는 모두 한 소유자({0})에게 속해야 해요."
+ ],
+ [
+  "Agent settings and permissions for conversations outside of {0}.",
+  "{0} 외부 대화의 에이전트 설정 및 권한이에요."
+ ],
+ [
+  "{0} {1} the terminal sandbox, which isn't available on this host.",
+  "{0} {1} 터미널 샌드박스는 이 호스트에서 사용할 수 없어요."
+ ],
+ [
+  "You're signing in on {0}. Your sign-in stays on that machine.",
+  "{0}에서 로그인하는 중이에요. 로그인 정보는 해당 컴퓨터에 보관돼요."
+ ],
+ [
+  "Connect an account for {0} so the agent can run automations.",
+  "에이전트가 자동화를 실행할 수 있도록 {0} 계정을 연결하세요."
+ ],
+ [
+  "Detected on the page: {0} compatible editor(s) with version {1}",
+  "페이지에서 감지됨: 버전 {1}의 호환 편집기 {0}개"
+ ],
+ [
+  "\"{0}\" cannot be combined{1} because no event type supports both",
+  "\"{0}\"은(는){1} 함께 사용할 수 없어요. 둘 다 지원하는 이벤트 유형이 없어요"
+ ],
+ [
+  "Failed to load text layer for page {0}: Invalid page number",
+  "{0}페이지의 텍스트 레이어를 불러오지 못했어요: 잘못된 페이지 번호"
+ ],
+ [
+  "Selected event types ({0}) share no compatible target field",
+  "선택한 이벤트 유형({0})은(는) 호환되는 대상 필드를 공유하지 않아요"
+ ],
+ [
+  "{0} file uploads are not currently supported in remote mode",
+  "원격 모드에서는 {0} 파일 업로드가 아직 지원되지 않아요"
+ ],
+ [
+  "MCP server \"{0}\" does not have a supported configuration.",
+  "MCP 서버 \"{0}\"에 지원되는 구성이 없어요."
+ ],
+ [
+  "MCP server \"{0}\" does not have any installation commands.",
+  "MCP 서버 \"{0}\"에 설치 명령이 없어요."
+ ],
+ [
+  "\"{0}\" cannot be combined with \"{1}\" alone (only applies to {2})",
+  "\"{0}\"은(는) \"{1}\"만으로는 함께 사용할 수 없어요 ({2}에만 적용)"
+ ],
+ [
+  "Cannot add folder: \"{0}\" is not a valid folder location.",
+  "폴더를 추가할 수 없어요: \"{0}\"은(는) 올바른 폴더 위치가 아니에요."
+ ],
+ [
+  "Environment paused. Click to resume it and load the {0}.",
+  "환경이 일시 중지되었어요. 클릭해서 다시 시작하고 {0}을(를) 불러오세요."
+ ],
+ [
+  "On top of those defaults, {0} requests the access below.",
+  "이 기본값 외에 {0}이(가) 아래 접근 권한을 요청해요."
+ ],
+ [
+  "Sign-ins to {0} are kept in the cloud with your account.",
+  "{0} 로그인 정보는 계정과 함께 클라우드에 보관돼요."
+ ],
+ [
+  "Dropped {0} bytes of terminal input after {1} failed sends",
+  "전송 {1}회 실패 후 터미널 입력 {0}바이트를 버렸어요"
+ ],
+ [
+  "{0}. Adding the bundle installs plugins it gains later.",
+  "{0}. 번들을 추가하면 이후 추가되는 플러그인도 설치돼요."
+ ],
+ [
+  "MCP server \"{0}\" does not have a remote configuration.",
+  "MCP 서버 \"{0}\"에 원격 구성이 없어요."
+ ],
+ [
+  "This window's agents, files, and terminals are on {0}.",
+  "이 창의 에이전트, 파일, 터미널은 {0}에 있어요."
+ ],
+ [
+  "An embedded page on this page wants to connect to {0}",
+  "이 페이지의 포함된 페이지가 {0}에 연결하려고 해요"
+ ],
+ [
+  "Low contrast ratio ({0}:1). Text may be hard to read.",
+  "대비율이 낮아요 ({0}:1). 텍스트를 읽기 어려울 수 있어요."
+ ],
+ [
+  "OAuth sign-in URL is not available for provider: {0}",
+  "공급자 {0}의 OAuth 로그인 URL을 사용할 수 없어요"
+ ],
+ [
+  "No installation command found for MCP server \"{0}\".",
+  "MCP 서버 \"{0}\"의 설치 명령을 찾을 수 없어요."
+ ],
+ [
+  "This {0} overrides your global permission settings.",
+  "이 {0}은(는) 전역 권한 설정을 재정의해요."
+ ],
+ [
+  "{0}\\u2026 Text truncated, use headings to navigate.",
+  "{0}… 텍스트가 잘렸어요. 제목을 사용해 이동하세요."
+ ],
+ [
+  "Blocked popup navigation to unapproved domain: {0}",
+  "승인되지 않은 도메인으로의 팝업 이동이 차단되었어요: {0}"
+ ],
+ [
+  "Conflicts with your configured Ask permission: {0}",
+  "구성한 질문 권한과 충돌: {0}"
+ ],
+ [
+  "Inherits your Global Permissions when working {0}.",
+  "{0}에서 작업할 때 전역 권한을 상속해요."
+ ],
+ [
+  "Waiting for command completion (up to {0} seconds)",
+  "명령이 완료되기를 기다리는 중(최대 {0}초)"
+ ],
+ [
+  "Failed to save project Google3 configuration: {0}",
+  "프로젝트 Google3 구성을 저장하지 못했어요: {0}"
+ ],
+ [
+  "WebSocket connection to {0} closed before opening",
+  "{0}에 대한 WebSocket 연결이 열리기 전에 닫혔어요"
+ ],
+ [
+  "Added MCP server \"{0}\", but it failed to start: {1}",
+  "MCP 서버 \"{0}\"을(를) 추가했지만 시작하지 못했어요: {1}"
+ ],
+ [
+  "Proceed with implementation plan and {0} comment{1}",
+  "구현 계획 진행 및 댓글 {0}개{1}"
+ ],
+ [
+  "{0}\\u2019s server IP address could not be found.",
+  "{0}의 서버 IP 주소를 찾을 수 없어요."
+ ],
+ [
+  "Agent permissions preset selector, current: {0}",
+  "에이전트 권한 사전 설정 선택기, 현재: {0}"
+ ],
+ [
+  "Are you sure you want to delete the hook \"{0}\"?",
+  "훅 \"{0}\"을(를) 삭제할까요?"
+ ],
+ [
+  "Content is {0} bytes, exceeds limit of 10485760",
+  "콘텐츠가 {0}바이트로 10485760바이트 제한을 초과해요."
+ ],
+ [
+  "Failed to establish WebSocket connection to {0}",
+  "{0}에 WebSocket 연결을 설정하지 못했어요"
+ ],
+ [
+  "No messages in last {0} steps \\u2014 load older",
+  "최근 {0}단계에 메시지 없음 — 이전 항목 불러오기"
+ ],
+ [
+  "Terminal process {0} exited with non-zero code {1}",
+  "터미널 프로세스 {0}이(가) 0이 아닌 코드 {1}(으)로 종료되었어요"
+ ],
+ [
+  "Your plan's baseline quota will refresh on {0}.",
+  "요금제의 기본 할당량이 {0}에 새로 고쳐져요."
+ ],
+ [
+  "{0} is currently unable to handle this request.",
+  "{0}이(가) 현재 이 요청을 처리할 수 없어요."
+ ],
+ [
+  "{0} needs you to sign in before it can be used.",
+  "{0}을(를) 사용하려면 먼저 로그인해야 해요."
+ ],
+ [
+  "No messages in last {0} steps \\u00b7 Load more",
+  "최근 {0}단계에 메시지 없음 · 더 불러오기"
+ ],
+ [
+  "Opens the New Conversation screen for this {0}",
+  "이 {0}의 새 대화 화면을 열어요"
+ ],
+ [
+  "Project {0} has {1} unparseable resource URI(s): {2}",
+  "프로젝트 {0}에 구문 분석할 수 없는 리소스 URI가 {1}개 있어요: {2}"
+ ],
+ [
+  "WebSocket connection closed unexpectedly ({0})",
+  "WebSocket 연결이 예기치 않게 닫혔어요({0})"
+ ],
+ [
+  "WebSocket connection to {0} timed out after {1}ms",
+  "{0}에 대한 WebSocket 연결이 {1}ms 후 시간 초과되었어요"
+ ],
+ [
+  "{0} is no longer available. Runs use {1} instead.",
+  "{0}을(를) 더 이상 사용할 수 없어요. 실행 시 {1}을(를) 대신 사용해요."
+ ],
+ [
+  "Cancel Questionnaire and Stop the Agent ({0})",
+  "설문 취소 및 에이전트 중지 ({0})"
+ ],
+ [
+  "Conflicts with \"{0}\" (press Enter to replace)",
+  "\"{0}\"와(과) 충돌 (Enter를 눌러 바꾸기)"
+ ],
+ [
+  "Could not apply the selected permissions: {0}",
+  "선택한 권한을 적용할 수 없어요: {0}"
+ ],
+ [
+  "Failed to save cloud permission settings: {0}",
+  "클라우드 권한 설정을 저장하지 못했어요: {0}"
+ ],
+ [
+  "Failed to save media artifact (attempt {0}/3)",
+  "미디어 아티팩트를 저장하지 못했어요 (시도 {0}/3)"
+ ],
+ [
+  "Manage {0} {1}, agent settings, and permissions.",
+  "{0} {1}, 에이전트 설정, 권한을 관리해요."
+ ],
+ [
+  "An embedded page at {0} wants to connect to {1}",
+  "{0}의 포함된 페이지가 {1}에 연결하려고 해요"
+ ],
+ [
+  "Failed to compress image to fit within {0}MB",
+  "{0}MB 이내로 이미지를 압축하지 못했어요"
+ ],
+ [
+  "Filter does not apply to {0} (supported on {1})",
+  "필터는 {0}에 적용되지 않아요 ({1}에서 지원)"
+ ],
+ [
+  "GitHub token validation failed (status {0}).",
+  "GitHub 토큰 검증에 실패했어요 (상태 {0})."
+ ],
+ [
+  "Sorry, this account is ineligible to use {0}",
+  "죄송해요, 이 계정은 {0}을(를) 사용할 수 없어요"
+ ],
+ [
+  "Cannot add folder with unparseable URI: {0}",
+  "구문 분석할 수 없는 URI의 폴더는 추가할 수 없어요: {0}"
+ ],
+ [
+  "Welcome back, {0}. Where should we pick up?",
+  "다시 오셨네요, {0}님. 어디서부터 이어 갈까요?"
+ ],
+ [
+  "\"{0}\" cannot be combined{1} (only applies to {2})",
+  "\"{0}\"은(는){1} 함께 사용할 수 없어요 ({2}에만 적용)"
+ ],
+ [
+  "Blocked external popup navigation to \"{0}\"",
+  "\"{0}\"(으)로의 외부 팝업 이동이 차단되었어요"
+ ],
+ [
+  "Retrying transcription (attempt {0})\\u2026",
+  "음성 변환을 다시 시도하는 중 (시도 {0})…"
+ ],
+ [
+  "Settings for conversations outside of {0}.",
+  "{0} 외부 대화의 설정이에요."
+ ],
+ [
+  "Sort and filter conversations ({0} active)",
+  "대화 정렬 및 필터({0}개 활성)"
+ ],
+ [
+  "Failed to load annotations for page {0}: {1}",
+  "{0}페이지의 주석을 불러오지 못했어요: {1}"
+ ],
+ [
+  "Failed to submit feedback to Listnr: {0} {1}",
+  "Listnr에 피드백을 제출하지 못했어요: {0} {1}"
+ ],
+ [
+  "Microphone access for {0} wasn't allowed.",
+  "{0}의 마이크 접근이 허용되지 않았어요."
+ ],
+ [
+  "No messages in last {0} steps, load older",
+  "최근 {0}단계에 메시지 없음, 이전 항목 불러오기"
+ ],
+ [
+  "Failed to load text layer for page {0}: {1}",
+  "{0}페이지의 텍스트 레이어를 불러오지 못했어요: {1}"
+ ],
+ [
+  "MCP server \"{0}\" not found in the store.",
+  "스토어에서 MCP 서버 \"{0}\"을(를) 찾을 수 없어요."
+ ],
+ [
+  "Relaunch {0} to finish Screen Recording.",
+  "화면 녹화를 완료하려면 {0}을(를) 다시 실행하세요."
+ ],
+ [
+  "Runs even when your computer is off. {0}",
+  "컴퓨터가 꺼져 있어도 실행돼요. {0}"
+ ],
+ [
+  "The preview did not respond on port {0}.",
+  "미리보기가 포트 {0}에서 응답하지 않았어요."
+ ],
+ [
+  "{0} On empty prompt, sends next in queue",
+  "{0} 빈 프롬프트에서 대기열의 다음 항목 전송"
+ ],
+ [
+  "{0} is {1} bytes, exceeds limit of 10485760",
+  "{0}이(가) {1}바이트로 10485760바이트 제한을 초과해요"
+ ],
+ [
+  "\"{0}\" does not apply to {1} (supported on {2})",
+  "\"{0}\"은(는) {1}에 적용되지 않아요 ({2}에서 지원)"
+ ],
+ [
+  "Failed to fetch directory contents: {0}",
+  "디렉터리 내용을 가져오지 못했어요: {0}"
+ ],
+ [
+  "Failed to save project permissions: {0}",
+  "프로젝트 권한을 저장하지 못했어요: {0}"
+ ],
+ [
+  "Please fill in all required fields: {0}",
+  "필수 항목을 모두 입력하세요: {0}"
+ ],
+ [
+  "The browser blocked the download of {0}",
+  "브라우저가 {0} 다운로드를 차단했어요"
+ ],
+ [
+  "No more older messages, showing {0} of {1}",
+  "더 이전 메시지가 없어요. {1}개 중 {0}개 표시 중"
+ ],
+ [
+  "Failed to fetch media for revert: {0} {1}",
+  "되돌리기용 미디어를 가져오지 못했어요: {0} {1}"
+ ],
+ [
+  "Install folder \"{0}\" is already in use",
+  "설치 폴더 \"{0}\"은(는) 이미 사용 중이에요"
+ ],
+ [
+  "MCP server {0} requires authentication",
+  "MCP 서버 {0}에 인증이 필요해요"
+ ],
+ [
+  "Remove this conversation from its {0}?",
+  "이 대화를 {0}에서 제거할까요?"
+ ],
+ [
+  "{0} (incompatible with current filter)",
+  "{0}(현재 필터와 호환되지 않음)"
+ ],
+ [
+  "{0} could not find the requested page.",
+  "{0}에서 요청한 페이지를 찾을 수 없어요."
+ ],
+ [
+  "{0} does not apply to {1} (supported on {2})",
+  "{0}은(는) {1}에 적용되지 않아요 ({2}에서 지원)"
+ ],
+ [
+  "{0} {1} working, live preview unavailable",
+  "{0} {1} 작동 중, 라이브 미리보기를 사용할 수 없음"
+ ],
+ [
+  "File exceeds 262144 bytes ({0} bytes)",
+  "파일이 262144바이트를 초과해요 ({0}바이트)"
+ ],
+ [
+  "Further action is required to use {0}",
+  "{0}을(를) 사용하려면 추가 조치가 필요해요"
+ ],
+ [
+  "Multiple search matches near page {0}",
+  "{0}페이지 근처의 여러 검색 일치 항목"
+ ],
+ [
+  "Where the agent runs, current: {0} ({1})",
+  "에이전트 실행 위치, 현재: {0} ({1})"
+ ],
+ [
+  "{0}. Add bundle installs all of them.",
+  "{0}. 번들 추가 시 모두 설치돼요."
+ ],
+ [
+  "Failed to initialize text layer: {0}",
+  "텍스트 레이어를 초기화하지 못했어요: {0}"
+ ],
+ [
+  "Failed to save project settings: {0}",
+  "프로젝트 설정을 저장하지 못했어요: {0}"
+ ],
+ [
+  "Hey {0}, what should we build today?",
+  "{0}님, 오늘은 무엇을 만들까요?"
+ ],
+ [
+  "Invalid input: must start with \"{0}\"",
+  "잘못된 입력: \"{0}\"(으)로 시작해야 해요"
+ ],
+ [
+  "Navigation timeout of {0}ms exceeded",
+  "{0}ms 이동 제한 시간을 초과했어요"
+ ],
+ [
+  "Recording exceeds 15MB limit ({0}MB)",
+  "녹화가 15MB 제한({0}MB)을 초과해요"
+ ],
+ [
+  "Total media size exceeds {0}MB limit",
+  "전체 미디어 크기가 {0}MB 제한을 초과해요"
+ ],
+ [
+  "Blocked cross-origin subframe \"{0}\"",
+  "차단된 교차 출처 하위 프레임 \"{0}\""
+ ],
+ [
+  "Error disconnecting MCP server: {0}",
+  "MCP 서버 연결 해제 중 오류: {0}"
+ ],
+ [
+  "Error signing in to MCP server: {0}",
+  "MCP 서버 로그인 중 오류: {0}"
+ ],
+ [
+  "Host stopped responding after {0}ms",
+  "{0}ms 후 호스트가 응답하지 않아요"
+ ],
+ [
+  "Live preview unavailable \\u00b7 {0}",
+  "라이브 미리보기를 사용할 수 없음 · {0}"
+ ],
+ [
+  "Model unavailable, retrying in {0}s{1}",
+  "모델을 사용할 수 없어요. {0}초 후 다시 시도해요{1}"
+ ],
+ [
+  "No connectors match \\u201c{0}\\u201d",
+  "“{0}”와(과) 일치하는 커넥터가 없어요"
+ ],
+ [
+  "Search for \"{0}\" in the Marketplace",
+  "마켓플레이스에서 \"{0}\" 검색"
+ ],
+ [
+  "The certificate was rejected ({0}).",
+  "인증서가 거부되었어요({0})."
+ ],
+ [
+  "Unsupported image content type: {0}",
+  "지원되지 않는 이미지 콘텐츠 유형: {0}"
+ ],
+ [
+  "Failed to fetch image (status {0})",
+  "이미지를 가져오지 못했어요 (상태 {0})"
+ ],
+ [
+  "Good to see you, {0}. What's next?",
+  "반가워요, {0}님. 다음엔 무엇을 할까요?"
+ ],
+ [
+  "Invalid input: must end with \"{0}\"",
+  "잘못된 입력: \"{0}\"(으)로 끝나야 해요"
+ ],
+ [
+  "Side question (conversation {0}): {1}",
+  "곁가지 질문(대화 {0}): {1}"
+ ],
+ [
+  "Where the agent runs, current: {0}",
+  "에이전트 실행 위치, 현재: {0}"
+ ],
+ [
+  "Account this MCP server uses: {0}",
+  "이 MCP 서버가 사용하는 계정: {0}"
+ ],
+ [
+  "Error refreshing MCP servers: {0}",
+  "MCP 서버 새로 고침 중 오류: {0}"
+ ],
+ [
+  "Failed to fetch file (status {0})",
+  "파일을 가져오지 못했어요 (상태 {0})"
+ ],
+ [
+  "Failed to save configuration: {0}",
+  "구성을 저장하지 못했어요: {0}"
+ ],
+ [
+  "Invalid input: must include \"{0}\"",
+  "잘못된 입력: \"{0}\"을(를) 포함해야 해요"
+ ],
+ [
+  "Microphone blocked. Allow in {0}.",
+  "마이크가 차단되었어요. {0}에서 허용하세요."
+ ],
+ [
+  "Requires manual confirmation: {0}",
+  "수동 확인 필요: {0}"
+ ],
+ [
+  "This page wants to connect to {0}",
+  "이 페이지가 {0}에 연결하려고 해요"
+ ],
+ [
+  "{0} customizations failed to load",
+  "{0} 사용자 지정을 불러오지 못했어요"
+ ],
+ [
+  "{0}. Starting in local workspace.",
+  "{0}. 로컬 워크스페이스에서 시작해요."
+ ],
+ [
+  "Cannot resolve artifact URI: {0}",
+  "아티팩트 URI를 확인할 수 없어요: {0}"
+ ],
+ [
+  "Error installing MCP server: {0}",
+  "MCP 서버 설치 중 오류: {0}"
+ ],
+ [
+  "Error restarting MCP server: {0}",
+  "MCP 서버 다시 시작 중 오류: {0}"
+ ],
+ [
+  "Failed to create directory {0}: {1}",
+  "디렉터리 {0}을(를) 만들지 못했어요: {1}"
+ ],
+ [
+  "Failed to delete recordings: {0}",
+  "녹화를 삭제하지 못했어요: {0}"
+ ],
+ [
+  "Failed to resolve folder: {0} ({1})",
+  "폴더를 확인하지 못했어요: {0} ({1})"
+ ],
+ [
+  "Failed to send cancellation: {0}",
+  "취소를 보내지 못했어요: {0}"
+ ],
+ [
+  "Failed to unarchive project: {0}",
+  "프로젝트 보관을 해제하지 못했어요: {0}"
+ ],
+ [
+  "Generating with {0} \\ud83c\\udf4c",
+  "{0}(으)로 생성 중 🍌"
+ ],
+ [
+  "If {0} is a Cloudtop, open it in",
+  "{0}이(가) Cloudtop이라면 다음에서 열어 보세요"
+ ],
+ [
+  "Marked {0} conversations as read",
+  "대화 {0}개를 읽음으로 표시했어요"
+ ],
+ [
+  "Move this conversation to \"{0}\"?",
+  "이 대화를 \"{0}\"(으)로 이동할까요?"
+ ],
+ [
+  "Number must be a multiple of {0}",
+  "숫자는 {0}의 배수여야 해요"
+ ],
+ [
+  "Server \"{0}\" not found in config",
+  "구성에서 서버 \"{0}\"을(를) 찾을 수 없어요"
+ ],
+ [
+  "Showing latest {0} browser steps",
+  "최근 브라우저 단계 {0}개 표시 중"
+ ],
+ [
+  "Suggested sending {0} to command",
+  "명령에 {0} 전송을 제안했어요"
+ ],
+ [
+  "View {0} help{1} and {2} side question{3}",
+  "{0} 도움말 보기{1} 및 곁가지 질문 {2}개{3}"
+ ],
+ [
+  "{0} (excluded by current filter)",
+  "{0}(현재 필터에서 제외됨)"
+ ],
+ [
+  "{0} needs {1} to use your computer.",
+  "{0}이(가) 컴퓨터를 사용하려면 {1}이(가) 필요해요."
+ ],
+ [
+  "Approved \\u00b7 Code-Review +{0}",
+  "승인됨 · Code-Review +{0}"
+ ],
+ [
+  "Agent permissions preset: {0}, {1}",
+  "에이전트 권한 사전 설정: {0}, {1}"
+ ],
+ [
+  "Could not attach folder \"{0}\": {1}",
+  "폴더 \"{0}\"을(를) 첨부할 수 없어요: {1}"
+ ],
+ [
+  "Couldn't remove {0} from Recent",
+  "최근 항목에서 {0}을(를) 제거할 수 없어요"
+ ],
+ [
+  "Error submitting auth code: {0}",
+  "인증 코드 제출 중 오류: {0}"
+ ],
+ [
+  "Failed to select workspace: {0}",
+  "워크스페이스를 선택하지 못했어요: {0}"
+ ],
+ [
+  "Failed to send interaction: {0}",
+  "상호작용을 보내지 못했어요: {0}"
+ ],
+ [
+  "Failed to write MCP config: {0}",
+  "MCP 구성을 쓰지 못했어요: {0}"
+ ],
+ [
+  "Generated with {0} \\ud83c\\udf4c",
+  "{0}(으)로 생성됨 🍌"
+ ],
+ [
+  "Image fetch failed (status {0})",
+  "이미지를 가져오지 못했어요 (상태 {0})"
+ ],
+ [
+  "No matching languages for \"{0}\"",
+  "\"{0}\"와(과) 일치하는 언어가 없어요"
+ ],
+ [
+  "Open URL in system browser: {0}",
+  "시스템 브라우저에서 URL 열기: {0}"
+ ],
+ [
+  "Rejected sending {0} to command",
+  "명령에 {0} 전송이 거부되었어요"
+ ],
+ [
+  "{0} MCP servers failed to start",
+  "MCP 서버 {0}개를 시작하지 못했어요"
+ ],
+ [
+  "{0} lines added, {1} lines removed",
+  "{0}줄 추가, {1}줄 삭제"
+ ],
+ [
+  "\"{0}\" is not a valid value for {1}",
+  "\"{0}\"은(는) {1}에 올바른 값이 아니에요"
+ ],
+ [
+  "Conflict: also assigned to {0}",
+  "충돌: {0}에도 할당됨"
+ ],
+ [
+  "Couldn't save base branch: {0}",
+  "기본 브랜치를 저장할 수 없어요: {0}"
+ ],
+ [
+  "Disconnected from logs for {0}",
+  "{0}의 로그 연결이 끊어졌어요"
+ ],
+ [
+  "Error deleting MCP server: {0}",
+  "MCP 서버 삭제 중 오류: {0}"
+ ],
+ [
+  "Error toggling MCP server: {0}",
+  "MCP 서버 전환 중 오류: {0}"
+ ],
+ [
+  "Failed to fetch artifact: {0} {1}",
+  "아티팩트를 가져오지 못했어요: {0} {1}"
+ ],
+ [
+  "Failed to load trajectory: {0}",
+  "실행 기록을 불러오지 못했어요: {0}"
+ ],
+ [
+  "Generate with {0} \\ud83c\\udf4c",
+  "{0}(으)로 생성 🍌"
+ ],
+ [
+  "Model unavailable, retrying{0}",
+  "모델을 사용할 수 없어요. 다시 시도하는 중{0}"
+ ],
+ [
+  "Multiple markers near page {0}",
+  "{0}페이지 근처의 여러 마커"
+ ],
+ [
+  "No MCP servers found for \"{0}\"",
+  "\"{0}\"에 대한 MCP 서버를 찾을 수 없어요"
+ ],
+ [
+  "Nothing is running on port {0}",
+  "포트 {0}에서 실행 중인 항목이 없어요"
+ ],
+ [
+  "Preview unavailable \\u2014 {0}",
+  "미리보기를 사용할 수 없음 — {0}"
+ ],
+ [
+  "Save rule to always allow {0}?",
+  "{0}을(를) 항상 허용하는 규칙을 저장할까요?"
+ ],
+ [
+  "{0} Help \\u00b7 {1} Side Question{2}",
+  "{0} 도움말 · 곁가지 질문 {1}개{2}"
+ ],
+ [
+  "A file already exists at {0}.",
+  "{0}에 이미 파일이 있어요."
+ ],
+ [
+  "Configure {0}, values missing",
+  "{0} 구성, 값 누락"
+ ],
+ [
+  "Edit side question title: {0}",
+  "곁가지 질문 제목 편집: {0}"
+ ],
+ [
+  "Failed to create project: {0}",
+  "프로젝트를 만들지 못했어요: {0}"
+ ],
+ [
+  "Failed to load instances: {0}",
+  "인스턴스를 불러오지 못했어요: {0}"
+ ],
+ [
+  "Failed to open workspace: {0}",
+  "워크스페이스를 열지 못했어요: {0}"
+ ],
+ [
+  "Make {0} the default {1} account",
+  "{0}을(를) 기본 {1} 계정으로 지정"
+ ],
+ [
+  "Managed by the {0} automation",
+  "{0} 자동화에서 관리함"
+ ],
+ [
+  "Process exited with code {0}.",
+  "프로세스가 코드 {0}(으)로 종료되었어요."
+ ],
+ [
+  "Requesting permission to {0} {1}",
+  "{0} {1}에 대한 권한 요청 중"
+ ],
+ [
+  "Started voice chat \\u00b7 {0}",
+  "음성 대화를 시작했어요 · {0}"
+ ],
+ [
+  "Stopped voice chat \\u00b7 {0}",
+  "음성 대화를 종료했어요 · {0}"
+ ],
+ [
+  "Text layer render failed: {0}",
+  "텍스트 레이어 렌더링에 실패했어요: {0}"
+ ],
+ [
+  "{0} took too long to respond.",
+  "{0}의 응답 시간이 너무 오래 걸렸어요."
+ ],
+ [
+  "An embedded page at {0} says",
+  "{0}의 포함된 페이지 내용"
+ ],
+ [
+  "Error sending {0} to command",
+  "명령에 {0}을(를) 보내는 중 오류가 발생했어요"
+ ],
+ [
+  "Failed to remove plugin: {0}",
+  "플러그인을 제거하지 못했어요: {0}"
+ ],
+ [
+  "Failed to save settings: {0}",
+  "설정을 저장하지 못했어요: {0}"
+ ],
+ [
+  "Failed to send response: {0}",
+  "응답을 보내지 못했어요: {0}"
+ ],
+ [
+  "Failed to toggle plugin: {0}",
+  "플러그인을 전환하지 못했어요: {0}"
+ ],
+ [
+  "Filter skills and rules: {0}",
+  "스킬 및 규칙 필터: {0}"
+ ],
+ [
+  "Open {0}, {1}. Summarizing call",
+  "{0}, {1} 열기. 호출 요약 중"
+ ],
+ [
+  "Review {0} before installing",
+  "설치 전에 {0} 검토"
+ ],
+ [
+  "Secret for a new {0} account",
+  "새 {0} 계정의 비밀 값"
+ ],
+ [
+  "Showing first {0} references",
+  "처음 {0}개 참조 표시 중"
+ ],
+ [
+  "Unsupported report type: {0}",
+  "지원되지 않는 보고서 유형: {0}"
+ ],
+ [
+  "Using browser \\u00b7 {0} ({1}s)",
+  "브라우저 사용 중 · {0} ({1}초)"
+ ],
+ [
+  "{0}. Add bundle installs it.",
+  "{0}. 번들 추가 시 설치돼요."
+ ],
+ [
+  "Select project, current: {0}",
+  "프로젝트 선택, 현재: {0}"
+ ],
+ [
+  "Bad response from host: {0}",
+  "호스트에서 잘못된 응답을 받았어요: {0}"
+ ],
+ [
+  "Blocked navigation to \"{0}\"",
+  "\"{0}\"(으)로의 이동이 차단되었어요"
+ ],
+ [
+  "Branch {0} no longer exists",
+  "브랜치 {0}이(가) 더 이상 없어요"
+ ],
+ [
+  "Could not attach image: {0}",
+  "이미지를 첨부할 수 없어요: {0}"
+ ],
+ [
+  "Error starting sign-in: {0}",
+  "로그인 시작 중 오류: {0}"
+ ],
+ [
+  "Failed to enable plugin {0}",
+  "플러그인 {0}을(를) 사용 설정하지 못했어요"
+ ],
+ [
+  "Failed to remove agent: {0}",
+  "에이전트를 제거하지 못했어요: {0}"
+ ],
+ [
+  "Failed to save project: {0}",
+  "프로젝트를 저장하지 못했어요: {0}"
+ ],
+ [
+  "Failed to update agent: {0}",
+  "에이전트를 업데이트하지 못했어요: {0}"
+ ],
+ [
+  "Matches {0} of {1} event types",
+  "이벤트 유형 {1}개 중 {0}개와 일치"
+ ],
+ [
+  "No plugins found for \"{0}\".",
+  "\"{0}\"에 대한 플러그인을 찾을 수 없어요."
+ ],
+ [
+  "Sign in from the {0} panel.",
+  "{0} 패널에서 로그인하세요."
+ ],
+ [
+  "Still thinking, {0} seconds",
+  "아직 생각하는 중, {0}초"
+ ],
+ [
+  "Trajectory not found ({0}).",
+  "실행 기록을 찾을 수 없어요({0})."
+ ],
+ [
+  "{0} \\u00b7 sign in for more",
+  "{0} · 더 보려면 로그인"
+ ],
+ [
+  "Authorization code for {0}",
+  "{0} 승인 코드"
+ ],
+ [
+  "Could not open folder: {0}",
+  "폴더를 열 수 없어요: {0}"
+ ],
+ [
+  "Failed to fetch blob: {0} {1}",
+  "Blob을 가져오지 못했어요: {0} {1}"
+ ],
+ [
+  "Failed to {0} conversation",
+  "대화 {0}에 실패했어요"
+ ],
+ [
+  "Filter only applies to {0}",
+  "필터는 {0}에만 적용돼요"
+ ],
+ [
+  "Invalid notebook JSON: {0}",
+  "잘못된 노트북 JSON: {0}"
+ ],
+ [
+  "Invalid workspace URI: {0}",
+  "잘못된 워크스페이스 URI: {0}"
+ ],
+ [
+  "Open Google Chrome on {0}.",
+  "{0}에서 Google Chrome을 여세요."
+ ],
+ [
+  "Review permissions for {0}",
+  "{0} 권한 검토"
+ ],
+ [
+  "Select model, current: {0}",
+  "모델 선택, 현재: {0}"
+ ],
+ [
+  "Show {0} in the list again",
+  "목록에 {0} 다시 표시"
+ ],
+ [
+  "Timeout of {0} ms exceeded",
+  "{0}ms 제한 시간을 초과했어요"
+ ],
+ [
+  "{0} archived conversations",
+  "보관된 대화 {0}개"
+ ],
+ [
+  "{0} could not be stopped: {1}",
+  "{0}을(를) 중지할 수 없어요: {1}"
+ ],
+ [
+  "{0}. View site information",
+  "{0}. 사이트 정보 보기"
+ ],
+ [
+  "Added {0} and installed {1}.",
+  "{0}을(를) 추가하고 {1}을(를) 설치했어요."
+ ],
+ [
+  "Available AI credits: {0}",
+  "사용 가능한 AI 크레딧: {0}"
+ ],
+ [
+  "Couldn't connect to {0}. {1}",
+  "{0}에 연결할 수 없어요. {1}"
+ ],
+ [
+  "Created automation \"{0}\".",
+  "자동화 \"{0}\"을(를) 만들었어요."
+ ],
+ [
+  "Delete side question: {0}",
+  "곁가지 질문 삭제: {0}"
+ ],
+ [
+  "Error updating agent: {0}",
+  "에이전트 업데이트 중 오류: {0}"
+ ],
+ [
+  "Failed to fetch PDF: {0} {1}",
+  "PDF를 가져오지 못했어요: {0} {1}"
+ ],
+ [
+  "Failed to fetch file: {0}",
+  "파일을 가져오지 못했어요: {0}"
+ ],
+ [
+  "Failed to load page {0}: {1}",
+  "{0}페이지를 불러오지 못했어요: {1}"
+ ],
+ [
+  "Manage {0} {1} and settings.",
+  "{0} {1} 및 설정을 관리해요."
+ ],
+ [
+  "Managed by the {0} plugin",
+  "{0} 플러그인에서 관리함"
+ ],
+ [
+  "Select at least {0} items",
+  "{0}개 이상 선택하세요"
+ ],
+ [
+  "Side question failed: {0}",
+  "곁가지 질문에 실패했어요: {0}"
+ ],
+ [
+  "{0} Queues after the turn",
+  "{0} 턴이 끝난 뒤 대기열에 추가"
+ ],
+ [
+  "Couldn't disconnect {0}: {1}",
+  "{0} 연결을 해제하지 못했어요: {1}"
+ ],
+ [
+  "Couldn't {0} conversation",
+  "대화를 {0}하지 못했어요"
+ ],
+ [
+  "Bounding box on page {0}",
+  "{0}페이지의 경계 상자"
+ ],
+ [
+  "Couldn't switch to {0}: {1}",
+  "{0}(으)로 전환할 수 없어요: {1}"
+ ],
+ [
+  "Error toggling tool: {0}",
+  "도구 전환 중 오류: {0}"
+ ],
+ [
+  "Error while running: {0}",
+  "실행 중 오류: {0}"
+ ],
+ [
+  "Invalid page number: {0}",
+  "잘못된 페이지 번호: {0}"
+ ],
+ [
+  "Manage {0} app settings.",
+  "{0} 앱 설정을 관리해요."
+ ],
+ [
+  "No apps found for \"{0}\".",
+  "\"{0}\"에 대한 앱을 찾을 수 없어요."
+ ],
+ [
+  "Plan, {0} of {1} steps done",
+  "계획, {1}단계 중 {0}단계 완료"
+ ],
+ [
+  "Published {0} to origin.",
+  "{0}을(를) origin에 게시했어요."
+ ],
+ [
+  "Remove shortcut {0} for {1}",
+  "{1}의 단축키 {0} 제거"
+ ],
+ [
+  "Search match on page {0}",
+  "{0}페이지의 검색 일치 항목"
+ ],
+ [
+  "Select at most {0} items",
+  "최대 {0}개까지 선택할 수 있어요"
+ ],
+ [
+  "Switch environment ({0})",
+  "환경 전환({0})"
+ ],
+ [
+  "Using browser \\u00b7 {0}",
+  "브라우저 사용 중 · {0}"
+ ],
+ [
+  "{0} \\u00b7 This computer",
+  "{0} · 이 컴퓨터"
+ ],
+ [
+  "{0} active conversations",
+  "활성 대화 {0}개"
+ ],
+ [
+  "{0} wants to connect to {1}",
+  "{0}이(가) {1}에 연결하려고 해요"
+ ],
+ [
+  "\"{0}\" not found on page {1}",
+  "{1} 페이지에서 \"{0}\"을(를) 찾을 수 없어요"
+ ],
+ [
+  "Downloads, {0}% complete",
+  "다운로드 {0}% 완료"
+ ],
+ [
+  "Adding plugins from {0}",
+  "{0}에서 플러그인 추가 중"
+ ],
+ [
+  "Conflicts with \"{0}\" ({1})",
+  "\"{0}\"({1})와(과) 충돌"
+ ],
+ [
+  "Connecting to {0}\\u2026",
+  "{0}에 연결하는 중…"
+ ],
+ [
+  "Couldn't connect to {0}",
+  "{0}에 연결할 수 없어요"
+ ],
+ [
+  "Couldn't load apps: {0}",
+  "앱을 불러올 수 없어요: {0}"
+ ],
+ [
+  "Deleted cookies for {0}",
+  "{0}의 쿠키를 삭제했어요"
+ ],
+ [
+  "Error while running {0}",
+  "{0} 실행 중 오류"
+ ],
+ [
+  "Failed to load PDF: {0}",
+  "PDF를 불러오지 못했어요: {0}"
+ ],
+ [
+  "Hidden by policy ({0}).",
+  "정책에 의해 숨겨짐({0})."
+ ],
+ [
+  "Hide {0} from this list",
+  "이 목록에서 {0} 숨기기"
+ ],
+ [
+  "Page {0} failed to load",
+  "{0}페이지를 불러오지 못했어요"
+ ],
+ [
+  "Remove context from {0}",
+  "{0}에서 컨텍스트 제거"
+ ],
+ [
+  "Removed {0} from Recent",
+  "최근 항목에서 {0}을(를) 제거했어요"
+ ],
+ [
+  "Resource not found: {0}",
+  "리소스를 찾을 수 없어요: {0}"
+ ],
+ [
+  "Scroll to: {0} on page {1}",
+  "이동: {1}페이지의 {0}"
+ ],
+ [
+  "Search Google for \"{0}\"",
+  "Google에서 \"{0}\" 검색"
+ ],
+ [
+  "Searched for files: {0}",
+  "파일 검색함: {0}"
+ ],
+ [
+  "Sign in to {0} remotely",
+  "{0}에 원격으로 로그인"
+ ],
+ [
+  "Unsupported scheme: {0}",
+  "지원되지 않는 스킴: {0}"
+ ],
+ [
+  "User uploaded media {0}",
+  "사용자가 업로드한 미디어 {0}"
+ ],
+ [
+  "Zoom {0}%, reset to fit",
+  "확대/축소 {0}%, 맞춤으로 초기화"
+ ],
+ [
+  "{0} (disabled by admin)",
+  "{0}(관리자가 사용 중지함)"
+ ],
+ [
+  "{0} annotation on page {1}",
+  "{1}페이지의 주석 {0}개"
+ ],
+ [
+  "{0} refused to connect.",
+  "{0}에서 연결을 거부했어요."
+ ],
+ [
+  "{0}. Supported types: {1}.",
+  "{0}. 지원되는 유형: {1}."
+ ],
+ [
+  "{0}. Switch microphone.",
+  "{0}. 마이크 전환."
+ ],
+ [
+  "Expected {0}, received {1}",
+  "{0}이(가) 필요하지만 {1}을(를) 받았어요"
+ ],
+ [
+  "Typing '{0}' in Browser",
+  "브라우저에 '{0}' 입력 중"
+ ],
+ [
+  "Amended commit on {0}.",
+  "{0}의 커밋을 수정했어요."
+ ],
+ [
+  "Blocked popup to \"{0}\"",
+  "\"{0}\"(으)로의 팝업이 차단되었어요"
+ ],
+ [
+  "Build with {0} Plugins",
+  "{0} 플러그인으로 빌드"
+ ],
+ [
+  "Delete cookies for {0}",
+  "{0}의 쿠키 삭제"
+ ],
+ [
+  "Error restarting {0}: {1}",
+  "{0} 다시 시작 중 오류: {1}"
+ ],
+ [
+  "Failed to create {0}: {1}",
+  "{0}을(를) 만들지 못했어요: {1}"
+ ],
+ [
+  "Failed to delete \"{0}\"",
+  "\"{0}\"을(를) 삭제하지 못했어요"
+ ],
+ [
+  "Failed to delete {0}: {1}",
+  "{0}을(를) 삭제하지 못했어요: {1}"
+ ],
+ [
+  "Failed to start \"{0}\".",
+  "\"{0}\"을(를) 시작하지 못했어요."
+ ],
+ [
+  "Failed to update \"{0}\"",
+  "\"{0}\"을(를) 업데이트하지 못했어요"
+ ],
+ [
+  "Generated image: \"{0}\"",
+  "생성된 이미지: \"{0}\""
+ ],
+ [
+  "Internal search: \"{0}\"",
+  "내부 검색: \"{0}\""
+ ],
+ [
+  "Monthly on the {0} at {1}",
+  "매월 {0} {1}"
+ ],
+ [
+  "Moved conversation {0}",
+  "대화 {0}을(를) 이동했어요"
+ ],
+ [
+  "Pushed {0} commit{1} to {2}.",
+  "{2}에 커밋 {0}개{1}를 푸시했어요."
+ ],
+ [
+  "Remove {0} from Recent",
+  "최근 항목에서 {0} 제거"
+ ],
+ [
+  "Sending {0} to command",
+  "명령에 {0} 보내는 중"
+ ],
+ [
+  "Show {0} earlier steps",
+  "이전 {0}단계 보기"
+ ],
+ [
+  "Show {0} more subagent{1}",
+  "하위 에이전트 {0}개{1} 더 보기"
+ ],
+ [
+  "Using default {0} name",
+  "기본 {0} 이름 사용 중"
+ ],
+ [
+  "View {0} side question{1}",
+  "곁가지 질문 {0}개{1} 보기"
+ ],
+ [
+  "Waiting for {0} timers",
+  "타이머 {0}개 대기 중"
+ ],
+ [
+  "Worked for {0} \\u00b7 {1}",
+  "{0} 동안 작업함 · {1}"
+ ],
+ [
+  "{0} timed out after {1}ms",
+  "{0}이(가) {1}ms 후 시간 초과되었어요"
+ ],
+ [
+  "\"{0}\" only applies to {1}",
+  "\"{0}\"은(는) {1}에만 적용돼요"
+ ],
+ [
+  "Typed '{0}' in Browser",
+  "브라우저에 '{0}' 입력함"
+ ],
+ [
+  "All changes since {0}",
+  "{0} 이후 모든 변경 사항"
+ ],
+ [
+  "Attachment error: {0}",
+  "첨부 파일 오류: {0}"
+ ],
+ [
+  "Exited with code {0}.",
+  "코드 {0}(으)로 종료되었어요."
+ ],
+ [
+  "Failed to archive {0}",
+  "{0}을(를) 보관하지 못했어요"
+ ],
+ [
+  "Invoked subagent: {0}",
+  "호출된 하위 에이전트: {0}"
+ ],
+ [
+  "Maximum length is {0}",
+  "최대 길이는 {0}이에요"
+ ],
+ [
+  "Minimum length is {0}",
+  "최소 길이는 {0}이에요"
+ ],
+ [
+  "Open Subagent: {0} ({1})",
+  "하위 에이전트 열기: {0} ({1})"
+ ],
+ [
+  "Open conversation {0}",
+  "대화 {0} 열기"
+ ],
+ [
+  "Publish {0} to origin",
+  "{0}을(를) origin에 게시"
+ ],
+ [
+  "Select model with {0}",
+  "{0}(으)로 모델 선택"
+ ],
+ [
+  "Unable to search @{0}",
+  "@{0}을(를) 검색할 수 없어요"
+ ],
+ [
+  "{0} File{1} With Changes",
+  "변경 사항이 있는 파일 {0}개{1}"
+ ],
+ [
+  "{0} Sends immediately",
+  "{0} 즉시 전송"
+ ],
+ [
+  "{0} audio attachments",
+  "오디오 첨부 파일 {0}개"
+ ],
+ [
+  "{0} download progress",
+  "{0} 다운로드 진행률"
+ ],
+ [
+  "{0} image attachments",
+  "이미지 첨부 파일 {0}개"
+ ],
+ [
+  "{0} must have a value",
+  "{0}에 값이 있어야 해요"
+ ],
+ [
+  "{0} video attachments",
+  "비디오 첨부 파일 {0}개"
+ ],
+ [
+  "(resolution: {0}dppx)",
+  "(해상도: {0}dppx)"
+ ],
+ [
+  "Thinking ({0}s)\\u2026",
+  "생각 중 ({0}초)…"
+ ],
+ [
+  "{0} is not a function",
+  "{0}은(는) 함수가 아니에요"
+ ],
+ [
+  "Add shortcut for {0}",
+  "{0} 단축키 추가"
+ ],
+ [
+  "Blocked origin \"{0}\"",
+  "차단된 출처 \"{0}\""
+ ],
+ [
+  "Conflicts with \"{0}\"",
+  "\"{0}\"와(과) 충돌"
+ ],
+ [
+  "Disable Word Wrap{0}",
+  "자동 줄 바꿈 끄기{0}"
+ ],
+ [
+  "Failed to create {0}",
+  "{0}을(를) 만들지 못했어요"
+ ],
+ [
+  "Failed to delete {0}",
+  "{0}을(를) 삭제하지 못했어요"
+ ],
+ [
+  "Failed to save \"{0}\"",
+  "\"{0}\"을(를) 저장하지 못했어요"
+ ],
+ [
+  "Help us improve {0}.",
+  "{0} 개선에 도움을 주세요."
+ ],
+ [
+  "Input must match {0}",
+  "입력이 {0}과(와) 일치해야 해요"
+ ],
+ [
+  "Language server: {0}",
+  "언어 서버: {0}"
+ ],
+ [
+  "Listed directory {0}",
+  "디렉터리 {0} 나열함"
+ ],
+ [
+  "Maximum value is {0}",
+  "최댓값은 {0}이에요"
+ ],
+ [
+  "Minimum value is {0}",
+  "최솟값은 {0}이에요"
+ ],
+ [
+  "More actions for {0}",
+  "{0}에 대한 추가 작업"
+ ],
+ [
+  "More options for {0}",
+  "{0}의 추가 옵션"
+ ],
+ [
+  "Release channel: {0}",
+  "릴리스 채널: {0}"
+ ],
+ [
+  "Remove {0} from list",
+  "목록에서 {0} 제거"
+ ],
+ [
+  "Reset {0} to default",
+  "{0}을(를) 기본값으로 초기화"
+ ],
+ [
+  "System default ({0})",
+  "시스템 기본값({0})"
+ ],
+ [
+  "Using browser ({0}s)",
+  "브라우저 사용 중({0}초)"
+ ],
+ [
+  "{0} background tasks",
+  "백그라운드 작업 {0}개"
+ ],
+ [
+  "{0} only applies to {1}",
+  "{0}은(는) {1}에만 적용돼요"
+ ],
+ [
+  "{0} \\u2014 Inserts: {1}",
+  "{0} — 삽입: {1}"
+ ],
+ [
+  "{0} \\u2014 Toggles: {1}",
+  "{0} — 전환: {1}"
+ ],
+ [
+  "{0}, comma-separated",
+  "{0}, 쉼표로 구분"
+ ],
+ [
+  "Branch, current: {0}",
+  "브랜치, 현재: {0}"
+ ],
+ [
+  "Agent finished: {0}",
+  "에이전트 완료: {0}"
+ ],
+ [
+  "Browser task: \"{0}\"",
+  "브라우저 작업: \"{0}\""
+ ],
+ [
+  "Comment on page {0}",
+  "{0}페이지의 댓글"
+ ],
+ [
+  "Connect GitHub: {0}",
+  "GitHub 연결: {0}"
+ ],
+ [
+  "Could not read {0}.",
+  "{0}을(를) 읽을 수 없어요."
+ ],
+ [
+  "Enable Word Wrap{0}",
+  "자동 줄 바꿈 켜기{0}"
+ ],
+ [
+  "Enlarged media: {0}",
+  "확대된 미디어: {0}"
+ ],
+ [
+  "Failed to save {0}:",
+  "{0}을(를) 저장하지 못했어요:"
+ ],
+ [
+  "Failed to write {0}",
+  "{0}을(를) 쓰지 못했어요"
+ ],
+ [
+  "Fix with Agent: {0}",
+  "에이전트로 수정: {0}"
+ ],
+ [
+  "Open the {0} plugin",
+  "{0} 플러그인 열기"
+ ],
+ [
+  "Opened browser: {0}",
+  "브라우저를 열었어요: {0}"
+ ],
+ [
+  "Playback speed {0}x",
+  "재생 속도 {0}배"
+ ],
+ [
+  "Push {0} commit{1} to {2}",
+  "{2}에 커밋 {0}개{1} 푸시"
+ ],
+ [
+  "Reopen {0} settings",
+  "{0} 설정 다시 열기"
+ ],
+ [
+  "Searched web: \"{0}\"",
+  "웹 검색함: \"{0}\""
+ ],
+ [
+  "Sent {0} to command",
+  "명령에 {0}을(를) 보냈어요"
+ ],
+ [
+  "Sign in to use {0}!",
+  "{0}을(를) 사용하려면 로그인하세요!"
+ ],
+ [
+  "Toggle Word Wrap{0}",
+  "자동 줄 바꿈 전환{0}"
+ ],
+ [
+  "Used MCP tool: {0}/{1}",
+  "사용한 MCP 도구: {0}/{1}"
+ ],
+ [
+  "Work locally on {0}",
+  "{0}에서 로컬로 작업"
+ ],
+ [
+  "{0} models selected",
+  "모델 {0}개 선택됨"
+ ],
+ [
+  "{0}, setup required",
+  "{0}, 설정 필요"
+ ],
+ [
+  "{0}: Connect GitHub",
+  "{0}: GitHub 연결"
+ ],
+ [
+  "Sign-in failed: {0}",
+  "로그인하지 못했어요: {0}"
+ ],
+ [
+  "Working \\u00b7 {0}s",
+  "작업 중 · {0}초"
+ ],
+ [
+  "{0} is unsubscribed",
+  "{0} 구독이 해제됐어요"
+ ],
+ [
+  "{0} hours, {1} minutes",
+  "{0}시간 {1}분"
+ ],
+ [
+  "AGY Takeoff on {0}",
+  "{0}에서 AGY Takeoff"
+ ],
+ [
+  "Artifact image {0}",
+  "아티팩트 이미지 {0}"
+ ],
+ [
+  "Checked out in {0}",
+  "{0}에서 체크아웃됨"
+ ],
+ [
+  "Code search: \"{0}\"",
+  "코드 검색: \"{0}\""
+ ],
+ [
+  "Duplicate {0} name",
+  "{0} 이름 중복"
+ ],
+ [
+  "Failed to load {0}",
+  "{0}을(를) 불러오지 못했어요"
+ ],
+ [
+  "Failed to read {0}",
+  "{0}을(를) 읽지 못했어요"
+ ],
+ [
+  "Go to turn {0} of {1}",
+  "{1}턴 중 {0}턴으로 이동"
+ ],
+ [
+  "Invalid value: {0}",
+  "잘못된 값: {0}"
+ ],
+ [
+  "Move to Group: {0}",
+  "그룹으로 이동: {0}"
+ ],
+ [
+  "New secret for {0}",
+  "{0}의 새 비밀 값"
+ ],
+ [
+  "Open Subagent: {0}",
+  "하위 에이전트 열기: {0}"
+ ],
+ [
+  "Open image {0} of {1}",
+  "{1}개 중 {0}번째 이미지 열기"
+ ],
+ [
+  "Reset {0} override{1}",
+  "{0} 재정의{1} 초기화"
+ ],
+ [
+  "Searched for \"{0}\"",
+  "\"{0}\" 검색함"
+ ],
+ [
+  "Sent response: {0}",
+  "보낸 응답: {0}"
+ ],
+ [
+  "Show {0} breakdown{1}",
+  "{0} 분석 보기{1}"
+ ],
+ [
+  "Show {0} in folder",
+  "폴더에서 {0} 보기"
+ ],
+ [
+  "Side Question: {0}",
+  "곁가지 질문: {0}"
+ ],
+ [
+  "Used MCP tool: {0}",
+  "사용한 MCP 도구: {0}"
+ ],
+ [
+  "{0} notebook cells",
+  "노트북 셀 {0}개"
+ ],
+ [
+  "{0} waiting on you",
+  "{0}이(가) 사용자를 기다리는 중"
+ ],
+ [
+  "Choose {0}'s Voice",
+  "{0}의 음성 선택"
+ ],
+ [
+  "Creating {0}\\u2026",
+  "{0} 생성 중…"
+ ],
+ [
+  "{0} (experimental)",
+  "{0} (실험적)"
+ ],
+ [
+  "Orchestrator ({0})",
+  "오케스트레이터 ({0})"
+ ],
+ [
+  "{0} hour, {1} minutes",
+  "{0}시간 {1}분"
+ ],
+ [
+  "{0} hours, {1} minute",
+  "{0}시간 {1}분"
+ ],
+ [
+  "Auth code for {0}",
+  "{0} 인증 코드"
+ ],
+ [
+  "Blocked URL \"{0}\"",
+  "차단된 URL \"{0}\""
+ ],
+ [
+  "Committed to {0}.",
+  "{0}에 커밋했어요."
+ ],
+ [
+  "Cost summary: {0}",
+  "비용 요약: {0}"
+ ],
+ [
+  "Edit comment: {0}",
+  "댓글 편집: {0}"
+ ],
+ [
+  "Enter {0} name...",
+  "{0} 이름 입력..."
+ ],
+ [
+  "Every {0} minutes{1}",
+  "{0}분마다{1}"
+ ],
+ [
+  "No audio from {0}",
+  "{0}의 오디오 없음"
+ ],
+ [
+  "Open {0} settings",
+  "{0} 설정 열기"
+ ],
+ [
+  "Required to {0}: {1}",
+  "{0}에 필요: {1}"
+ ],
+ [
+  "Shortcut {0} for {1}",
+  "{1}의 단축키 {0}"
+ ],
+ [
+  "Showing {0} again",
+  "{0}을(를) 다시 표시 중"
+ ],
+ [
+  "Stop {0} selected",
+  "선택한 {0} 중지"
+ ],
+ [
+  "Thinking for {0}s",
+  "{0}초 동안 생각하는 중"
+ ],
+ [
+  "Timed out ({0}ms)",
+  "시간 초과({0}ms)"
+ ],
+ [
+  "Unfold lines {0}-{1}",
+  "{0}-{1}줄 펼치기"
+ ],
+ [
+  "Unnamed Agent {0}",
+  "이름 없는 에이전트 {0}"
+ ],
+ [
+  "Unnamed skill {0}",
+  "이름 없는 스킬 {0}"
+ ],
+ [
+  "Upload error: {0}",
+  "업로드 오류: {0}"
+ ],
+ [
+  "View Diff for {0}",
+  "{0}의 변경 내용 보기"
+ ],
+ [
+  "Wants to run: {0}",
+  "실행하려는 명령: {0}"
+ ],
+ [
+  "Worktree from {0}",
+  "{0}의 워크트리"
+ ],
+ [
+  "{0} Side Question{1}",
+  "{0} 곁가지 질문{1}"
+ ],
+ [
+  "{0} Update failed",
+  "{0} 업데이트 실패"
+ ],
+ [
+  "{0} browser steps",
+  "브라우저 단계 {0}개"
+ ],
+ [
+  "{0} target filter",
+  "{0} 대상 필터"
+ ],
+ [
+  "{0} tool{1} disabled",
+  "도구 {0}개{1} 사용 중지됨"
+ ],
+ [
+  "{0}, showing {1} of {2}",
+  "{0}, {2}개 중 {1}개 표시"
+ ],
+ [
+  "{0} (unavailable)",
+  "{0} (사용 불가)"
+ ],
+ [
+  "{0} \\u00b7 target",
+  "{0} · 대상"
+ ],
+ [
+  "{0} attachment(s)",
+  "첨부 파일 {0}개"
+ ],
+ [
+  "Conversation: {0}",
+  "대화: {0}"
+ ],
+ [
+  "{0} hour, {1} minute",
+  "{0}시간 {1}분"
+ ],
+ [
+  "App view for {0}",
+  "{0} 앱 보기"
+ ],
+ [
+  "Connected to {0}",
+  "{0}에 연결됨"
+ ],
+ [
+  "Message from {0}",
+  "{0}의 메시지"
+ ],
+ [
+  "No {0} found for",
+  "다음에 대한 {0}을(를) 찾을 수 없어요"
+ ],
+ [
+  "Question {0} of {1}",
+  "{1}개 중 {0}번째 질문"
+ ],
+ [
+  "SSH Config ({0})",
+  "SSH 구성({0})"
+ ],
+ [
+  "Searching as {0}",
+  "{0}(으)로 검색 중"
+ ],
+ [
+  "Select {0} Theme",
+  "{0} 테마 선택"
+ ],
+ [
+  "Send Message {0}",
+  "메시지 {0} 보내기"
+ ],
+ [
+  "Thought for {0}s",
+  "{0}초 동안 생각함"
+ ],
+ [
+  "{0} (Error ID: {1})",
+  "{0} (오류 ID: {1})"
+ ],
+ [
+  "{0} color picker",
+  "{0} 색상 선택기"
+ ],
+ [
+  "{0} hidden hosts",
+  "숨겨진 호스트 {0}개"
+ ],
+ [
+  "{0} out of range",
+  "{0}이(가) 범위를 벗어났어요"
+ ],
+ [
+  "{0} task{1} running",
+  "작업 {0}개{1} 실행 중"
+ ],
+ [
+  "{0} tool{1} enabled",
+  "도구 {0}개{1} 사용 설정됨"
+ ],
+ [
+  "Conversation {0}",
+  "대화 {0}"
+ ],
+ [
+  "Environment: {0}",
+  "환경: {0}"
+ ],
+ [
+  "Line {0} \\u2192 {1}",
+  "{0}번째 줄 → {1}"
+ ],
+ [
+  "Restarted \"{0}\".",
+  "\"{0}\"을(를) 다시 시작했어요."
+ ],
+ [
+  "{0} is read-only",
+  "{0}은(는) 읽기 전용이에요"
+ ],
+ [
+  "{0} days, {1} hours",
+  "{0}일 {1}시간"
+ ],
+ [
+  "Detached at {0}",
+  "{0}에서 분리됨"
+ ],
+ [
+  "Details for {0}",
+  "{0} 세부 정보"
+ ],
+ [
+  "Error while {0}",
+  "{0} 중 오류"
+ ],
+ [
+  "Every {0} hours{1}",
+  "{0}시간마다{1}"
+ ],
+ [
+  "Fold lines {0}-{1}",
+  "{0}-{1}줄 접기"
+ ],
+ [
+  "Forked from {0}",
+  "{0}에서 분기됨"
+ ],
+ [
+  "MCP error {0}: {1}",
+  "MCP 오류 {0}: {1}"
+ ],
+ [
+  "Remove from {0}",
+  "{0}에서 제거"
+ ],
+ [
+  "Revoke all: {0}",
+  "모두 취소: {0}"
+ ],
+ [
+  "Running for {0}",
+  "{0} 동안 실행 중"
+ ],
+ [
+  "SSH config: {0}",
+  "SSH 구성: {0}"
+ ],
+ [
+  "See less in {0}",
+  "{0}에서 간단히 보기"
+ ],
+ [
+  "See more in {0}",
+  "{0}에서 더 보기"
+ ],
+ [
+  "Waiting for {0}",
+  "{0} 대기 중"
+ ],
+ [
+  "Welcome to {0}!",
+  "{0}에 오신 것을 환영해요!"
+ ],
+ [
+  "{0} comment{1} in {2}",
+  "{2}의 댓글 {0}개{1}"
+ ],
+ [
+  "{0}, and reuse {1}",
+  "{0}, {1} 재사용"
+ ],
+ [
+  "{0}, voice {1} of {2}",
+  "{0}, 음성 {2}개 중 {1}번째"
+ ],
+ [
+  "{0}. Switch mic",
+  "{0}. 마이크 전환"
+ ],
+ [
+  "Go to slide {0}",
+  "슬라이드 {0}(으)로 이동"
+ ],
+ [
+  "Turns {0}\\u2013{1}",
+  "턴 {0}~{1}"
+ ],
+ [
+  "{0} (flattened)",
+  "{0} (평면화됨)"
+ ],
+ [
+  "{0} blobs, max {1}",
+  "Blob {0}개, 최대 {1}"
+ ],
+ [
+  "{0} installed: {1}",
+  "{0} 설치됨: {1}"
+ ],
+ [
+  "{0} rejected ({1})",
+  "{0} 거부됨 ({1})"
+ ],
+ [
+  "{0} day, {1} hours",
+  "{0}일 {1}시간"
+ ],
+ [
+  "{0} days, {1} hour",
+  "{0}일 {1}시간"
+ ],
+ [
+  "{0} minutes ago",
+  "{0}분 전"
+ ],
+ [
+  "Add bundle {0}",
+  "번들 {0} 추가"
+ ],
+ [
+  "Allow {0} to {1}?",
+  "{0}이(가) {1}을(를) 하도록 허용할까요?"
+ ],
+ [
+  "Allowed in {0}",
+  "{0}에서 허용됨"
+ ],
+ [
+  "HTTP ERROR {0}",
+  "HTTP 오류 {0}"
+ ],
+ [
+  "MCP error: {0}",
+  "MCP 오류: {0}"
+ ],
+ [
+  "Open {0} link?",
+  "{0} 링크를 열까요?"
+ ],
+ [
+  "Open {0} skill",
+  "{0} 스킬 열기"
+ ],
+ [
+  "Pin Entire {0}",
+  "{0} 전체 고정"
+ ],
+ [
+  "Plugins in {0}",
+  "{0}의 플러그인"
+ ],
+ [
+  "Pushed to {0}.",
+  "{0}에 푸시했어요."
+ ],
+ [
+  "Secret for {0}",
+  "{0}의 비밀 값"
+ ],
+ [
+  "Send all ({0})",
+  "모두 보내기({0})"
+ ],
+ [
+  "Side panel {0}",
+  "측면 패널 {0}"
+ ],
+ [
+  "Sign in to {0}",
+  "{0}에 로그인"
+ ],
+ [
+  "Signed in: {0}",
+  "로그인됨: {0}"
+ ],
+ [
+  "Used tool: {0}",
+  "사용한 도구: {0}"
+ ],
+ [
+  "Waiting on {0}",
+  "{0} 대기 중"
+ ],
+ [
+  "Worked for {0}",
+  "{0} 동안 작업함"
+ ],
+ [
+  "Your plan: {0}",
+  "요금제: {0}"
+ ],
+ [
+  "{0} CEL values",
+  "CEL 값 {0}개"
+ ],
+ [
+  "{0} {1} tool for {2}",
+  "{2}의 {0} {1} 도구"
+ ],
+ [
+  "(attempt {0}/{1})",
+  "(시도 {0}/{1})"
+ ],
+ [
+  "Automation {0}",
+  "자동화 {0}"
+ ],
+ [
+  "Deleted \"{0}\".",
+  "\"{0}\"을(를) 삭제했어요."
+ ],
+ [
+  "Disconnect {0}",
+  "{0} 연결 해제"
+ ],
+ [
+  "Dismissed: {0}",
+  "무시함: {0}"
+ ],
+ [
+  "Enabled \"{0}\".",
+  "\"{0}\"을(를) 사용 설정했어요."
+ ],
+ [
+  "Go to page {0}",
+  "{0}페이지로 이동"
+ ],
+ [
+  "Loading {0}...",
+  "{0} 로드 중..."
+ ],
+ [
+  "Resolved \"{0}\"",
+  "\"{0}\" 해결함"
+ ],
+ [
+  "Started \"{0}\".",
+  "\"{0}\"을(를) 시작했어요."
+ ],
+ [
+  "{0} (Archived)",
+  "{0} (보관됨)"
+ ],
+ [
+  "{0} (write-in)",
+  "{0} (직접 입력)"
+ ],
+ [
+  "{0} requires {1}.",
+  "{0}에는 {1}이(가) 필요해요."
+ ],
+ [
+  "{0} day, {1} hour",
+  "{0}일 {1}시간"
+ ],
+ [
+  "Copy {0} Name",
+  "{0} 이름 복사"
+ ],
+ [
+  "Edit {0} name",
+  "{0} 이름 편집"
+ ],
+ [
+  "HTTP {0} for {1}",
+  "{1}에 대한 HTTP {0}"
+ ],
+ [
+  "Label for {0}",
+  "{0} 레이블"
+ ],
+ [
+  "Read URL: {0}",
+  "URL 읽기: {0}"
+ ],
+ [
+  "See all ({0})",
+  "모두 보기({0})"
+ ],
+ [
+  "See {0} more {1}",
+  "{1} {0}개 더 보기"
+ ],
+ [
+  "Send now: {0}",
+  "지금 보내기: {0}"
+ ],
+ [
+  "Show {0} More",
+  "{0}개 더 보기"
+ ],
+ [
+  "View {0} help{1}",
+  "{0} 도움말 보기{1}"
+ ],
+ [
+  "{0}. Show in {1}",
+  "{0}. {1}에서 보기"
+ ],
+ [
+  "\"user\" in {0}",
+  "{0}의 \"user\""
+ ],
+ [
+  "Comment ({0})",
+  "댓글 ({0})"
+ ],
+ [
+  "Configure {0}",
+  "{0} 구성"
+ ],
+ [
+  "No remote {0}",
+  "원격 {0} 없음"
+ ],
+ [
+  "Reconnect {0}",
+  "{0} 다시 연결"
+ ],
+ [
+  "Scrolling {0}",
+  "{0} 스크롤 중"
+ ],
+ [
+  "Searching {0}",
+  "검색 중: {0}"
+ ],
+ [
+  "Triggered {0}",
+  "{0} 트리거됨"
+ ],
+ [
+  "UI Plugin {0}",
+  "UI 플러그인 {0}"
+ ],
+ [
+  "Yesterday {0}",
+  "어제 {0}"
+ ],
+ [
+  "{0} (Default)",
+  "{0} (기본값)"
+ ],
+ [
+  "{0} terminal:",
+  "{0} 터미널:"
+ ],
+ [
+  "{0} hours ago",
+  "{0}시간 전"
+ ],
+ [
+  "Aux pane {0}",
+  "보조 창 {0}"
+ ],
+ [
+  "Daily at {0}",
+  "매일 {0}"
+ ],
+ [
+  "More for {0}",
+  "{0} 더 보기"
+ ],
+ [
+  "See more {0}",
+  "{0} 더 보기"
+ ],
+ [
+  "See {0} more",
+  "{0}개 더 보기"
+ ],
+ [
+  "Step {0} of {1}",
+  "{1}단계 중 {0}단계"
+ ],
+ [
+  "Turn {0} of {1}",
+  "{1}턴 중 {0}턴"
+ ],
+ [
+  "Web app: {0}",
+  "웹 앱: {0}"
+ ],
+ [
+  "Blocked: {0}",
+  "차단됨: {0}"
+ ],
+ [
+  "Command: {0}",
+  "명령: {0}"
+ ],
+ [
+  "Creating {0}",
+  "{0} 생성 중"
+ ],
+ [
+  "Dismiss: {0}",
+  "무시: {0}"
+ ],
+ [
+  "Download {0}",
+  "{0} 다운로드"
+ ],
+ [
+  "Enter {0}...",
+  "{0} 입력…"
+ ],
+ [
+  "Explored {0}",
+  "{0} 탐색함"
+ ],
+ [
+  "Model: {0}, {1}",
+  "모델: {0}, {1}"
+ ],
+ [
+  "No {0} found",
+  "{0}을(를) 찾을 수 없어요"
+ ],
+ [
+  "Open {0}, {1}. {2}",
+  "{0}, {1} 열기. {2}"
+ ],
+ [
+  "Pressing {0}",
+  "{0} 누르는 중"
+ ],
+ [
+  "Removed {0}.",
+  "{0}을(를) 제거했어요."
+ ],
+ [
+  "Stopping {0}",
+  "{0} 중지 중"
+ ],
+ [
+  "Tomorrow {0}",
+  "내일 {0}"
+ ],
+ [
+  "Viewed {0}:{1}-{2}",
+  "{0}:{1}-{2} 확인함"
+ ],
+ [
+  "{0} (Remote)",
+  "{0} (원격)"
+ ],
+ [
+  "{0} (latest)",
+  "{0} (최신)"
+ ],
+ [
+  "{0} (mapped)",
+  "{0} (매핑됨)"
+ ],
+ [
+  "{0} Comments",
+  "댓글 {0}개"
+ ],
+ [
+  "{0} Settings",
+  "{0} 설정"
+ ],
+ [
+  "{0}: {1} tokens",
+  "{0}: 토큰 {1}개"
+ ],
+ [
+  "{0} (Medium)",
+  "{0} (중간)"
+ ],
+ [
+  "Searched {0}",
+  "검색함: {0}"
+ ],
+ [
+  "{0} days ago",
+  "{0}일 전"
+ ],
+ [
+  "Back to {0}",
+  "{0}(으)로 돌아가기"
+ ],
+ [
+  "Move to {0}",
+  "{0}(으)로 이동"
+ ],
+ [
+  "Open in {0}",
+  "{0}에서 열기"
+ ],
+ [
+  "Run {0} now",
+  "{0} 지금 실행"
+ ],
+ [
+  "Work in {0}",
+  "{0}에서 작업"
+ ],
+ [
+  "Applied {0}",
+  "{0} 적용함"
+ ],
+ [
+  "Archive {0}",
+  "{0} 보관"
+ ],
+ [
+  "Connect {0}",
+  "{0} 연결"
+ ],
+ [
+  "Created {0}",
+  "{0} 생성함"
+ ],
+ [
+  "Delete: {0}",
+  "삭제: {0}"
+ ],
+ [
+  "Deleted {0}",
+  "{0} 삭제함"
+ ],
+ [
+  "Editing {0}",
+  "{0} 편집 중"
+ ],
+ [
+  "Failed: {0}",
+  "실패: {0}"
+ ],
+ [
+  "Hello, {0}!",
+  "안녕하세요, {0}님!"
+ ],
+ [
+  "Install {0}",
+  "{0} 설치"
+ ],
+ [
+  "Invalid {0}",
+  "잘못된 {0}"
+ ],
+ [
+  "Listing {0}",
+  "{0} 나열 중"
+ ],
+ [
+  "Matches {0}",
+  "{0} 일치"
+ ],
+ [
+  "Message {0}",
+  "메시지 {0}"
+ ],
+ [
+  "Opening {0}",
+  "{0} 여는 중"
+ ],
+ [
+  "Reading {0}",
+  "{0} 읽는 중"
+ ],
+ [
+  "Restart {0}",
+  "{0} 다시 시작"
+ ],
+ [
+  "Revoke: {0}",
+  "해제: {0}"
+ ],
+ [
+  "Running {0}",
+  "{0} 실행 중"
+ ],
+ [
+  "Setting {0}",
+  "{0} 설정 중"
+ ],
+ [
+  "Updated {0}",
+  "{0} 업데이트함"
+ ],
+ [
+  "Version {0}",
+  "버전 {0}"
+ ],
+ [
+  "{0} / {1} rows",
+  "{0} / {1}행"
+ ],
+ [
+  "{0} [tab: {1}]",
+  "{0} [탭: {1}]"
+ ],
+ [
+  "{0}, {1}, and {2}",
+  "{0}, {1}, {2}"
+ ],
+ [
+  "{0} (XHigh)",
+  "{0} (매우 높음)"
+ ],
+ [
+  "{0} minutes",
+  "{0}분"
+ ],
+ [
+  "{0} seconds",
+  "{0}초"
+ ],
+ [
+  "Set up {0}",
+  "{0} 설정"
+ ],
+ [
+  "(line {0})",
+  "({0}번째 줄)"
+ ],
+ [
+  "Added {0}.",
+  "{0}을(를) 추가했어요."
+ ],
+ [
+  "Adding {0}",
+  "{0} 추가 중"
+ ],
+ [
+  "Agent: {0}",
+  "에이전트: {0}"
+ ],
+ [
+  "Allow {0}?",
+  "{0}을(를) 허용할까요?"
+ ],
+ [
+  "Cancel {0}",
+  "{0} 취소"
+ ],
+ [
+  "Closed {0}",
+  "{0} 닫음"
+ ],
+ [
+  "Column {0}",
+  "열 {0}"
+ ],
+ [
+  "Commit {0}",
+  "{0} 커밋"
+ ],
+ [
+  "Delete {0}",
+  "{0} 삭제"
+ ],
+ [
+  "Edited {0}",
+  "{0} 편집함"
+ ],
+ [
+  "Enable {0}",
+  "{0} 사용"
+ ],
+ [
+  "Error: {0}",
+  "오류: {0}"
+ ],
+ [
+  "Image: {0}",
+  "이미지: {0}"
+ ],
+ [
+  "Moved {0} {1}",
+  "{0} {1} 이동함"
+ ],
+ [
+  "New {0}...",
+  "새 {0}..."
+ ],
+ [
+  "Open {0}, {1}",
+  "{0}, {1} 열기"
+ ],
+ [
+  "Remove {0}",
+  "{0} 제거"
+ ],
+ [
+  "Resume {0}",
+  "{0} 재개"
+ ],
+ [
+  "Self ({0})",
+  "나 ({0})"
+ ],
+ [
+  "Source {0}",
+  "소스 {0}"
+ ],
+ [
+  "Task \"{0}\"",
+  "작업 \"{0}\""
+ ],
+ [
+  "Toggle {0}",
+  "{0} 전환"
+ ],
+ [
+  "Turn: {0}/{1}",
+  "턴: {0}/{1}"
+ ],
+ [
+  "Unmute {0}",
+  "{0} 음소거 해제"
+ ],
+ [
+  "Viewed {0}",
+  "{0} 확인함"
+ ],
+ [
+  "{0} Failed",
+  "{0} 실패"
+ ],
+ [
+  "{0}, error",
+  "{0}, 오류"
+ ],
+ [
+  "{0}, from {1}",
+  "{0}, {1}에서"
+ ],
+ [
+  "{0}. {1} plan",
+  "{0}. {1} 요금제"
+ ],
+ [
+  "{0}/{1} steps",
+  "{0}/{1}단계"
+ ],
+ [
+  "{0} (High)",
+  "{0} (높음)"
+ ],
+ [
+  "{0} minute",
+  "{0}분"
+ ],
+ [
+  "Add ({0})",
+  "추가 ({0})"
+ ],
+ [
+  "Apply {0}",
+  "{0} 적용"
+ ],
+ [
+  "Chunk {0}",
+  "청크 {0}"
+ ],
+ [
+  "Close {0}",
+  "{0} 닫기"
+ ],
+ [
+  "Edit: {0}",
+  "편집: {0}"
+ ],
+ [
+  "Error {0}",
+  "오류 {0}"
+ ],
+ [
+  "Help: {0}",
+  "도움말: {0}"
+ ],
+ [
+  "Image {0}",
+  "이미지 {0}"
+ ],
+ [
+  "Keep: {0}",
+  "유지: {0}"
+ ],
+ [
+  "Move {0} {1}",
+  "{0} {1} 이동"
+ ],
+ [
+  "Pause {0}",
+  "{0} 일시중지"
+ ],
+ [
+  "See {0}: {1}",
+  "{0} 참조: {1}"
+ ],
+ [
+  "Stop {0}?",
+  "{0}을(를) 중지할까요?"
+ ],
+ [
+  "Today {0}",
+  "오늘 {0}"
+ ],
+ [
+  "Tot: {0}/{1}",
+  "합계: {0}/{1}"
+ ],
+ [
+  "Unpin {0}",
+  "{0} 고정 해제"
+ ],
+ [
+  "Using {0}",
+  "{0} 사용 중"
+ ],
+ [
+  "View {0} {1}",
+  "{0} {1} 보기"
+ ],
+ [
+  "{0}, and {1}",
+  "{0} 및 {1}"
+ ],
+ [
+  "{0} (Low)",
+  "{0} (낮음)"
+ ],
+ [
+  "{0} hours",
+  "{0}시간"
+ ],
+ [
+  "Copy {0}",
+  "{0} 복사"
+ ],
+ [
+  "From {0}",
+  "{0}에서"
+ ],
+ [
+  "Hey {0}!",
+  "{0}님, 안녕하세요!"
+ ],
+ [
+  "Line {0}",
+  "{0}번째 줄"
+ ],
+ [
+  "Mute {0}",
+  "{0} 음소거"
+ ],
+ [
+  "Open {0}",
+  "{0} 열기"
+ ],
+ [
+  "Rule {0}",
+  "규칙 {0}"
+ ],
+ [
+  "See {0}.",
+  "{0}을(를) 참조하세요."
+ ],
+ [
+  "Send {0}",
+  "{0} 보내기"
+ ],
+ [
+  "Show {0}",
+  "{0} 표시"
+ ],
+ [
+  "Stop {0}",
+  "{0} 중지"
+ ],
+ [
+  "Turn {0}",
+  "턴 {0}"
+ ],
+ [
+  "View {0}",
+  "{0} 보기"
+ ],
+ [
+  "When {0}",
+  "{0}일 때"
+ ],
+ [
+  "You: {0}",
+  "나: {0}"
+ ],
+ [
+  "{0} Help",
+  "{0} 도움말"
+ ],
+ [
+  "{0} Name",
+  "{0} 이름"
+ ],
+ [
+  "{0} days",
+  "{0}일"
+ ],
+ [
+  "{0} hour",
+  "{0}시간"
+ ],
+ [
+  "Add {0}",
+  "{0} 추가"
+ ],
+ [
+  "All {0}",
+  "{0} 전체"
+ ],
+ [
+  "Bar {0}",
+  "막대 {0}"
+ ],
+ [
+  "Hid {0}",
+  "{0} 숨김"
+ ],
+ [
+  "{0} day",
+  "{0}일"
+ ]
+]

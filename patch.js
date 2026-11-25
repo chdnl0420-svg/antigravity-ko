@@ -1,0 +1,165 @@
+// Antigravity 한글화 패치 적용 / 복원
+//   적용: node patch.js
+//   복원: node patch.js --restore
+// 외부 패키지 없이 app.asar 를 직접 읽고 다시 묶는다.
+'use strict';
+// Antigravity.exe 를 Node 대신 쓸 때(ELECTRON_RUN_AS_NODE=1) .asar 파일을 일반 파일로 다루게 한다.
+process.noAsar = true;
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { execSync } = require('child_process');
+
+const APP_DIR = process.env.ANTIGRAVITY_DIR || path.join(process.env.LOCALAPPDATA, 'Programs', 'Antigravity');
+const RES = path.join(APP_DIR, 'resources');
+const ASAR = path.join(RES, 'app.asar');
+const BACKUP = path.join(RES, 'app.asar.ko-backup');
+const HERE = __dirname;
+const MARK = 'dist/ko_main.js';
+
+function running() {
+  try {
+    const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /FO CSV /NH', { encoding: 'utf8' });
+    // 이 스크립트를 Antigravity.exe 로 돌리는 경우 자기 자신은 빼고 센다.
+    return out.split(/\r?\n/).some(l => {
+      const m = /^"Antigravity\.exe","(\d+)"/i.exec(l.trim());
+      return m && Number(m[1]) !== process.pid;
+    });
+  } catch { return false; }
+}
+
+function readAsar(file) {
+  const buf = fs.readFileSync(file);
+  const headerPickleSize = buf.readUInt32LE(4);
+  const strLen = buf.readUInt32LE(12);
+  const header = JSON.parse(buf.toString('utf8', 16, 16 + strLen));
+  const base = 8 + headerPickleSize;
+  return { buf, header, base };
+}
+
+function walk(node, p, cb) {
+  for (const [name, v] of Object.entries(node.files || {})) {
+    const fp = p ? p + '/' + name : name;
+    if (v.files) walk(v, fp, cb); else cb(fp, v);
+  }
+}
+
+function getNode(header, fp) {
+  let n = header;
+  for (const part of fp.split('/')) { if (!n.files || !n.files[part]) return null; n = n.files[part]; }
+  return n;
+}
+
+function integrity(data) {
+  const blockSize = 4 * 1024 * 1024;
+  const blocks = [];
+  for (let i = 0; i < data.length; i += blockSize) blocks.push(crypto.createHash('sha256').update(data.subarray(i, i + blockSize)).digest('hex'));
+  if (!blocks.length) blocks.push(crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex'));
+  return { algorithm: 'SHA256', hash: crypto.createHash('sha256').update(data).digest('hex'), blockSize, blocks };
+}
+
+function writeAsar(out, header, contents /* Map fp -> Buffer */) {
+  const order = [];
+  let offset = 0;
+  walk(header, '', (fp, node) => {
+    if (node.unpacked || node.link) return;
+    const data = contents.get(fp);
+    node.offset = String(offset);
+    node.size = data.length;
+    if (node.integrity) node.integrity = integrity(data);
+    offset += data.length;
+    order.push(data);
+  });
+  const str = Buffer.from(JSON.stringify(header), 'utf8');
+  const pad = (4 - (str.length % 4)) % 4;
+  const headerPickle = Buffer.alloc(8 + str.length + pad);
+  headerPickle.writeUInt32LE(4 + str.length + pad, 0);
+  headerPickle.writeUInt32LE(str.length, 4);
+  str.copy(headerPickle, 8);
+  const sizePickle = Buffer.alloc(8);
+  sizePickle.writeUInt32LE(4, 0);
+  sizePickle.writeUInt32LE(headerPickle.length, 4);
+  const fd = fs.openSync(out, 'w');
+  fs.writeSync(fd, sizePickle); fs.writeSync(fd, headerPickle);
+  for (const d of order) fs.writeSync(fd, d);
+  fs.closeSync(fd);
+}
+
+function restore() {
+  if (!fs.existsSync(BACKUP)) { console.log('백업이 없어요. 이미 원본 상태일 수 있어요.'); return; }
+  fs.copyFileSync(BACKUP, ASAR);
+  console.log('원본으로 되돌렸어요:', ASAR);
+}
+
+function apply() {
+  const cur = readAsar(ASAR);
+  const patched = !!getNode(cur.header, MARK);
+  if (!patched) {
+    fs.copyFileSync(ASAR, BACKUP); // 원본(또는 업데이트된 새 원본)을 백업
+    console.log('원본 백업:', BACKUP);
+  } else if (!fs.existsSync(BACKUP)) {
+    throw new Error('이미 패치된 app.asar 인데 백업이 없어요. 앱을 재설치한 뒤 다시 실행하세요.');
+  }
+  const src = readAsar(BACKUP);
+  const contents = new Map();
+  walk(src.header, '', (fp, node) => {
+    if (node.unpacked || node.link) return;
+    const o = src.base + Number(node.offset);
+    contents.set(fp, src.buf.subarray(o, o + node.size));
+  });
+
+  const dict = JSON.parse(fs.readFileSync(path.join(HERE, 'data', 'dict.json'), 'utf8'));
+  const tpls = JSON.parse(fs.readFileSync(path.join(HERE, 'data', 'templates.json'), 'utf8'));
+
+  // 1) 화면(preload) 번역 스크립트 덧붙이기 — 샌드박스 preload 라 require 대신 직접 넣는다.
+  const models = fs.readFileSync(path.join(HERE, 'data', 'models.json'), 'utf8');
+  JSON.parse(models); // 형식 확인
+  const rt = fs.readFileSync(path.join(HERE, 'src', 'renderer_translator.js'), 'utf8')
+    .replace('/*__DICT__*/{}', () => JSON.stringify(dict))
+    .replace('/*__TPL__*/[]', () => JSON.stringify(tpls)) + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'model_info.js'), 'utf8')
+      .replace('/*__MODELS__*/{ families: [] }', () => models);
+  const pre = contents.get('dist/preload.js');
+  if (!pre) throw new Error('dist/preload.js 를 찾지 못했어요. 앱 구조가 바뀌었을 수 있어요.');
+  contents.set('dist/preload.js', Buffer.concat([pre, Buffer.from('\n' + rt, 'utf8')]));
+
+  // 2) 메인 프로세스: ko_main.js 를 main.js 맨 앞에서 불러오기
+  const main = contents.get('dist/main.js').toString('utf8');
+  const inj = 'try { require("./ko_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
+  const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
+  contents.set('dist/main.js', Buffer.from(mainNew, 'utf8'));
+
+  // 3) 새 파일 추가
+  const header = src.header; // 백업 버퍼에서 새로 읽은 것이라 바로 고쳐도 됨
+  const dist = getNode(header, 'dist');
+  const addFile = (name, data) => {
+    const node = { size: data.length, offset: '0' };
+    if (getNode(header, 'dist/main.js').integrity) node.integrity = integrity(data);
+    dist.files[name] = node;
+    contents.set('dist/' + name, data);
+  };
+  addFile('ko_main.js', fs.readFileSync(path.join(HERE, 'src', 'ko_main.js')));
+  addFile('ko_dict.json', Buffer.from(JSON.stringify(dict), 'utf8'));
+
+  const tmp = ASAR + '.ko-tmp';
+  writeAsar(tmp, header, contents);
+
+  // 검증: 다시 읽어 바뀌지 않은 파일과 바뀐 파일을 비교
+  const chk = readAsar(tmp);
+  let bad = 0;
+  walk(chk.header, '', (fp, node) => {
+    if (node.unpacked || node.link) return;
+    const o = chk.base + Number(node.offset);
+    if (!chk.buf.subarray(o, o + node.size).equals(contents.get(fp))) bad++;
+  });
+  if (bad) { fs.unlinkSync(tmp); throw new Error('검증 실패: 파일 ' + bad + '개가 어긋나요. 적용하지 않았어요.'); }
+  fs.copyFileSync(tmp, ASAR);
+  fs.unlinkSync(tmp);
+  console.log(`적용 완료: 문구 ${Object.keys(dict).length}개, 템플릿 ${tpls.length}개`);
+}
+
+if (running()) {
+  console.error('Antigravity 가 실행 중이에요. 완전히 종료한 뒤 다시 실행하세요.');
+  process.exit(1);
+}
+if (process.argv.includes('--restore')) restore(); else apply();

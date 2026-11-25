@@ -1,0 +1,65 @@
+# Antigravity 한글화 패치
+
+Google Antigravity 데스크톱 앱(Windows)의 화면을 한국어로 바꾸는 비공식 패치예요.
+Antigravity 2.35.1 에서 만들고 확인했어요.
+
+## 설치
+
+1. 이 리포를 내려받아요. (`Code` → `Download ZIP` 후 압축 풀기, 또는 `git clone`)
+2. Antigravity 를 완전히 종료해요. (트레이 아이콘까지)
+3. `install.cmd` 를 더블클릭해요.
+4. Antigravity 를 다시 켜면 한국어로 나와요.
+
+Node.js 가 없어도 돼요. 없으면 Antigravity 에 들어 있는 Node 로 실행해요.
+
+### 앱이 업데이트되면
+
+업데이트되면 패치가 지워져요. 앱을 종료하고 `install.cmd` 를 다시 실행하면 돼요.
+
+### 원래대로 되돌리기
+
+앱을 종료하고 `restore.cmd` 를 실행해요. 처음 설치할 때 원본을 `resources\app.asar.ko-backup` 으로 백업해 둬요.
+
+## 들어 있는 것
+
+- **화면 한글화**: 메뉴, 버튼, 설정, 안내 문구, 에이전트 작업 단계 문구 등 약 3,600개 문구와 760개 템플릿
+- **네이티브 메뉴·대화상자 한글화**: 트레이·우클릭 메뉴, 확인 창, 알림
+- **모델 메뉴 가격·성능 표시**
+  - 모델 ⓘ 에 마우스: 토큰당 단가와 생각 강도별 `성능 · 비쌈` 점수(0~100)
+  - 생각 강도 항목에 마우스: 그 강도의 성능·비쌈 점수와 단가
+  - 성능 = Artificial Analysis 지능 지수, 비쌈 = 지수 측정 비용(출력 토큰 × 출력 단가)을 고를 수 있는 선택지 중 최고값 100으로 환산
+  - 수치는 `data/models.json` (2026-11-26 기준)
+- **에이전트 한국어 답변 규칙(선택)**: `install-korean-rule.cmd` 를 실행하면 `%USERPROFILE%\.gemini\config\rules\korean.md` 전역 규칙이 추가돼서 에이전트가 항상 한국어로 답해요.
+
+에이전트 답변과 내가 쓴 메시지 본문은 번역하지 않아요(문장이 깨지지 않게). 코드 편집기·터미널·입력창 안의 글자도 그대로 둬요.
+
+## 영어로 남은 문구 채우기
+
+앱을 쓰는 동안 번역 못 한 문구가 `%APPDATA%\Antigravity\ko-missing.json` 에 자동으로 모여요.
+
+1. `node missing.js` 로 아직 사전에 없는 문구를 봐요.
+2. `data/manual.json` 의 `dict` 에 `"영어 원문": "한글"` 을 추가해요. 값이 바뀌는 문구는 `templates` 에 `"Hello {0}": "{0}님 안녕하세요"` 처럼 넣어요.
+3. `node build_dict.js data/chunks` 로 사전을 다시 만들어요.
+4. 앱을 종료하고 `install.cmd` 를 실행해요.
+
+## 동작 방식
+
+- 화면은 `resources\bin\language_server.exe` 가 띄우는 웹 화면이라 원문을 직접 고치기 어려워요.
+- 대신 `resources\app.asar` 안의 `dist/preload.js` 끝에 번역 스크립트를 붙여, 영어 문구가 화면에 나타나면 사전대로 바꿔요.
+- 네이티브 메뉴·대화상자는 `dist/ko_main.js` 가 메인 프로세스에서 번역해요.
+
+| 파일 | 역할 |
+|---|---|
+| `patch.js` | app.asar 백업·패치·복원 (외부 패키지 없음) |
+| `src/renderer_translator.js` | 화면 번역 |
+| `src/model_info.js` | 모델 메뉴 가격·성능 표시 |
+| `src/ko_main.js` | 네이티브 메뉴·대화상자 번역, 미번역 문구 수집 |
+| `data/dict.json`, `data/templates.json` | 번역 사전 (`build_dict.js` 가 생성) |
+| `data/manual.json` | 직접 고친 번역 (자동 번역보다 우선) |
+| `data/chunks/` | 자동 추출·번역 원본 |
+| `data/models.json` | 모델 단가·성능 수치 |
+
+## 주의
+
+- Google 과 관계없는 비공식 패치예요. 앱 파일을 고치므로 문제가 생기면 `restore.cmd` 로 되돌려요.
+- 가격은 API 공시가 기준이에요. 앱 안에서는 금액 대신 할당량이 차감돼요.

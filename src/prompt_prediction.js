@@ -11,7 +11,8 @@
   const EDITOR = '[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"]';
   const USER = '[data-testid="user-message-content"]';
   const ANSWER = '[data-testid="agent-response"] :is([data-step-index], [data-testid="planner-response-text"]) > [data-markdown-root]';
-  const BUSY = '[data-testid="input-cancel-button"], [data-testid="send-button-pending"], [data-testid="send-button-loading"]';
+  const RUNNING = '[data-testid="input-cancel-button"]';
+  const BUSY = `${RUNNING}, [data-testid="send-button-pending"], [data-testid="send-button-loading"]`;
   let current = null, overlay = null, frame = 0, composing = false;
 
   const empty = editor => !editor.textContent.trim() && !editor.querySelector('img, [contenteditable="false"]');
@@ -47,6 +48,14 @@
     if (step == null || !answer.innerText.trim() || !user) return;
     const turn = JSON.stringify([step, user.innerText.trim().slice(-900), answer.innerText.trim().slice(-900)]);
     if (generate && turn === state.previousTurn) return;
+    // The last response can briefly remain on screen while the composer changes from running to idle.
+    if (state.candidate !== turn) {
+      state.candidate = turn;
+      state.candidateAt = performance.now() + 250;
+      setTimeout(schedule, 260);
+      return;
+    }
+    if (performance.now() < state.candidateAt) return;
     state.turn = turn;
     // 대화를 다시 열면 이미 계산한 결과만 조회하고 새 요청은 완료를 직접 본 경우에만 보낸다.
     const transcript = generate ? [...state.view.querySelectorAll(`${USER}, ${ANSWER}`)]
@@ -56,7 +65,7 @@
       .join('\n\n') : null;
     const sequence = state.sequence;
     ipc.invoke('ag-ko-predict-prompt', state.id, state.turn, transcript).then(text => {
-      if (!text || current !== state || state.sequence !== sequence || state.busy || !ready(state.editor)) return;
+      if (!text || current !== state || state.sequence !== sequence || state.busy) return;
       state.suggestion = text;
       schedule();
     }).catch(() => {});
@@ -78,18 +87,20 @@
     if (busy) {
       if (!state.busy) {
         state.sequence++;
-        state.previousTurn = state.turn;
+        state.previousTurn = state.turn ?? state.candidate ?? state.previousTurn;
         state.turn = null;
+        state.candidate = null;
         state.canceled = false;
-        state.dismissed = false;
         state.generate = false;
+        state.ran = false;
       }
+      state.ran ||= Boolean(view.querySelector(RUNNING));
       state.busy = true;
       state.suggestion = null;
       hide();
       return;
     }
-    if (state.busy) state.generate = !state.canceled && ready(editor);
+    if (state.busy) state.generate = state.ran && !state.canceled && ready(editor);
     state.busy = false;
     if (!state.turn && ready(editor)) predict(state, state.generate);
     if (state.suggestion && ready(editor)) show(editor, state.suggestion);
@@ -103,14 +114,9 @@
   }, true);
   document.addEventListener('input', event => {
     if (event.target !== current?.editor) return;
-    current.sequence++;
     current.generate = false;
-    if (current.turn && !current.dismissed) {
-      current.dismissed = true;
-      ipc.send('ag-ko-dismiss-prompt', current.id, current.turn);
-    }
-    current.suggestion = null;
-    hide();
+    if (!ready(current.editor)) hide();
+    schedule();
   }, true);
   document.addEventListener('compositionstart', () => { composing = true; hide(); }, true);
   document.addEventListener('compositionend', () => { composing = false; schedule(); }, true);
@@ -123,7 +129,6 @@
     if (!document.execCommand('insertText', false, text)) return;
     event.preventDefault();
     event.stopPropagation();
-    current.suggestion = null;
     hide();
   }, true);
 

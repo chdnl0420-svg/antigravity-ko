@@ -121,14 +121,16 @@ function apply() {
       .replace('/*__MODELS__*/{ families: [] }', () => models) + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'autoscroll.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8') + '\n' +
-    fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8');
+    fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction.js'), 'utf8');
   const pre = contents.get('dist/preload.js');
   if (!pre) throw new Error('dist/preload.js 를 찾지 못했어요. 앱 구조가 바뀌었을 수 있어요.');
   contents.set('dist/preload.js', Buffer.concat([pre, Buffer.from('\n' + rt, 'utf8')]));
 
   // 2) 메인 프로세스: ko_main.js 를 main.js 맨 앞에서 불러오기
   const main = contents.get('dist/main.js').toString('utf8');
-  const inj = 'try { require("./ko_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
+  const inj = 'try { require("./ko_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
   const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
   contents.set('dist/main.js', Buffer.from(mainNew, 'utf8'));
 
@@ -142,6 +144,7 @@ function apply() {
     contents.set('dist/' + name, data);
   };
   addFile('ko_main.js', fs.readFileSync(path.join(HERE, 'src', 'ko_main.js')));
+  addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
   addFile('ko_dict.json', Buffer.from(JSON.stringify(dict), 'utf8'));
 
   const tmp = ASAR + '.ko-tmp';

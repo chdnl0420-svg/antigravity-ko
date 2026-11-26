@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-rem 에이전트 전역 규칙을 추가합니다: 한국어로 답하기(korean.md), 만든 산출물 채팅에 보여주기(artifacts.md)
+rem rules 폴더의 에이전트 전역 규칙을 추가합니다.
 set "DST=%USERPROFILE%\.gemini\config\rules"
 if not exist "%DST%" mkdir "%DST%"
 for %%F in ("%~dp0rules\*.md") do (

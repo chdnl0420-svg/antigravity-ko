@@ -29,6 +29,8 @@
     "Notice": "공지",
     "Paid Pro": "유료 Pro",
     "Available on paid Google AI Pro and Ultra plans. Not included with your current plan.": "유료 Google AI Pro 및 Ultra 요금제에서 사용할 수 있어요. 현재 요금제에는 포함되어 있지 않아요.",
+    "Antigravity does not support higher rate limits on this Google plan. Consider paid Google AI plans via a personal account or logging in with a Google Cloud project from a business account.": "현재 Google 요금제에서는 Antigravity 사용 한도를 높일 수 없어요. 개인 계정으로 유료 Google AI 요금제를 이용하거나, 비즈니스 계정으로 Google Cloud 프로젝트에 로그인하는 방법을 고려해 보세요.",
+    "View plans": "요금제 보기",
     "Orchestrator": "오케스트레이터",
     "For most deep reasoning and complex problems": "깊은 추론과 복잡한 문제에 알맞아요",
     "For your hardest, long-horizon tasks": "가장 어렵고 오래 걸리는 작업에 알맞아요",
@@ -65,6 +67,9 @@
     "Enter a URL (e.g. http://localhost:8080)": "URL 입력 (예: http://localhost:8080)"
   },
   "templates": {
+    "{0} is now available on paid Pro and Ultra plans. Third-party model access will no longer be available on your current plan starting on {1}.": "{0} 모델을 유료 Pro 및 Ultra 요금제에서 사용할 수 있어요. {1}부터 현재 요금제에서는 타사 모델을 사용할 수 없어요.",
+    "{0} is now available on paid Pro and Ultra plans.": "{0} 모델을 유료 Pro 및 Ultra 요금제에서 사용할 수 있어요.",
+    "Third-party model access will no longer be available on your current plan starting on {0}.": "{0}부터 현재 요금제에서는 타사 모델을 사용할 수 없어요.",
     "Good to see you, {0}. What's next?": "반가워요, {0}님. 다음엔 무엇을 할까요?",
     "Welcome back, {0}. Where should we pick up?": "다시 오셨네요, {0}님. 어디서부터 이어 갈까요?",
     "{0} that may offload routine steps to Hydrogen. Same {1}-level quality, fewer tokens used.": "반복적인 단계를 Hydrogen 에 맡길 수 있는 {0}이에요. {1} 수준의 품질 그대로 토큰은 더 적게 써요.",

@@ -3621,6 +3621,8 @@
  "Notice": "공지",
  "Paid Pro": "유료 Pro",
  "Available on paid Google AI Pro and Ultra plans. Not included with your current plan.": "유료 Google AI Pro 및 Ultra 요금제에서 사용할 수 있어요. 현재 요금제에는 포함되어 있지 않아요.",
+ "Antigravity does not support higher rate limits on this Google plan. Consider paid Google AI plans via a personal account or logging in with a Google Cloud project from a business account.": "현재 Google 요금제에서는 Antigravity 사용 한도를 높일 수 없어요. 개인 계정으로 유료 Google AI 요금제를 이용하거나, 비즈니스 계정으로 Google Cloud 프로젝트에 로그인하는 방법을 고려해 보세요.",
+ "View plans": "요금제 보기",
  "For most deep reasoning and complex problems": "깊은 추론과 복잡한 문제에 알맞아요",
  "For your hardest, long-horizon tasks": "가장 어렵고 오래 걸리는 작업에 알맞아요",
  "The original Gemini 4 model for advanced workflows. Leaving on Nov 30.": "고급 워크플로용 초기 Gemini 4 모델이에요. 11월 30일에 종료돼요.",

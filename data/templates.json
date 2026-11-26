@@ -8,6 +8,10 @@
   "브라우저 도구는 이 창이 연결된 SSH 호스트 {0}에서 실행되는데, 그곳의 Chrome이 원격 디버깅을 허용하지 않아요. 이 컴퓨터가 아니라 {1}에서 다음 단계를 완료하세요:"
  ],
  [
+  "{0} is now available on paid Pro and Ultra plans. Third-party model access will no longer be available on your current plan starting on {1}.",
+  "{0} 모델을 유료 Pro 및 Ultra 요금제에서 사용할 수 있어요. {1}부터 현재 요금제에서는 타사 모델을 사용할 수 없어요."
+ ],
+ [
   "You have {0} conversations in progress. Updating will interrupt them, and they will automatically resume once the update completes.",
   "진행 중인 대화가 {0}개 있어요. 업데이트하면 대화가 중단되지만 업데이트가 끝나면 자동으로 다시 시작돼요."
  ],
@@ -66,6 +70,10 @@
  [
   "MCP server {0} requires authentication: sign in to \"{1}\" in the Accounts section of plugin \"{2}\"",
   "MCP 서버 {0}에 인증이 필요해요: 플러그인 \"{2}\"의 계정 섹션에서 \"{1}\"에 로그인하세요"
+ ],
+ [
+  "Third-party model access will no longer be available on your current plan starting on {0}.",
+  "{0}부터 현재 요금제에서는 타사 모델을 사용할 수 없어요."
  ],
  [
   "When toggled on, {0} collects usage data to help Google enhance performance and features.",
@@ -310,6 +318,10 @@
  [
   "WebSocket connection to {0} closed before opening",
   "{0}에 대한 WebSocket 연결이 열리기 전에 닫혔어요"
+ ],
+ [
+  "{0} is now available on paid Pro and Ultra plans.",
+  "{0} 모델을 유료 Pro 및 Ultra 요금제에서 사용할 수 있어요."
  ],
  [
   "Added MCP server \"{0}\", but it failed to start: {1}",

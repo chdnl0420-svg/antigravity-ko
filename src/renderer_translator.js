@@ -29,6 +29,12 @@
     }
 
     const cache = new Map();
+    const MONTHS = 'January February March April May June July August September October November December'.split(' ');
+    function formatDate(value) {
+      const date = /^([A-Za-z]+) (0?[1-9]|[12]\d|3[01]), (\d{4})$/.exec(value);
+      const month = date && MONTHS.indexOf(date[1]) + 1;
+      return month ? `${date[3]}년 ${month}월 ${Number(date[2])}일` : null;
+    }
     function translateCore(s) {
       const hit = DICT.get(s);
       if (hit !== undefined) return hit;
@@ -44,7 +50,7 @@
         if (!m) continue;
         const vals = {};
         t.order.forEach((n, i) => { vals[n] = m[i + 1]; });
-        out = t.ko.replace(/\{(\d+)\}/g, (_, n) => (vals[n] !== undefined ? translateCore(vals[n]) || vals[n] : ''));
+        out = t.ko.replace(/\{(\d+)\}/g, (_, n) => (vals[n] !== undefined ? formatDate(vals[n]) || translateCore(vals[n]) || vals[n] : ''));
         break;
       }
       if (cache.size > 5000) cache.clear();

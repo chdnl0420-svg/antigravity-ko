@@ -189,7 +189,8 @@ function apply() {
   // 2) 메인 프로세스: ko_main.js 를 main.js 맨 앞에서 불러오기
   const main = contents.get('dist/main.js').toString('utf8');
   const inj = 'try { require("./ko_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
-    'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
+    'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
   const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
   contents.set('dist/main.js', Buffer.from(mainNew, 'utf8'));
 
@@ -204,6 +205,7 @@ function apply() {
   };
   addFile('ko_main.js', fs.readFileSync(path.join(HERE, 'src', 'ko_main.js')));
   addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
+  addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   if (autoRepatch) {
     addFile('update_patch_main.js', fs.readFileSync(path.join(HERE, 'src', 'update_patch_main.js')));
     addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));

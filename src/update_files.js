@@ -7,7 +7,7 @@ const PATCH_FOLDER = 'ko-patch';
 const PATCH_FILES = [
   'patch.js', 'data/dict.json', 'data/templates.json', 'data/models.json',
   'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js',
-  'src/turbo_approve.js', 'src/prompt_prediction.js', 'src/prompt_prediction_main.js', 'src/ko_main.js',
+  'src/turbo_approve.js', 'src/turbo_approve_main.js', 'src/prompt_prediction.js', 'src/prompt_prediction_main.js', 'src/ko_main.js',
   'src/update_files.js', 'src/update_patch_main.js', 'src/update_patch_worker.ps1',
   'src/update_patch_launcher.vbs',
 ];

@@ -9,6 +9,7 @@ const PATCH_FILES = [
   'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js',
   'src/turbo_approve.js', 'src/prompt_prediction.js', 'src/prompt_prediction_main.js', 'src/ko_main.js',
   'src/update_files.js', 'src/update_patch_main.js', 'src/update_patch_worker.ps1',
+  'src/update_patch_launcher.vbs',
 ];
 
 function copyPatch(from, to) {

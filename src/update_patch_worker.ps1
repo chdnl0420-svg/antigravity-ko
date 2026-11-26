@@ -27,14 +27,29 @@ $job = Get-Content -LiteralPath (Join-Path $jobDir 'job.json') -Raw -Encoding UT
 $appExe = Join-Path $job.appDir 'Antigravity.exe'
 $message = $null
 
+function Write-UpdateLog([string]$Text) {
+    if ($job.logFile) { Add-Content -LiteralPath $job.logFile -Value "[$(Get-Date -Format s)] $Text" -Encoding UTF8 -ErrorAction SilentlyContinue }
+}
+
+Write-UpdateLog 'Update worker ready.'
+New-Item -ItemType File -Path (Join-Path $jobDir 'ready') | Out-Null
+$request = Join-Path $jobDir 'installer.json'
+$deadline = [DateTime]::UtcNow.AddSeconds(60)
+while (-not (Test-Path -LiteralPath $request)) {
+    if (-not (Test-Path -LiteralPath $jobDir) -or [DateTime]::UtcNow -gt $deadline) { return }
+    Start-Sleep -Milliseconds 100
+}
+$install = Get-Content -LiteralPath $request -Raw -Encoding UTF8 | ConvertFrom-Json
+
 try {
     $owner = Get-Process -Id $job.ownerPid -ErrorAction SilentlyContinue
     if ($owner -and $owner.Path -eq $appExe -and -not $owner.WaitForExit(60000)) { throw 'Antigravity가 종료되지 않았어요.' }
     Wait-ForAntigravity $appExe
 
     # -Wait waits for the installer and the process tree, including NSIS's detached second stage.
-    $installerArgs = ($job.args | ForEach-Object { Quote-Argument $_ }) -join ' '
-    $installer = Start-Process -FilePath $job.command -ArgumentList $installerArgs -WorkingDirectory $jobDir -WindowStyle Hidden -Wait -PassThru
+    Write-UpdateLog 'Starting official installer.'
+    $installerArgs = ($install.args | ForEach-Object { Quote-Argument $_ }) -join ' '
+    $installer = Start-Process -FilePath $install.command -ArgumentList $installerArgs -WorkingDirectory $jobDir -WindowStyle Hidden -Wait -PassThru
     if ($installer.ExitCode -ne 0) { throw "공식 업데이트 설치를 완료하지 못했어요. 종료 코드 $($installer.ExitCode)" }
 
     $installed = Get-ProductRelease (Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion
@@ -55,17 +70,20 @@ try {
         $LASTEXITCODE = $patch.ExitCode
     }
     if ($LASTEXITCODE -ne 0) { throw "새 버전에 패치를 적용하지 못했어요. 종료 코드 $LASTEXITCODE" }
+    Write-UpdateLog 'Patch applied.'
 } catch {
     $message = $_.Exception.Message
 } finally {
     if (Test-Path Env:ELECTRON_RUN_AS_NODE) { Remove-Item Env:ELECTRON_RUN_AS_NODE }
     try {
         if ((Test-Path -LiteralPath $appExe) -and -not (Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $appExe)) {
-            Start-Process -FilePath $appExe
+            Start-Process -FilePath $appExe -WorkingDirectory $job.appDir
+            Write-UpdateLog 'Antigravity launch requested.'
         }
     } catch { $message = $_.Exception.Message }
 
     if ($message) {
+        Write-UpdateLog $message
         Add-Type -AssemblyName System.Windows.Forms
         [void][System.Windows.Forms.MessageBox]::Show($message, '업데이트 및 패치', 'OK', 'Warning')
     }

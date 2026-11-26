@@ -96,11 +96,12 @@ function restore() {
 function patchUpdater(contents, dict) {
   const updater = contents.get('dist/updater.js')?.toString('utf8');
   const begin = "if (process.platform === 'win32' && updater.installerPath) {";
+  const shutdown = "const { killLanguageServer } = await Promise.resolve().then(() => __importStar(require('./languageServer')));";
   const install = 'electron_updater_1.autoUpdater.quitAndInstall(isSilent, true);';
   const failed = 'if (!launched) {';
   const label = 'item.label = step;';
   const check = 'function checkForUpdates(isManual = false) {';
-  if (!updater || ![begin, failed, label, check].every(anchor => updater.split(anchor).length === 2) ||
+  if (!updater || ![begin, shutdown, failed, label, check].every(anchor => updater.split(anchor).length === 2) ||
       updater.split(install).length !== 3 ||
       !contents.get('node_modules/electron-updater/out/NsisUpdater.js')?.includes('this.spawnLog(installerPath, args)')) return false;
 
@@ -112,9 +113,10 @@ function patchUpdater(contents, dict) {
   });
 
   // All native install entry points share this official Windows updater branch.
-  const updated = updater.replace(begin, `${begin}
-        const koUpdate = !isSilent ? require('./update_patch_main').prepare(updater, getLastState().update?.version) : null;
-        if (!isSilent && !koUpdate) return;`)
+  const updated = updater.replace(begin, `${begin}\n        let koUpdate;`)
+    .replace(shutdown, `koUpdate = !isSilent ? await require('./update_patch_main').prepare(updater, getLastState().update?.version) : null;
+            if (!isSilent && !koUpdate) return;
+            ${shutdown}`)
     .replace(install, `if (koUpdate) koUpdate.install(); else ${install}`)
     .replace(failed, `${failed}\n                koUpdate?.dispose();`)
     .replace(check, `${check}

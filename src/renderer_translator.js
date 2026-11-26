@@ -97,7 +97,12 @@
       const v = node.nodeValue;
       if (!v || done.get(node) === v) return;
       if (skipped(node.parentElement)) return;
-      const t = translate(v);
+      let t = translate(v);
+      if (v === 'Update' && DICT.get('Update Available') === '업데이트 및 패치' &&
+          node.parentElement?.closest('button[data-autofocus="true"]')) {
+        const title = node.parentElement.closest('[role="dialog"]')?.querySelector('h1, h2, [role="heading"]');
+        if (title && ['Update Available', '업데이트 및 패치'].includes(title.textContent.trim())) t = '업데이트 및 패치';
+      }
       if (t != null && t !== v) setNode(node, v, t);
       else if (t == null) noteMissing(v, node.parentElement);
     }
@@ -126,10 +131,13 @@
 
     // 문구가 <span> 등 여러 인라인 요소에 나뉘어 있는 경우(예: <span>No</span> <b>automations</b> yet)
     const INLINE = /^(SPAN|B|STRONG|EM|I|SMALL|MARK|U|A|LABEL)$/;
+    const UPDATE_BUTTON = '[data-testid="app-update-button"],[data-testid="manual-update-button"]';
     const deepDone = new WeakMap();
     function doDeep(el) {
       if (!el || el.nodeType !== 1 || el.childElementCount === 0 || el.childElementCount > 6) return;
       if (skipped(el)) return;
+      // The update label and the native icon/arrow are separate targets even when both are spans.
+      if (el.matches(UPDATE_BUTTON)) return;
       const texts = [];
       const ok = (function collect(e) {
         for (const c of e.childNodes) {

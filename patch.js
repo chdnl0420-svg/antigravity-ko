@@ -9,12 +9,14 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
+const { PATCH_FOLDER, copyPatch } = require('./src/update_files');
 
-const APP_DIR = process.env.ANTIGRAVITY_DIR || path.join(process.env.LOCALAPPDATA, 'Programs', 'Antigravity');
+const HERE = __dirname;
+const APP_DIR = process.env.ANTIGRAVITY_DIR || (path.basename(HERE) === PATCH_FOLDER
+  ? path.dirname(HERE) : path.join(process.env.LOCALAPPDATA, 'Programs', 'Antigravity'));
 const RES = path.join(APP_DIR, 'resources');
 const ASAR = path.join(RES, 'app.asar');
 const BACKUP = path.join(RES, 'app.asar.ko-backup');
-const HERE = __dirname;
 const MARK = 'dist/ko_main.js';
 
 function running() {
@@ -91,6 +93,60 @@ function restore() {
   console.log('원본으로 되돌렸어요:', ASAR);
 }
 
+function patchUpdater(contents, dict) {
+  const updater = contents.get('dist/updater.js')?.toString('utf8');
+  const begin = "if (process.platform === 'win32' && updater.installerPath) {";
+  const install = 'electron_updater_1.autoUpdater.quitAndInstall(isSilent, true);';
+  const failed = 'if (!launched) {';
+  const label = 'item.label = step;';
+  const check = 'function checkForUpdates(isManual = false) {';
+  if (!updater || ![begin, failed, label, check].every(anchor => updater.split(anchor).length === 2) ||
+      updater.split(install).length !== 3 ||
+      !contents.get('node_modules/electron-updater/out/NsisUpdater.js')?.includes('this.spawnLog(installerPath, args)')) return false;
+
+  const title = '업데이트 및 패치';
+  const checkTitle = `${title} 확인`;
+  Object.assign(dict, {
+    'Update Available': title, 'Restart to Update': title, 'Install Update': title,
+    'Update Anyway': title, 'Check for Updates': checkTitle,
+  });
+
+  // All native install entry points share this official Windows updater branch.
+  const updated = updater.replace(begin, `${begin}
+        const koUpdate = !isSilent ? require('./update_patch_main').prepare(updater, getLastState().update?.version) : null;
+        if (!isSilent && !koUpdate) return;`)
+    .replace(install, `if (koUpdate) koUpdate.install(); else ${install}`)
+    .replace(failed, `${failed}\n                koUpdate?.dispose();`)
+    .replace(check, `${check}
+    if (isManual && getLastState().type === types_1.UpdateState.Ready && electron_updater_1.autoUpdater.installerPath) {
+        void quitAndInstall();
+        return;
+    }`)
+    .replace(label, `item.label = step === MenuUpdateStep.RestartToUpdate ? ${JSON.stringify(title)}
+            : step === MenuUpdateStep.CheckForUpdates ? ${JSON.stringify(checkTitle)} : step;`);
+  contents.set('dist/updater.js', Buffer.from(updated, 'utf8'));
+  return true;
+}
+
+function savePatchCopy() {
+  const folder = path.join(APP_DIR, PATCH_FOLDER);
+  const staging = fs.mkdtempSync(path.join(APP_DIR, '.ko-patch-'));
+  const next = path.join(staging, 'next');
+  const previous = path.join(staging, 'previous');
+  try {
+    copyPatch(HERE, next);
+    if (fs.existsSync(folder)) fs.renameSync(folder, previous);
+    try { fs.renameSync(next, folder); }
+    catch (error) {
+      if (fs.existsSync(previous)) fs.renameSync(previous, folder);
+      throw error;
+    }
+  } finally {
+    // Preserve the previous copy if Windows prevented rolling the rename back.
+    if (!fs.existsSync(previous) || fs.existsSync(folder)) fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 function apply() {
   const cur = readAsar(ASAR);
   const patched = !!getNode(cur.header, MARK);
@@ -110,6 +166,7 @@ function apply() {
 
   const dict = JSON.parse(fs.readFileSync(path.join(HERE, 'data', 'dict.json'), 'utf8'));
   const tpls = JSON.parse(fs.readFileSync(path.join(HERE, 'data', 'templates.json'), 'utf8'));
+  const autoRepatch = patchUpdater(contents, dict);
 
   // 1) 화면(preload) 번역 스크립트 덧붙이기 — 샌드박스 preload 라 require 대신 직접 넣는다.
   const models = fs.readFileSync(path.join(HERE, 'data', 'models.json'), 'utf8');
@@ -145,6 +202,10 @@ function apply() {
   };
   addFile('ko_main.js', fs.readFileSync(path.join(HERE, 'src', 'ko_main.js')));
   addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
+  if (autoRepatch) {
+    addFile('update_patch_main.js', fs.readFileSync(path.join(HERE, 'src', 'update_patch_main.js')));
+    addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
+  }
   addFile('ko_dict.json', Buffer.from(JSON.stringify(dict), 'utf8'));
 
   const tmp = ASAR + '.ko-tmp';
@@ -159,8 +220,12 @@ function apply() {
     if (!chk.buf.subarray(o, o + node.size).equals(contents.get(fp))) bad++;
   });
   if (bad) { fs.unlinkSync(tmp); throw new Error('검증 실패: 파일 ' + bad + '개가 어긋나요. 적용하지 않았어요.'); }
-  fs.copyFileSync(tmp, ASAR);
-  fs.unlinkSync(tmp);
+  try {
+    savePatchCopy();
+    fs.renameSync(tmp, ASAR);
+  } finally {
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  }
   console.log(`적용 완료: 문구 ${Object.keys(dict).length}개, 템플릿 ${tpls.length}개`);
 }
 

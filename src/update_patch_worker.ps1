@@ -18,6 +18,27 @@ function Wait-ForAntigravity([string]$Executable) {
     throw 'Antigravity가 종료되지 않았어요.'
 }
 
+function Close-AntigravityAfterInstall([string]$Executable) {
+    # 공식 설치 프로그램이 새 버전을 바로 띄우기도 한다. 패치 전에 그 창을 닫고, 패치가 끝나면 다시 연다.
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $running = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
+        if ($running.Count -gt 0) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($running.Count -eq 0) { return }
+
+    Write-UpdateLog 'Closing Antigravity started by the installer.'
+    $running | Where-Object MainWindowHandle -ne 0 | ForEach-Object { [void]$_.CloseMainWindow() }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $deadline -and @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable).Count -gt 0) {
+        Start-Sleep -Milliseconds 250
+    }
+    # 방금 설치 프로그램이 띄운 창이라 작업 중인 내용이 없다. 남은 프로세스는 강제로 닫는다.
+    Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable | Stop-Process -Force -ErrorAction SilentlyContinue
+    Wait-ForAntigravity $Executable
+}
+
 function Quote-Argument([string]$Value) {
     return '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
@@ -57,7 +78,7 @@ try {
         if ($installed -ne (Get-ProductRelease $job.targetVersion)) { throw '요청한 새 버전이 설치되지 않았어요.' }
     } elseif ($installed -le (Get-ProductRelease $job.oldVersion)) { throw '설치된 버전이 바뀌지 않았어요.' }
 
-    Wait-ForAntigravity $appExe
+    Close-AntigravityAfterInstall $appExe
     $env:ANTIGRAVITY_DIR = $job.appDir
     $patchScript = Join-Path $jobDir 'patch.js'
     $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

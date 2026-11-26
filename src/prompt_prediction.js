@@ -100,7 +100,7 @@
       hide();
       return;
     }
-    if (state.busy) state.generate = state.ran && !state.canceled && ready(editor);
+    if (state.busy) state.generate = state.ran && !state.canceled;
     state.busy = false;
     if (!state.turn && ready(editor)) predict(state, state.generate);
     if (state.suggestion && ready(editor)) show(editor, state.suggestion);
@@ -114,7 +114,6 @@
   }, true);
   document.addEventListener('input', event => {
     if (event.target !== current?.editor) return;
-    current.generate = false;
     if (!ready(current.editor)) hide();
     schedule();
   }, true);

@@ -40,14 +40,16 @@
     editor.parentElement.append(overlay);
   }
 
-  function predict(state, generate) {
+  function predict(state) {
+    if (performance.now() < state.retryAt) return;
     const latest = state.view.querySelector('[data-turn-content="latest"]');
     const answer = latest && [...latest.querySelectorAll(ANSWER)].at(-1);
-    const step = answer?.closest('[data-step-index]')?.dataset.stepIndex;
+    const step = answer?.closest('[data-step-index]')?.dataset.stepIndex ?? '';
     const user = latest?.querySelector(USER);
-    if (step == null || !answer.innerText.trim() || !user) return;
+    if (!answer?.innerText.trim() || !user) return;
     const turn = JSON.stringify([step, user.innerText.trim().slice(-900), answer.innerText.trim().slice(-900)]);
-    if (generate && turn === state.previousTurn) return;
+    if (state.waitNewTurn && turn === state.previousTurn) return;
+    state.waitNewTurn = false;
     // The last response can briefly remain on screen while the composer changes from running to idle.
     if (state.candidate !== turn) {
       state.candidate = turn;
@@ -57,17 +59,28 @@
     }
     if (performance.now() < state.candidateAt) return;
     state.turn = turn;
-    // 대화를 다시 열면 이미 계산한 결과만 조회하고 새 요청은 완료를 직접 본 경우에만 보낸다.
-    const transcript = generate ? [...state.view.querySelectorAll(`${USER}, ${ANSWER}`)]
+    const transcript = [...state.view.querySelectorAll(`${USER}, ${ANSWER}`)]
       .filter(element => element.closest(VIEW) === state.view)
       .slice(-6)
       .map(element => `${element.matches(USER) ? '사용자' : '응답'}: ${element.innerText.trim().slice(0, 900)}`)
-      .join('\n\n') : null;
+      .join('\n\n');
     const sequence = state.sequence;
     ipc.invoke('ag-ko-predict-prompt', state.id, state.turn, transcript).then(text => {
-      if (!text || current !== state || state.sequence !== sequence || state.busy) return;
-      state.suggestion = text;
-      schedule();
+      if (current !== state || state.sequence !== sequence || state.busy) return;
+      if (text) {
+        state.suggestion = text;
+        schedule();
+        return;
+      }
+      // 일시적인 CLI 실패나 중단으로 비어 돌아오면 잠시 뒤 재시도한다.
+      if (state.retryCount < 2) {
+        state.retryCount++;
+        state.turn = null;
+        state.candidate = null;
+        const backoff = 2000 * state.retryCount;
+        state.retryAt = performance.now() + backoff;
+        setTimeout(schedule, backoff + 50);
+      }
     }).catch(() => {});
   }
 
@@ -79,7 +92,11 @@
     if (!editor || editor.closest(VIEW) !== view) { current = null; hide(); return; }
     if (current?.view !== view || current.editor !== editor || current.id !== view.dataset.cascadeId) {
       hide();
-      current = { view, editor, id: view.dataset.cascadeId, busy: false, sequence: 0, suggestion: null, turn: null };
+      current = {
+        view, editor, id: view.dataset.cascadeId, busy: false, sequence: 0,
+        suggestion: null, turn: null, candidate: null, candidateAt: 0,
+        previousTurn: null, waitNewTurn: false, canceled: false, retryCount: 0, retryAt: 0,
+      };
     }
 
     const state = current;
@@ -87,22 +104,23 @@
     if (busy) {
       if (!state.busy) {
         state.sequence++;
-        state.previousTurn = state.turn ?? state.candidate ?? state.previousTurn;
+        // 이미 확정된 이전 턴만 기록해 깜빡임으로 새 턴이 건너뛰어지지 않게 한다.
+        if (state.turn) state.previousTurn = state.turn;
         state.turn = null;
         state.candidate = null;
         state.canceled = false;
-        state.generate = false;
-        state.ran = false;
+        state.waitNewTurn = false;
+        state.retryCount = 0;
+        state.retryAt = 0;
       }
-      state.ran ||= Boolean(view.querySelector(RUNNING));
+      if (view.querySelector(RUNNING)) state.waitNewTurn = true;
       state.busy = true;
       state.suggestion = null;
       hide();
       return;
     }
-    if (state.busy) state.generate = state.ran && !state.canceled;
     state.busy = false;
-    if (!state.turn && ready(editor)) predict(state, state.generate);
+    if (!state.turn && !state.canceled && ready(editor)) predict(state);
     if (state.suggestion && ready(editor)) show(editor, state.suggestion);
     else hide();
   }
@@ -113,15 +131,23 @@
     if (current?.view.contains(event.target) && event.target.closest('[data-testid="input-cancel-button"]')) current.canceled = true;
   }, true);
   document.addEventListener('input', event => {
-    if (event.target !== current?.editor) return;
+    if (!current?.editor?.contains(event.target)) return;
     if (!ready(current.editor)) hide();
     schedule();
   }, true);
-  document.addEventListener('compositionstart', () => { composing = true; hide(); }, true);
-  document.addEventListener('compositionend', () => { composing = false; schedule(); }, true);
+  document.addEventListener('compositionstart', event => {
+    if (current?.editor?.contains(event.target)) { composing = true; hide(); }
+  }, true);
+  document.addEventListener('compositionend', () => {
+    if (composing) { composing = false; schedule(); }
+  }, true);
+  document.addEventListener('focusout', event => {
+    if (composing && current?.editor?.contains(event.target)) { composing = false; schedule(); }
+  }, true);
   document.addEventListener('keydown', event => {
+    if (composing && !event.isComposing && event.keyCode !== 229) composing = false;
     if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
-        event.repeat || event.isComposing || event.keyCode === 229 || !overlay || event.target !== current?.editor ||
+        event.repeat || event.isComposing || event.keyCode === 229 || !overlay || !current?.editor?.contains(event.target) ||
         location.pathname !== `/c/${current.id}` || !ready(current.editor)) return;
     const text = current.suggestion;
     // 브라우저의 입력 명령을 사용하면 Lexical의 초안 상태에도 반영되고 실행 취소가 된다.
@@ -145,7 +171,7 @@
     document.head.append(style);
     new MutationObserver(schedule).observe(document.body, {
       subtree: true, childList: true, characterData: true, attributes: true,
-      attributeFilter: ['aria-expanded', 'contenteditable', 'data-cascade-id'],
+      attributeFilter: ['aria-expanded', 'contenteditable', 'data-cascade-id', 'data-testid', 'data-turn-content', 'data-step-index'],
     });
     schedule();
   }

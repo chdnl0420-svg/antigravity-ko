@@ -139,10 +139,16 @@ function ensureRemoteView(ownerWin) {
       try { view.webContents.focus(); } catch {}
     }
   };
-  view.webContents.on('did-finish-load', focusView);
+  const flushCookies = () => {
+    try {
+      if (!view.webContents.isDestroyed()) view.webContents.session.cookies.flushStore().catch(() => {});
+    } catch {}
+  };
+  view.webContents.on('did-finish-load', () => { focusView(); flushCookies(); });
   view.webContents.on('did-navigate-in-page', focusView);
   ownerWin.on('focus', focusView);
   ownerWin.once('closed', () => {
+    flushCookies();
     try { ownerWin.off('focus', focusView); } catch {}
     const cur = remoteViews.get(winId);
     if (cur === entry) remoteViews.delete(winId);

@@ -540,10 +540,11 @@
     }
 
     function computeRightPaneBounds() {
-      // 왼쪽 사이드바 열의 오른쪽 경계를 찾아 오른쪽 메인 AI 영역 좌표를 계산한다.
+      // 왼쪽 사이드바 열의 오른쪽 경계와 상단 타이틀바 아래 영역을 계산한다.
       const anchor = tabBar || currentList;
       let sidebarRight = 260;
-      let top = 0;
+      const overlayHeight = navigator.windowControlsOverlay?.getTitlebarAreaRect?.()?.height || 0;
+      let top = Math.max(38, Math.ceil(overlayHeight));
       if (anchor) {
         let el = anchor;
         while (el && el.parentElement && el.parentElement !== document.body) {
@@ -558,7 +559,7 @@
       if (mainView) {
         const mr = mainView.getBoundingClientRect();
         if (mr.width >= 200 && mr.height >= 200) {
-          top = Math.max(0, Math.floor(mr.top));
+          top = Math.max(top, Math.floor(mr.top));
           if (mr.left >= 160 && mr.left <= window.innerWidth * 0.6) sidebarRight = Math.floor(mr.left);
         }
       }

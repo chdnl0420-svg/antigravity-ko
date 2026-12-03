@@ -108,7 +108,8 @@ ipcMain.handle('ag-ko-open-remote-session', async (event, windowId, cascadeId) =
 });
 
 function ensureRemoteView(ownerWin) {
-  const existing = remoteViews.get(ownerWin.id);
+  const winId = ownerWin.id;
+  const existing = remoteViews.get(winId);
   if (existing && !existing.view.webContents.isDestroyed()) return existing;
 
   const view = new WebContentsView({
@@ -131,7 +132,7 @@ function ensureRemoteView(ownerWin) {
   });
 
   const entry = { win: ownerWin, view, attached: false, loadedUrl: '' };
-  remoteViews.set(ownerWin.id, entry);
+  remoteViews.set(winId, entry);
 
   const focusView = () => {
     if (entry.attached && !view.webContents.isDestroyed()) {
@@ -142,9 +143,9 @@ function ensureRemoteView(ownerWin) {
   view.webContents.on('did-navigate-in-page', focusView);
   ownerWin.on('focus', focusView);
   ownerWin.once('closed', () => {
-    ownerWin.off('focus', focusView);
-    const cur = remoteViews.get(ownerWin.id);
-    if (cur === entry) remoteViews.delete(ownerWin.id);
+    try { ownerWin.off('focus', focusView); } catch {}
+    const cur = remoteViews.get(winId);
+    if (cur === entry) remoteViews.delete(winId);
     try { if (!view.webContents.isDestroyed()) view.webContents.close(); } catch {}
   });
   return entry;

@@ -95,11 +95,17 @@
     }
 
     const schedule = () => { if (!frame) frame = requestAnimationFrame(render); };
+    let lastFocusPoll = 0;
     function start() {
       if (!document.body) return setTimeout(start, 20);
       new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
-      setTimeout(() => poll(false), 12000);
-      setInterval(() => poll(false), 5 * 60 * 1000);
+      setTimeout(() => poll(true), 4000);
+      setInterval(() => poll(true), 60 * 1000);
+      window.addEventListener('focus', () => {
+        if (Date.now() - lastFocusPoll < 30 * 1000) return;
+        lastFocusPoll = Date.now();
+        poll(true);
+      });
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();

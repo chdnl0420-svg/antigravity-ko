@@ -8,9 +8,10 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP } = require('./update_files');
 
-const CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const CHECK_INTERVAL_MS = 2 * 60 * 1000;
 let installedCommit = null;
 let latestCommit = null;
+let lastCheckedAt = 0;
 let checking = false;
 let updating = false;
 let lastError = null;
@@ -75,6 +76,7 @@ async function fetchLatestCommitViaApi() {
 async function checkForPatchUpdate() {
   if (checking || updating) return;
   checking = true;
+  lastCheckedAt = Date.now();
   try {
     const current = readInstalledCommit();
     if (!current) return;
@@ -151,7 +153,7 @@ async function startSelfUpdate() {
 
 ipcMain.handle('ag-ko-patch-update-status', async (event, forceCheck) => {
   if (!isValidHubSender(event)) return { available: false };
-  if (forceCheck) await checkForPatchUpdate();
+  if (forceCheck || Date.now() - lastCheckedAt > 60 * 1000) await checkForPatchUpdate();
   return getStatus();
 });
 
@@ -160,5 +162,5 @@ ipcMain.handle('ag-ko-patch-update-install', async (event) => {
   return startSelfUpdate();
 });
 
-setTimeout(() => { checkForPatchUpdate().catch(() => {}); }, 8000);
+setTimeout(() => { checkForPatchUpdate().catch(() => {}); }, 3000);
 setInterval(() => { checkForPatchUpdate().catch(() => {}); }, CHECK_INTERVAL_MS);

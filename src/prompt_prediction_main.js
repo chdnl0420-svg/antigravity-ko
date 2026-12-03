@@ -133,11 +133,17 @@ function runPrediction(executable, directory, transcript, signal) {
 
 function cacheKey(event, id, turn) {
   const frame = event.senderFrame;
-  // 앱의 최상위 대화 창에서만 정해진 모델 호출을 받는다. 다른 페이지나 하위 프레임에는 열지 않는다.
-  if (!frame || frame.parent || !BrowserWindow.fromWebContents(event.sender) ||
+  // 앱의 최상위 대화 창(로컬 또는 내장 Remote Control 웹뷰)에서만 정해진 모델 호출을 받는다.
+  if (!frame || frame.parent || typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id) ||
       typeof turn !== 'string' || !turn || turn.length > 4096) return null;
-  const chat = /^https:\/\/127\.0\.0\.1:\d+\/c\/([a-f0-9-]{36})(?:[/?#]|$)/i.exec(frame.url)?.[1];
-  return chat && chat === id ? `${chat}:${createHash('sha256').update(turn).digest('hex')}` : null;
+  const localChat = /^https:\/\/127\.0\.0\.1:\d+\/c\/([a-f0-9-]{36})(?:[/?#]|$)/i.exec(frame.url)?.[1];
+  if (localChat && localChat === id && BrowserWindow.fromWebContents(event.sender)) {
+    return `${localChat}:${createHash('sha256').update(turn).digest('hex')}`;
+  }
+  if (/^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?\//i.test(frame.url)) {
+    return `${id}:${createHash('sha256').update(turn).digest('hex')}`;
+  }
+  return null;
 }
 
 async function generate(transcript, signal) {

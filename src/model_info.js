@@ -154,8 +154,21 @@
       tip.style.maxWidth = '320px';
       inner.appendChild(buildBox(familyRows(info), true));
     }
-    // ⓘ 가 없는 행(Claude 등)에 ⓘ 추가
-    const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M450-290h60v-230h-60v230Zm30-290q13 0 21.5-8.5T510-610q0-13-8.5-21.5T480-640q-13 0-21.5 8.5T450-610q0 13 8.5 21.5T480-580Zm0 500q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-60q142 0 241-99.5T820-480q0-142-99-241t-241-99q-141 0-240.5 99T140-480q0 141 99.5 240.5T480-140Z"/></svg>';
+    // ⓘ 가 없는 행(Claude 등)에 ⓘ 추가 (Trusted Types 호환을 위해 innerHTML 대신 SVG DOM 생성)
+    const ICON_PATH = 'M450-290h60v-230h-60v230Zm30-290q13 0 21.5-8.5T510-610q0-13-8.5-21.5T480-640q-13 0-21.5 8.5T450-610q0 13 8.5 21.5T480-580Zm0 500q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-60q142 0 241-99.5T820-480q0-142-99-241t-241-99q-141 0-240.5 99T140-480q0 141 99.5 240.5T480-140Z';
+    function makeIconSvg() {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '12');
+      svg.setAttribute('height', '12');
+      svg.setAttribute('viewBox', '0 -960 960 960');
+      svg.setAttribute('fill', 'currentColor');
+      svg.setAttribute('aria-hidden', 'true');
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', ICON_PATH);
+      svg.appendChild(p);
+      return svg;
+    }
     function decorateRow(row) {
       if (row.querySelector('[data-ag-price-icon]') || row.querySelector('[data-tooltip-id]')) return;
       if (!findFamily(rowLabel(row), row)) return;
@@ -164,7 +177,7 @@
       const ic = document.createElement('span');
       ic.setAttribute('data-ag-price-icon', '1');
       ic.style.cssText = 'display:inline-flex;align-items:center;opacity:.7;flex:none;cursor:help';
-      ic.innerHTML = ICON;
+      ic.appendChild(makeIconSvg());
       ic.addEventListener('mouseenter', () => { const info = findFamily(rowLabel(row), row); if (info) showOwnTip(ic, familyRows(info), 'top'); });
       ic.addEventListener('mouseleave', hideOwnTip);
       host.appendChild(ic);

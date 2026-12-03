@@ -88,14 +88,28 @@
       return (d ? d + '일 ' : '') + (d || h ? h + '시간 ' : '') + (d ? '' : m + '분 ') + '후 초기화';
     }
 
-    // ---- 동그라미 게이지 ----
+    // ---- 동그라미 게이지 (Trusted Types 호환: innerHTML 대신 DOM 생성) ----
     let btn = null;
-    function ring(f) {
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function ringEl(f) {
       const r = 8, c = 2 * Math.PI * r, v = f == null ? 0 : Math.max(0, Math.min(1, f));
-      return `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-        <circle cx="11" cy="11" r="${r}" fill="none" stroke="currentColor" stroke-opacity=".2" stroke-width="3"/>
-        <circle cx="11" cy="11" r="${r}" fill="none" stroke="${color(f)}" stroke-width="3" stroke-linecap="round"
-          stroke-dasharray="${(c * v).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 11 11)"/></svg>`;
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('width', '22');
+      svg.setAttribute('height', '22');
+      svg.setAttribute('viewBox', '0 0 22 22');
+      svg.setAttribute('aria-hidden', 'true');
+      const bg = document.createElementNS(SVG_NS, 'circle');
+      bg.setAttribute('cx', '11'); bg.setAttribute('cy', '11'); bg.setAttribute('r', String(r));
+      bg.setAttribute('fill', 'none'); bg.setAttribute('stroke', 'currentColor');
+      bg.setAttribute('stroke-opacity', '.2'); bg.setAttribute('stroke-width', '3');
+      const fg = document.createElementNS(SVG_NS, 'circle');
+      fg.setAttribute('cx', '11'); fg.setAttribute('cy', '11'); fg.setAttribute('r', String(r));
+      fg.setAttribute('fill', 'none'); fg.setAttribute('stroke', color(f));
+      fg.setAttribute('stroke-width', '3'); fg.setAttribute('stroke-linecap', 'round');
+      fg.setAttribute('stroke-dasharray', `${(c * v).toFixed(2)} ${c.toFixed(2)}`);
+      fg.setAttribute('transform', 'rotate(-90 11 11)');
+      svg.append(bg, fg);
+      return svg;
     }
     function ensureButton() {
       const trig = document.querySelector('[data-testid="model-selector-trigger"]');
@@ -121,39 +135,81 @@
       if (!btn || !btn.isConnected) return;
       const g = currentGroup();
       const f = g ? minRemain(g) : null;
-      const html = ring(f) + `<span style="font-variant-numeric:tabular-nums">${f == null ? '' : Math.round(f * 100) + '%'}</span>`;
-      if (btn.__agHtml === html) return; // 바뀐 게 없으면 DOM 을 건드리지 않는다(관찰자 무한 반복 방지)
-      btn.__agHtml = html;
-      btn.innerHTML = html;
-      btn.setAttribute('aria-label', g ? `남은 사용량 ${f == null ? '알 수 없음' : Math.round(f * 100) + '%'}` : '남은 사용량');
+      const pct = f == null ? '' : `${Math.round(f * 100)}%`;
+      const sig = `${color(f)}|${pct}`;
+      if (btn.__agHtml === sig) return; // 바뀐 게 없으면 DOM 을 건드리지 않는다(관찰자 무한 반복 방지)
+      btn.__agHtml = sig;
+      const sp = document.createElement('span');
+      sp.style.fontVariantNumeric = 'tabular-nums';
+      sp.textContent = pct;
+      btn.replaceChildren(ringEl(f), sp);
+      btn.setAttribute('aria-label', g ? `남은 사용량 ${pct || '알 수 없음'}` : '남은 사용량');
       if (pop) fillPop();
     }
 
     // ---- 툴팁(누르면 열림) ----
     let pop = null;
-    function bar(f) {
+    function barEl(f) {
       const v = f == null ? 0 : Math.max(0, Math.min(1, f));
-      return `<div style="height:8px;border-radius:2px;background:rgba(127,127,127,.25);overflow:hidden;margin:3px 0 2px">
-        <div style="height:100%;width:${(v * 100).toFixed(1)}%;background:${color(f)}"></div></div>`;
+      const outer = document.createElement('div');
+      outer.style.cssText = 'height:8px;border-radius:2px;background:rgba(127,127,127,.25);overflow:hidden;margin:3px 0 2px';
+      const inner = document.createElement('div');
+      inner.style.cssText = `height:100%;width:${(v * 100).toFixed(1)}%;background:${color(f)}`;
+      outer.appendChild(inner);
+      return outer;
     }
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function fillPop() {
       if (!pop) return;
-      if (!groups) { pop.innerHTML = '<div>사용량을 불러오는 중…</div>'; return; }
-      if (!groups.length) { pop.innerHTML = '<div>사용량 정보를 가져오지 못했어요.</div>'; return; }
+      pop.textContent = '';
+      if (!groups) {
+        const d = document.createElement('div');
+        d.textContent = '사용량을 불러오는 중…';
+        pop.appendChild(d);
+        return;
+      }
+      if (!groups.length) {
+        const d = document.createElement('div');
+        d.textContent = '사용량 정보를 가져오지 못했어요.';
+        pop.appendChild(d);
+        return;
+      }
       const cur = currentGroup();
-      pop.innerHTML = groups.map(g => `
-        <div style="margin-bottom:8px">
-          <div style="font-weight:600;margin-bottom:2px">${esc(g.name)}${g === cur ? ' <span style="opacity:.6;font-weight:400">· 현재 모델</span>' : ''}</div>
-          ${g.buckets.map(b => `
-            <div style="margin:4px 0">
-              <div style="display:flex;justify-content:space-between;gap:12px"><span>${esc(b.name)}</span>
-                <span style="font-variant-numeric:tabular-nums;font-weight:600">${b.remaining == null ? '-' : Math.round(b.remaining * 100) + '%'}</span></div>
-              ${bar(b.remaining)}
-              <div style="opacity:.65;font-size:11px">${esc(resetText(b.reset) || b.desc)}</div>
-            </div>`).join('')}
-        </div>`).join('') +
-        `<div style="opacity:.5;font-size:11px">${new Date(fetchedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준</div>`;
+      for (const g of groups) {
+        const gWrap = document.createElement('div');
+        gWrap.style.marginBottom = '8px';
+        const gTitle = document.createElement('div');
+        gTitle.style.cssText = 'font-weight:600;margin-bottom:2px';
+        gTitle.textContent = g.name;
+        if (g === cur) {
+          const curTag = document.createElement('span');
+          curTag.style.cssText = 'opacity:.6;font-weight:400';
+          curTag.textContent = ' · 현재 모델';
+          gTitle.appendChild(curTag);
+        }
+        gWrap.appendChild(gTitle);
+        for (const b of g.buckets) {
+          const bWrap = document.createElement('div');
+          bWrap.style.margin = '4px 0';
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;justify-content:space-between;gap:12px';
+          const bName = document.createElement('span');
+          bName.textContent = b.name;
+          const bVal = document.createElement('span');
+          bVal.style.cssText = 'font-variant-numeric:tabular-nums;font-weight:600';
+          bVal.textContent = b.remaining == null ? '-' : `${Math.round(b.remaining * 100)}%`;
+          row.append(bName, bVal);
+          const sub = document.createElement('div');
+          sub.style.cssText = 'opacity:.65;font-size:11px';
+          sub.textContent = resetText(b.reset) || b.desc || '';
+          bWrap.append(row, barEl(b.remaining), sub);
+          gWrap.appendChild(bWrap);
+        }
+        pop.appendChild(gWrap);
+      }
+      const foot = document.createElement('div');
+      foot.style.cssText = 'opacity:.5;font-size:11px';
+      foot.textContent = `${new Date(fetchedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준`;
+      pop.appendChild(foot);
     }
     function place() {
       if (!pop || !btn) return;

@@ -1,6 +1,7 @@
 ;/* ==== Antigravity 한글화 패치: 대화 기반 후속 프롬프트 ==== */
 (function () {
-  if (window !== window.top || !/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
+  const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?$/i.test(location.origin);
+  if (window !== window.top || (!/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin) && !isRemoteWeb)) return;
   if (window.__agKoPromptPrediction) return;
   window.__agKoPromptPrediction = true;
 
@@ -84,10 +85,20 @@
     }).catch(() => {});
   }
 
+  function matchesChatUrl(id) {
+    if (!id) return false;
+    if (location.pathname === `/c/${id}` || location.pathname.endsWith(`/c/${id}`)) return true;
+    try {
+      const p = new URLSearchParams(location.search).get('p') || '';
+      if (p === `c/${id}` || p === `/c/${id}`) return true;
+    } catch {}
+    return isRemoteWeb;
+  }
+
   function scan() {
     frame = 0;
     const view = [...document.querySelectorAll(VIEW)].find(element =>
-      location.pathname === `/c/${element.dataset.cascadeId}` && element.checkVisibility());
+      matchesChatUrl(element.dataset.cascadeId) && element.checkVisibility());
     const editor = view?.querySelector(EDITOR);
     if (!editor || editor.closest(VIEW) !== view) { current = null; hide(); return; }
     if (current?.view !== view || current.editor !== editor || current.id !== view.dataset.cascadeId) {
@@ -148,7 +159,7 @@
     if (composing && !event.isComposing && event.keyCode !== 229) composing = false;
     if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
         event.repeat || event.isComposing || event.keyCode === 229 || !overlay || !current?.editor?.contains(event.target) ||
-        location.pathname !== `/c/${current.id}` || !ready(current.editor)) return;
+        !matchesChatUrl(current.id) || !ready(current.editor)) return;
     const text = current.suggestion;
     // 브라우저의 입력 명령을 사용하면 Lexical의 초안 상태에도 반영되고 실행 취소가 된다.
     if (!document.execCommand('insertText', false, text)) return;

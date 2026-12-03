@@ -1,6 +1,7 @@
 ;/* ==== Antigravity 한글화 패치: 터보 모드에서 한 번만 허용 ==== */
 (function () {
-  if (window !== window.top || !/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin)) return;
+  const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?$/i.test(location.origin);
+  if (window !== window.top || (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb)) return;
   if (window.__agKoTurboApprove) return;
   window.__agKoTurboApprove = true;
 
@@ -111,7 +112,7 @@
   });
   schedule();
 
-  if (typeof process === 'undefined') return;
+  if (typeof process === 'undefined' || isRemoteWeb) return;
   let ipc;
   try { ipc = require('electron').ipcRenderer; } catch { return; }
   const checked = new Map();

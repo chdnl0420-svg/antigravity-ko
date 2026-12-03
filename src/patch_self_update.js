@@ -42,7 +42,7 @@
         if (banner) { banner.remove(); banner = null; }
         return;
       }
-      const anchor = document.querySelector('[data-ag-ko-sidebar-tabs="1"], [data-testid="conversation-list-sidebar"]');
+      const anchor = document.querySelector('[data-testid="conversation-list-sidebar"]');
       if (!anchor || !anchor.parentElement) return;
       injectStyles();
 

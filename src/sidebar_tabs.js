@@ -51,15 +51,19 @@
       style.id = 'ag-ko-sidebar-tabs-style';
       style.textContent = `
         .ag-ko-st-bar {
-          flex: none; display: flex; align-items: center; gap: 4px;
-          margin: 4px 8px 6px; padding: 3px; border-radius: 8px;
-          background: color-mix(in srgb, var(--sidebar-secondary, rgba(127,127,127,.14)) 70%, transparent);
-          border: 1px solid var(--border, rgba(127,127,127,.2));
+          position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
+          z-index: 99999; -webkit-app-region: no-drag;
+          display: inline-flex; align-items: center; gap: 3px;
+          padding: 2px; border-radius: 8px;
+          background: color-mix(in srgb, var(--sidebar-secondary, #1e2026) 88%, transparent);
+          border: 1px solid var(--border, rgba(127,127,127,.28));
+          box-shadow: 0 2px 8px rgba(0,0,0,.22);
+          backdrop-filter: blur(8px);
           user-select: none;
         }
         .ag-ko-st-tab {
-          flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-          height: 26px; padding: 0 8px; border: none; border-radius: 6px;
+          display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+          min-width: 58px; height: 24px; padding: 0 10px; border: none; border-radius: 6px;
           background: transparent; color: var(--muted-foreground, #9aa0a6);
           font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
           transition: background-color 120ms ease, color 120ms ease;
@@ -476,33 +480,14 @@
     }
 
     function computeRightPaneBounds() {
-      // 왼쪽 사이드바 열의 오른쪽 경계와 상단 타이틀바 아래 영역을 계산한다.
-      const anchor = tabBar || currentList;
-      let sidebarRight = 260;
+      // 상단 고정 탭 바 및 타이틀바 아래 전체 영역에 원격 웹앱을 도킹한다(사이드바 접기 시에도 상단 탭으로 언제든 로컬 복귀 가능).
       const overlayHeight = navigator.windowControlsOverlay?.getTitlebarAreaRect?.()?.height || 0;
-      let top = Math.max(38, Math.ceil(overlayHeight));
-      if (anchor) {
-        let el = anchor;
-        while (el && el.parentElement && el.parentElement !== document.body) {
-          const r = el.getBoundingClientRect();
-          if (r.left <= 24 && r.width >= 180 && r.width <= window.innerWidth * 0.55 && r.height >= window.innerHeight * 0.5) {
-            sidebarRight = Math.ceil(r.right);
-          }
-          el = el.parentElement;
-        }
-      }
-      const mainView = document.querySelector('[data-testid="conversation-view"], main');
-      if (mainView) {
-        const mr = mainView.getBoundingClientRect();
-        if (mr.width >= 200 && mr.height >= 200) {
-          top = Math.max(top, Math.floor(mr.top));
-          if (mr.left >= 160 && mr.left <= window.innerWidth * 0.6) sidebarRight = Math.floor(mr.left);
-        }
-      }
+      const barBottom = tabBar && tabBar.isConnected ? Math.ceil(tabBar.getBoundingClientRect().bottom + 6) : 0;
+      const top = Math.max(40, Math.ceil(overlayHeight), barBottom);
       return {
-        x: sidebarRight,
+        x: 0,
         y: top,
-        width: Math.max(0, Math.floor(window.innerWidth - sidebarRight)),
+        width: Math.max(0, Math.floor(window.innerWidth)),
         height: Math.max(0, Math.floor(window.innerHeight - top)),
       };
     }
@@ -531,8 +516,8 @@
           btn.dataset.active = String(btn.dataset.tab === activeTab);
         }
       }
-      if (currentList) currentList.style.display = activeTab === 'remote' ? 'none' : '';
-      if (remotePanel) remotePanel.style.display = activeTab === 'remote' ? 'block' : 'none';
+      if (currentList) currentList.style.display = '';
+      if (remotePanel) remotePanel.style.display = 'none';
       renderRemotePanel();
       syncRemoteWebview(false);
     }
@@ -616,12 +601,12 @@
 
     function mount() {
       frame = 0;
-      const list = document.querySelector(LIST_SEL);
-      if (!list || !list.parentElement) return;
+      if (!document.body) return;
       injectStyles();
-      if (currentList !== list) currentList = list;
+      const list = document.querySelector(LIST_SEL);
+      if (list && currentList !== list) currentList = list;
 
-      if (!tabBar || !tabBar.isConnected || tabBar.nextElementSibling !== list) {
+      if (!tabBar || !tabBar.isConnected) {
         if (tabBar) tabBar.remove();
         tabBar = document.createElement('div');
         tabBar.className = 'ag-ko-st-bar';
@@ -649,16 +634,7 @@
         remoteBtn.addEventListener('click', () => setTab('remote'));
 
         tabBar.append(localBtn, remoteBtn);
-        list.parentElement.insertBefore(tabBar, list);
-      }
-
-      if (!remotePanel || !remotePanel.isConnected || remotePanel.previousElementSibling !== list) {
-        if (remotePanel) remotePanel.remove();
-        remotePanel = document.createElement('div');
-        remotePanel.className = 'ag-ko-rt-panel';
-        remotePanel.setAttribute('data-ag-ko-skip', '1');
-        remotePanel.setAttribute('data-ag-ko-remote-panel', '1');
-        list.parentElement.insertBefore(remotePanel, list.nextSibling);
+        document.body.appendChild(tabBar);
       }
 
       applyTabState();

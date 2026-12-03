@@ -217,6 +217,13 @@
 
     function start() {
       if (!document.documentElement) return setTimeout(start, 10);
+      if (!document.getElementById('ag-ko-ui-style')) {
+        const style = document.createElement('style');
+        style.id = 'ag-ko-ui-style';
+        // 대화 목록 호버 시 실수로 누르기 쉬운 보관 아이콘 버튼을 숨긴다(더보기/우클릭 메뉴에서는 계속 보관 가능).
+        style.textContent = '[data-testid="conversation-archive-button"] { display: none !important; }';
+        (document.head || document.documentElement).append(style);
+      }
       observe(document.documentElement);
       enqueue(document.documentElement);
     }

@@ -130,13 +130,26 @@ function patchUpdater(contents, dict) {
   return true;
 }
 
-function savePatchCopy() {
+function currentCommit() {
+  try {
+    const out = execSync('git rev-parse HEAD', { cwd: HERE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (/^[a-f0-9]{40}$/i.test(out)) return out.toLowerCase();
+  } catch {}
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(HERE, 'ko_patch_meta.json'), 'utf8'));
+    if (typeof meta?.commit === 'string' && /^[a-f0-9]{7,40}$/i.test(meta.commit)) return meta.commit.toLowerCase();
+  } catch {}
+  return '';
+}
+
+function savePatchCopy(metaJson) {
   const folder = path.join(APP_DIR, PATCH_FOLDER);
   const staging = fs.mkdtempSync(path.join(APP_DIR, '.ko-patch-'));
   const next = path.join(staging, 'next');
   const previous = path.join(staging, 'previous');
   try {
     copyPatch(HERE, next);
+    if (metaJson) fs.writeFileSync(path.join(next, 'ko_patch_meta.json'), metaJson, 'utf8');
     if (fs.existsSync(folder)) fs.renameSync(folder, previous);
     try { fs.renameSync(next, folder); }
     catch (error) {
@@ -181,7 +194,9 @@ function apply() {
     fs.readFileSync(path.join(HERE, 'src', 'autoscroll.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8') + '\n' +
-    fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction.js'), 'utf8');
+    fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'patch_self_update.js'), 'utf8');
   const pre = contents.get('dist/preload.js');
   if (!pre) throw new Error('dist/preload.js 를 찾지 못했어요. 앱 구조가 바뀌었을 수 있어요.');
   contents.set('dist/preload.js', Buffer.concat([pre, Buffer.from('\n' + rt, 'utf8')]));
@@ -190,7 +205,9 @@ function apply() {
   const main = contents.get('dist/main.js').toString('utf8');
   const inj = 'try { require("./ko_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
-    'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
+    'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./sidebar_tabs_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./patch_self_update_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
   const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
   contents.set('dist/main.js', Buffer.from(mainNew, 'utf8'));
 
@@ -203,12 +220,16 @@ function apply() {
     dist.files[name] = node;
     contents.set('dist/' + name, data);
   };
+  const metaJson = JSON.stringify({ commit: currentCommit(), builtAt: new Date().toISOString() });
   addFile('ko_main.js', fs.readFileSync(path.join(HERE, 'src', 'ko_main.js')));
   addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
+  addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
+  addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
+  addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
+  addFile('ko_patch_meta.json', Buffer.from(metaJson, 'utf8'));
   if (autoRepatch) {
     addFile('update_patch_main.js', fs.readFileSync(path.join(HERE, 'src', 'update_patch_main.js')));
-    addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   }
   addFile('ko_dict.json', Buffer.from(JSON.stringify(dict), 'utf8'));
 
@@ -225,7 +246,7 @@ function apply() {
   });
   if (bad) { fs.unlinkSync(tmp); throw new Error('검증 실패: 파일 ' + bad + '개가 어긋나요. 적용하지 않았어요.'); }
   try {
-    savePatchCopy();
+    savePatchCopy(metaJson);
     fs.renameSync(tmp, ASAR);
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);

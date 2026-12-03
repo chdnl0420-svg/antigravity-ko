@@ -43,6 +43,80 @@ function Quote-Argument([string]$Value) {
     return '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
 
+function Test-PatchDirectory([string]$Dir) {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir)) { return $false }
+    foreach ($rel in @('patch.js', 'data\dict.json', 'data\templates.json', 'data\models.json', 'src\renderer_translator.js')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $rel))) { return $false }
+    }
+    return $true
+}
+
+function Get-LatestPatchScript([string]$JobDir, $Job) {
+    $repoUrl = if ($Job.repoUrl) { $Job.repoUrl } else { 'https://github.com/chdnl0420-svg/antigravity-ko.git' }
+    $repoBranch = if ($Job.repoBranch) { $Job.repoBranch } else { 'main' }
+    $repoZip = if ($Job.repoZip) { $Job.repoZip } else { 'https://github.com/chdnl0420-svg/antigravity-ko/archive/refs/heads/main.zip' }
+
+    # 1) git이 설치되어 있으면 자격 증명(비공개 저장소 포함)을 그대로 써서 최신 main을 받는다.
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        $gitDir = Join-Path $JobDir 'remote-git'
+        try {
+            Write-UpdateLog "Fetching latest patch via git ($repoUrl#$repoBranch)."
+            $env:GIT_TERMINAL_PROMPT = '0'
+            $gitArgs = @('clone', '--depth', '1', '--branch', $repoBranch, '--single-branch', $repoUrl, $gitDir) |
+                ForEach-Object { Quote-Argument $_ }
+            $proc = Start-Process -FilePath $git.Source -ArgumentList ($gitArgs -join ' ') -WorkingDirectory $JobDir -WindowStyle Hidden -PassThru
+            if (-not $proc.WaitForExit(30000)) {
+                try { $proc.Kill() } catch {}
+                Write-UpdateLog 'git clone timed out.'
+            } elseif ($proc.ExitCode -eq 0 -and (Test-PatchDirectory $gitDir)) {
+                Write-UpdateLog 'Latest patch fetched via git.'
+                return (Join-Path $gitDir 'patch.js')
+            } else {
+                Write-UpdateLog "git clone failed with exit code $($proc.ExitCode)."
+            }
+        } catch {
+            Write-UpdateLog "git clone error: $($_.Exception.Message)"
+        } finally {
+            if (Test-Path Env:GIT_TERMINAL_PROMPT) { Remove-Item Env:GIT_TERMINAL_PROMPT }
+        }
+    }
+
+    # 2) git이 없거나 실패하면 공개 ZIP 아카이브 다운로드를 시도한다.
+    $zipFile = Join-Path $JobDir 'remote.zip'
+    $zipDir = Join-Path $JobDir 'remote-zip'
+    try {
+        Write-UpdateLog "Fetching latest patch archive ($repoZip)."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $repoZip -OutFile $zipFile -UseBasicParsing -TimeoutSec 30
+        Expand-Archive -LiteralPath $zipFile -DestinationPath $zipDir -Force
+        $root = Get-ChildItem -LiteralPath $zipDir -Directory | Select-Object -First 1
+        if ($root -and (Test-PatchDirectory $root.FullName)) {
+            Write-UpdateLog 'Latest patch fetched via archive.'
+            return (Join-Path $root.FullName 'patch.js')
+        }
+        Write-UpdateLog 'Downloaded archive did not contain required patch files.'
+    } catch {
+        Write-UpdateLog "Archive download failed: $($_.Exception.Message)"
+    }
+    return $null
+}
+
+function Invoke-PatchScript([string]$PatchScript, [string]$AppExe) {
+    $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($node) {
+        $proc = Start-Process -FilePath $node.Source -ArgumentList (Quote-Argument $PatchScript) -WorkingDirectory (Split-Path -Parent $PatchScript) -WindowStyle Hidden -Wait -PassThru
+        return $proc.ExitCode
+    }
+    $env:ELECTRON_RUN_AS_NODE = '1'
+    try {
+        $proc = Start-Process -FilePath $AppExe -ArgumentList (Quote-Argument $PatchScript) -WorkingDirectory (Split-Path -Parent $PatchScript) -WindowStyle Hidden -Wait -PassThru
+        return $proc.ExitCode
+    } finally {
+        if (Test-Path Env:ELECTRON_RUN_AS_NODE) { Remove-Item Env:ELECTRON_RUN_AS_NODE }
+    }
+}
+
 $jobDir = Split-Path -Parent $PSScriptRoot
 $job = Get-Content -LiteralPath (Join-Path $jobDir 'job.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $appExe = Join-Path $job.appDir 'Antigravity.exe'
@@ -80,17 +154,21 @@ try {
 
     Close-AntigravityAfterInstall $appExe
     $env:ANTIGRAVITY_DIR = $job.appDir
-    $patchScript = Join-Path $jobDir 'patch.js'
-    $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($node) {
-        & $node.Source $patchScript
+    $localPatchScript = Join-Path $jobDir 'patch.js'
+    $remotePatchScript = Get-LatestPatchScript $jobDir $job
+    $exitCode = -1
+    if ($remotePatchScript) {
+        $exitCode = Invoke-PatchScript $remotePatchScript $appExe
+        if ($exitCode -ne 0) {
+            Write-UpdateLog "Remote patch failed with exit code $exitCode. Falling back to local snapshot."
+        }
     } else {
-        $env:ELECTRON_RUN_AS_NODE = '1'
-        $patch = Start-Process -FilePath $appExe -ArgumentList (Quote-Argument $patchScript) -WindowStyle Hidden -Wait -PassThru
-        Remove-Item Env:ELECTRON_RUN_AS_NODE
-        $LASTEXITCODE = $patch.ExitCode
+        Write-UpdateLog 'Using local patch snapshot.'
     }
-    if ($LASTEXITCODE -ne 0) { throw "새 버전에 패치를 적용하지 못했어요. 종료 코드 $LASTEXITCODE" }
+    if ($exitCode -ne 0) {
+        $exitCode = Invoke-PatchScript $localPatchScript $appExe
+    }
+    if ($exitCode -ne 0) { throw "새 버전에 패치를 적용하지 못했어요. 종료 코드 $exitCode" }
     Write-UpdateLog 'Patch applied.'
 } catch {
     $message = $_.Exception.Message

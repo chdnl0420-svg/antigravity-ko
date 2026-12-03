@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { app, dialog } = require('electron');
-const { PATCH_FOLDER, copyPatch } = require('./update_files');
+const { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP, copyPatch } = require('./update_files');
 
 async function prepare(updater, version) {
   const appDir = path.dirname(process.execPath);
@@ -26,6 +26,7 @@ async function prepare(updater, version) {
     fs.writeFileSync(path.join(jobDir, 'job.json'), JSON.stringify({
       appDir, ownerPid: process.pid, oldVersion: app.getVersion(), targetVersion: version,
       logFile: path.join(logs, 'ko-update.log'),
+      repoUrl: PATCH_REPO_URL, repoBranch: PATCH_REPO_BRANCH, repoZip: PATCH_REPO_ZIP,
     }));
     // A detached PowerShell console can exit without executing -File. Detach the GUI launcher instead.
     const worker = spawn(launcher, [

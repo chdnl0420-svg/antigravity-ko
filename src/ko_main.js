@@ -80,11 +80,48 @@ try {
         });
     }
     catch (e) { /* 수집은 선택 사항 */ }
+    const isSuppressedNotification = (o) => {
+        if (!o || typeof o !== 'object') return false;
+        const ids = global.__agKoPredictionIds;
+        if (ids && ids.size) {
+            for (const cid of [o.conversationId, o.cascadeId, o.id]) {
+                if (typeof cid === 'string' && ids.has(cid)) return true;
+            }
+        }
+        const joined = [o.title, o.body, o.subtitle].filter(x => typeof x === 'string').join('\n');
+        if (!joined) return false;
+        if (/ag-ko-prediction|아래 대화에서 사용자가 다음에 보낼|suggestion에 넣어라|후속 프롬프트|자동\s*완성|autocomplete|prompt.?prediction/i.test(joined)) return true;
+        if (ids && ids.size) {
+            for (const id of ids) { if (joined.includes(id)) return true; }
+        }
+        return false;
+    };
+    try {
+        const origHandle = electron.ipcMain.handle.bind(electron.ipcMain);
+        electron.ipcMain.handle = (channel, listener) => {
+            if (channel === 'notification:send' && typeof listener === 'function') {
+                return origHandle(channel, (event, options, ...rest) => {
+                    if (isSuppressedNotification(options)) return false;
+                    return listener(event, options, ...rest);
+                });
+            }
+            return origHandle(channel, listener);
+        };
+    }
+    catch (e) { /* 알림 필터는 선택 사항 */ }
     try {
         const N = electron.Notification;
         if (N) {
             const K = class extends N {
-                constructor(o) { super(trOpts(o && typeof o === 'object' ? Object.assign({}, o, { body: tr(o.body), subtitle: tr(o.subtitle) }) : o)); }
+                constructor(o) {
+                    const suppress = isSuppressedNotification(o);
+                    super(trOpts(o && typeof o === 'object' ? Object.assign({}, o, { body: tr(o.body), subtitle: tr(o.subtitle) }) : o));
+                    this.__agKoSuppress = suppress;
+                }
+                show() {
+                    if (this.__agKoSuppress) return;
+                    return super.show();
+                }
             };
             Object.defineProperty(electron, 'Notification', { value: K, configurable: true, writable: true });
         }

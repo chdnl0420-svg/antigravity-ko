@@ -28,6 +28,12 @@ const PROMPT = '아래 대화에서 사용자가 다음에 보낼 만한 짧은 
 const CACHE_LIMIT = 200;
 const RETRY = Symbol('temporary CLI failure');
 const ABORTED = Symbol('aborted');
+const predictionIds = global.__agKoPredictionIds || (global.__agKoPredictionIds = new Set());
+function trackPredictionId(id) {
+  if (typeof id !== 'string' || !id) return;
+  predictionIds.add(id);
+  if (predictionIds.size > 200) predictionIds.delete(predictionIds.values().next().value);
+}
 let pending = null;
 let loadedCache;
 const cacheFile = () => path.join(app.getPath('userData'), 'ko-prompt-predictions.json');
@@ -90,7 +96,11 @@ function runPrediction(executable, directory, transcript, signal) {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => {
       if (stdout.length + chunk.length > 256000) child.kill();
-      else stdout += chunk;
+      else {
+        stdout += chunk;
+        const m = /"conversation_id"\s*:\s*"([a-f0-9-]{36})"/i.exec(chunk);
+        if (m) trackPredictionId(m[1]);
+      }
     });
     child.stdin.on('error', () => {});
     child.on('error', () => finish(null));
@@ -101,7 +111,12 @@ function runPrediction(executable, directory, transcript, signal) {
         const events = [];
         for (const line of stdout.trim().split(/\r?\n/)) {
           if (!line.trim()) continue;
-          try { events.push(JSON.parse(line)); } catch {}
+          try {
+            const ev = JSON.parse(line);
+            if (ev?.conversation_id) trackPredictionId(ev.conversation_id);
+            if (ev?.result?.conversation_id) trackPredictionId(ev.result.conversation_id);
+            events.push(ev);
+          } catch {}
         }
         const result = events.findLast(event => event.event === 'result')?.result;
         if (code !== 0 || result?.status !== 'SUCCESS') {

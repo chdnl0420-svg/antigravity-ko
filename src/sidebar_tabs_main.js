@@ -1,9 +1,9 @@
 'use strict';
 
-const { BrowserWindow, ipcMain, shell } = require('electron');
+const { BrowserWindow, WebContentsView, ipcMain, shell } = require('electron');
 const path = require('node:path');
 
-let remoteControlWin = null;
+const remoteViews = new Map(); // ownerWinId -> { win, view, attached, loadedUrl }
 
 function isValidHubSender(event) {
   const frame = event.senderFrame;
@@ -11,6 +11,16 @@ function isValidHubSender(event) {
   try {
     const u = new URL(frame.url);
     return u.protocol === 'https:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  } catch { return false; }
+}
+
+function isAllowedRemoteControlUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'antigravity.google' || h.endsWith('.antigravity.google') || h.endsWith('.google.com');
   } catch { return false; }
 }
 
@@ -53,7 +63,7 @@ const FETCH_TRAJECTORIES_SCRIPT = `(async () => {
 ipcMain.handle('ag-ko-list-remote-windows', async (event) => {
   if (!isValidHubSender(event)) return [];
   const remotes = getRemoteWindows();
-  const results = await Promise.all(remotes.map(async ({ win, info }) => {
+  return Promise.all(remotes.map(async ({ win, info }) => {
     const hostLabel = info.label || info.host || info.hostId || 'Remote';
     try {
       const data = await win.webContents.executeJavaScript(FETCH_TRAJECTORIES_SCRIPT, true);
@@ -68,7 +78,6 @@ ipcMain.handle('ag-ko-list-remote-windows', async (event) => {
       return { windowId: win.id, hostId: info.hostId || hostLabel, hostLabel, activePath: '', summaries: {} };
     }
   }));
-  return results;
 });
 
 ipcMain.handle('ag-ko-open-remote-session', async (event, windowId, cascadeId) => {
@@ -81,8 +90,7 @@ ipcMain.handle('ag-ko-open-remote-session', async (event, windowId, cascadeId) =
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    const curUrl = win.webContents.getURL();
-    const u = new URL(curUrl);
+    const u = new URL(win.webContents.getURL());
     const nextPath = `/c/${cascadeId}`;
     if (u.pathname !== nextPath) {
       await win.webContents.executeJavaScript(`(() => {
@@ -99,35 +107,11 @@ ipcMain.handle('ag-ko-open-remote-session', async (event, windowId, cascadeId) =
   }
 });
 
-function isAllowedRemoteControlUrl(raw) {
-  if (typeof raw !== 'string' || !raw) return false;
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:') return false;
-    const h = u.hostname.toLowerCase();
-    return h === 'antigravity.google' || h.endsWith('.antigravity.google') || h.endsWith('.google.com');
-  } catch { return false; }
-}
+function ensureRemoteView(ownerWin) {
+  const existing = remoteViews.get(ownerWin.id);
+  if (existing && !existing.view.webContents.isDestroyed()) return existing;
 
-ipcMain.handle('ag-ko-open-remote-control', async (event, targetUrl) => {
-  if (!isValidHubSender(event) || !isAllowedRemoteControlUrl(targetUrl)) return false;
-  if (remoteControlWin && !remoteControlWin.isDestroyed()) {
-    if (remoteControlWin.isMinimized()) remoteControlWin.restore();
-    remoteControlWin.show();
-    remoteControlWin.focus();
-    try {
-      if (targetUrl && remoteControlWin.webContents.getURL() !== targetUrl) {
-        await remoteControlWin.loadURL(targetUrl);
-      }
-    } catch {}
-    return true;
-  }
-
-  const win = new BrowserWindow({
-    width: 1200,
-    height: 820,
-    title: 'Antigravity Remote Control',
-    autoHideMenuBar: true,
+  const view = new WebContentsView({
     webPreferences: {
       partition: 'persist:ag-ko-remote-control',
       preload: path.join(__dirname, 'remote_control_preload.js'),
@@ -136,9 +120,8 @@ ipcMain.handle('ag-ko-open-remote-control', async (event, targetUrl) => {
       sandbox: true,
     },
   });
-  remoteControlWin = win;
-  win.on('closed', () => { if (remoteControlWin === win) remoteControlWin = null; });
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  view.setBackgroundColor('#0f1115');
+  view.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedRemoteControlUrl(url)) return { action: 'allow' };
     try {
       const u = new URL(url);
@@ -146,16 +129,91 @@ ipcMain.handle('ag-ko-open-remote-control', async (event, targetUrl) => {
     } catch {}
     return { action: 'deny' };
   });
-  try {
-    await win.loadURL(targetUrl);
+
+  const entry = { win: ownerWin, view, attached: false, loadedUrl: '' };
+  remoteViews.set(ownerWin.id, entry);
+  ownerWin.once('closed', () => {
+    const cur = remoteViews.get(ownerWin.id);
+    if (cur === entry) remoteViews.delete(ownerWin.id);
+    try { if (!view.webContents.isDestroyed()) view.webContents.close(); } catch {}
+  });
+  return entry;
+}
+
+ipcMain.handle('ag-ko-remote-view-sync', async (event, payload) => {
+  if (!isValidHubSender(event)) return false;
+  const ownerWin = BrowserWindow.fromWebContents(event.sender);
+  if (!ownerWin || ownerWin.isDestroyed()) return false;
+
+  const visible = Boolean(payload?.visible);
+  const existing = remoteViews.get(ownerWin.id);
+
+  if (!visible) {
+    if (existing && existing.attached) {
+      try { ownerWin.contentView.removeChildView(existing.view); } catch {}
+      existing.attached = false;
+    }
     return true;
-  } catch {
-    return false;
   }
+
+  const url = payload?.url;
+  const bounds = payload?.bounds;
+  if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return false;
+  if (bounds.width < 40 || bounds.height < 40) return false;
+
+  const entry = ensureRemoteView(ownerWin);
+  const zoom = typeof event.sender.getZoomFactor === 'function' ? event.sender.getZoomFactor() : 1;
+  const rect = {
+    x: Math.max(0, Math.round(bounds.x * zoom)),
+    y: Math.max(0, Math.round(bounds.y * zoom)),
+    width: Math.max(40, Math.round(bounds.width * zoom)),
+    height: Math.max(40, Math.round(bounds.height * zoom)),
+  };
+
+  if (!entry.attached) {
+    try { ownerWin.contentView.addChildView(entry.view); } catch {}
+    entry.attached = true;
+  }
+  entry.view.setBounds(rect);
+
+  if (isAllowedRemoteControlUrl(url)) {
+    const forceNav = Boolean(payload?.navigate);
+    if (!entry.loadedUrl || forceNav) {
+      entry.loadedUrl = url;
+      entry.view.webContents.loadURL(url).catch(() => {});
+    }
+  }
+  return true;
+});
+
+ipcMain.handle('ag-ko-remote-view-action', async (event, action, url) => {
+  if (!isValidHubSender(event)) return false;
+  const ownerWin = BrowserWindow.fromWebContents(event.sender);
+  if (!ownerWin || ownerWin.isDestroyed()) return false;
+  const entry = remoteViews.get(ownerWin.id);
+  if (!entry || entry.view.webContents.isDestroyed()) return false;
+  if (action === 'reload') {
+    entry.view.webContents.reload();
+    return true;
+  }
+  if (action === 'home' && isAllowedRemoteControlUrl(url)) {
+    entry.loadedUrl = url;
+    entry.view.webContents.loadURL(url).catch(() => {});
+    return true;
+  }
+  if (action === 'open-external') {
+    const cur = entry.view.webContents.getURL() || url;
+    if (isAllowedRemoteControlUrl(cur)) shell.openExternal(cur);
+    return true;
+  }
+  return false;
 });
 
 ipcMain.handle('ag-ko-get-quota', async (event, force) => {
-  if (!remoteControlWin || remoteControlWin.isDestroyed() || event.sender !== remoteControlWin.webContents) return null;
+  const isRemoteViewSender = [...remoteViews.values()].some(
+    entry => !entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender
+  );
+  if (!isRemoteViewSender) return null;
   try {
     const { getLocalHubWindows, getHubWebContents } = require('./utils');
     const localWeb = getLocalHubWindows().map(getHubWebContents).find(w => w && !w.isDestroyed());

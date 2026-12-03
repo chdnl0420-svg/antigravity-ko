@@ -338,36 +338,44 @@
       if (activeTab !== 'remote') return;
 
       remotePanel.textContent = '';
-      if (rcInfo?.companionOrigin && ipc) {
+      if (!isSshWindow && ipc) {
+        const webUrl = rcInfo?.companionOrigin || DEFAULT_REMOTE_URL;
         const rcBar = document.createElement('div');
         rcBar.style.cssText = 'display:flex;gap:4px;margin:2px 0 8px;';
-        const appBtn = document.createElement('button');
-        appBtn.type = 'button';
-        appBtn.className = 'ag-ko-rt-empty-btn';
-        appBtn.style.cssText = 'margin:0;flex:1;padding:6px 8px;font-weight:500;';
-        appBtn.textContent = 'Remote Control 창 열기';
-        appBtn.addEventListener('click', () => {
-          ipc.invoke('ag-ko-open-remote-control', rcInfo.companionOrigin).catch(() => {});
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'ag-ko-rt-empty-btn';
+        homeBtn.style.cssText = 'margin:0;flex:1;padding:5px 6px;font-weight:500;';
+        homeBtn.textContent = '웹앱 홈';
+        homeBtn.addEventListener('click', () => {
+          ipc.invoke('ag-ko-remote-view-action', 'home', webUrl).catch(() => {});
+        });
+        const reloadBtn = document.createElement('button');
+        reloadBtn.type = 'button';
+        reloadBtn.className = 'ag-ko-rt-empty-btn';
+        reloadBtn.style.cssText = 'margin:0;flex:none;padding:5px 8px;';
+        reloadBtn.title = '새로고침';
+        reloadBtn.textContent = '↻';
+        reloadBtn.addEventListener('click', () => {
+          ipc.invoke('ag-ko-remote-view-action', 'reload').catch(() => {});
         });
         const extBtn = document.createElement('button');
         extBtn.type = 'button';
         extBtn.className = 'ag-ko-rt-empty-btn';
-        extBtn.style.cssText = 'margin:0;flex:none;padding:6px 8px;';
+        extBtn.style.cssText = 'margin:0;flex:none;padding:5px 8px;';
         extBtn.title = '기본 브라우저로 열기';
         extBtn.textContent = '↗';
         extBtn.addEventListener('click', () => {
-          ipc.invoke('shell:open-external', rcInfo.companionOrigin).catch(() => {});
+          ipc.invoke('ag-ko-remote-view-action', 'open-external', webUrl).catch(() => {});
         });
-        rcBar.append(appBtn, extBtn);
+        rcBar.append(homeBtn, reloadBtn, extBtn);
         remotePanel.append(rcBar);
       }
 
       if (!computers.length) {
         const empty = document.createElement('div');
         empty.className = 'ag-ko-rt-empty';
-        empty.textContent = rcInfo?.companionOrigin
-          ? '위 버튼으로 Remote Control 창을 열어 다른 PC의 세션을 확인할 수 있어요.'
-          : '연결된 원격 컴퓨터나 원격 세션이 없어요.';
+        empty.textContent = '오른쪽 화면에 Antigravity 원격 웹앱이 표시됩니다.';
         if (!isSshWindow && ipc) {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -415,7 +423,7 @@
           openBtn.textContent = '열기';
           openBtn.addEventListener('click', e => {
             e.stopPropagation();
-            ipc.invoke('ag-ko-open-remote-control', comp.rcUrl).catch(() => {});
+            syncRemoteWebview(true, comp.rcUrl);
           });
           compHdr.append(openBtn);
         } else if (comp.kind === 'offline' && comp.sshEntry && !isSshWindow && ipc) {
@@ -512,6 +520,58 @@
       }
     }
 
+    const DEFAULT_REMOTE_URL = 'https://antigravity.google/';
+    let lastBoundsKey = '';
+
+    function computeRightPaneBounds() {
+      // 왼쪽 사이드바 열의 오른쪽 경계를 찾아 오른쪽 메인 AI 영역 좌표를 계산한다.
+      const anchor = tabBar || currentList;
+      let sidebarRight = 260;
+      let top = 0;
+      if (anchor) {
+        let el = anchor;
+        while (el && el.parentElement && el.parentElement !== document.body) {
+          const r = el.getBoundingClientRect();
+          if (r.left <= 24 && r.width >= 180 && r.width <= window.innerWidth * 0.55 && r.height >= window.innerHeight * 0.5) {
+            sidebarRight = Math.ceil(r.right);
+          }
+          el = el.parentElement;
+        }
+      }
+      const mainView = document.querySelector('[data-testid="conversation-view"], main');
+      if (mainView) {
+        const mr = mainView.getBoundingClientRect();
+        if (mr.width >= 200 && mr.height >= 200) {
+          top = Math.max(0, Math.floor(mr.top));
+          if (mr.left >= 160 && mr.left <= window.innerWidth * 0.6) sidebarRight = Math.floor(mr.left);
+        }
+      }
+      return {
+        x: sidebarRight,
+        y: top,
+        width: Math.max(0, Math.floor(window.innerWidth - sidebarRight)),
+        height: Math.max(0, Math.floor(window.innerHeight - top)),
+      };
+    }
+
+    function syncRemoteWebview(forceNavigate, customUrl) {
+      if (!ipc || isSshWindow) return;
+      if (activeTab !== 'remote') {
+        if (lastBoundsKey !== 'hidden') {
+          lastBoundsKey = 'hidden';
+          ipc.invoke('ag-ko-remote-view-sync', { visible: false }).catch(() => {});
+        }
+        return;
+      }
+      const bounds = computeRightPaneBounds();
+      if (bounds.width < 80 || bounds.height < 80) return;
+      const url = customUrl || rcInfo?.companionOrigin || DEFAULT_REMOTE_URL;
+      const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height},${url}`;
+      if (!forceNavigate && key === lastBoundsKey) return;
+      lastBoundsKey = key;
+      ipc.invoke('ag-ko-remote-view-sync', { visible: true, url, bounds, navigate: Boolean(forceNavigate) }).catch(() => {});
+    }
+
     function applyTabState() {
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
@@ -521,6 +581,7 @@
       if (currentList) currentList.style.display = activeTab === 'remote' ? 'none' : '';
       if (remotePanel) remotePanel.style.display = activeTab === 'remote' ? 'block' : 'none';
       renderRemotePanel();
+      syncRemoteWebview(false);
     }
 
     function setTab(next) {
@@ -552,13 +613,19 @@
 
       try {
         // 2) 현재 창의 Remote Control 정보 조회
+        const prevOrigin = rcInfo?.companionOrigin || '';
         const tok = await getCsrf(false);
         const rcRes = await fetch('/exa.language_server_pb.LanguageServerService/GetRemoteControlInfo', {
           method: 'POST', credentials: 'include', signal: AbortSignal.timeout(3000),
           headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', ...(tok ? { 'x-codeium-csrf-token': tok } : {}) },
           body: '{}',
         });
-        if (rcRes.ok) rcInfo = await rcRes.json();
+        if (rcRes.ok) {
+          rcInfo = await rcRes.json();
+          if (rcInfo?.companionOrigin && rcInfo.companionOrigin !== prevOrigin && activeTab === 'remote') {
+            syncRemoteWebview(true);
+          }
+        }
       } catch {}
 
       try {
@@ -646,8 +713,13 @@
     function start() {
       if (!document.body) return setTimeout(start, 20);
       new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+      window.addEventListener('resize', () => { if (activeTab === 'remote') syncRemoteWebview(false); }, { passive: true });
+      window.addEventListener('beforeunload', () => {
+        if (ipc) ipc.invoke('ag-ko-remote-view-sync', { visible: false }).catch(() => {});
+      });
       schedule();
       setInterval(() => fetchAll(false), 10000);
+      setInterval(() => { if (activeTab === 'remote') syncRemoteWebview(false); }, 600);
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();

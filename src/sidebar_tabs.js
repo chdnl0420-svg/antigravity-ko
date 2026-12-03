@@ -338,71 +338,7 @@
       if (activeTab !== 'remote') return;
 
       remotePanel.textContent = '';
-      if (!isSshWindow && ipc) {
-        const webUrl = remoteHomeUrl();
-        const rcBar = document.createElement('div');
-        rcBar.style.cssText = 'display:flex;gap:4px;margin:2px 0 8px;';
-        const backBtn = document.createElement('button');
-        backBtn.type = 'button';
-        backBtn.className = 'ag-ko-rt-empty-btn';
-        backBtn.style.cssText = 'margin:0;flex:none;padding:5px 7px;';
-        backBtn.title = '뒤로';
-        backBtn.textContent = '←';
-        backBtn.addEventListener('click', () => {
-          ipc.invoke('ag-ko-remote-view-action', 'back').catch(() => {});
-        });
-        const homeBtn = document.createElement('button');
-        homeBtn.type = 'button';
-        homeBtn.className = 'ag-ko-rt-empty-btn';
-        homeBtn.style.cssText = 'margin:0;flex:1;padding:5px 6px;font-weight:500;';
-        homeBtn.textContent = '웹앱 홈';
-        homeBtn.addEventListener('click', () => {
-          ipc.invoke('ag-ko-remote-view-action', 'home', webUrl).catch(() => {});
-        });
-        const reloadBtn = document.createElement('button');
-        reloadBtn.type = 'button';
-        reloadBtn.className = 'ag-ko-rt-empty-btn';
-        reloadBtn.style.cssText = 'margin:0;flex:none;padding:5px 8px;';
-        reloadBtn.title = '새로고침';
-        reloadBtn.textContent = '↻';
-        reloadBtn.addEventListener('click', () => {
-          ipc.invoke('ag-ko-remote-view-action', 'reload').catch(() => {});
-        });
-        const extBtn = document.createElement('button');
-        extBtn.type = 'button';
-        extBtn.className = 'ag-ko-rt-empty-btn';
-        extBtn.style.cssText = 'margin:0;flex:none;padding:5px 8px;';
-        extBtn.title = '기본 브라우저로 열기';
-        extBtn.textContent = '↗';
-        extBtn.addEventListener('click', () => {
-          ipc.invoke('ag-ko-remote-view-action', 'open-external', webUrl).catch(() => {});
-        });
-        rcBar.append(backBtn, homeBtn, reloadBtn, extBtn);
-        remotePanel.append(rcBar);
-      }
-
-      if (!computers.length) {
-        const empty = document.createElement('div');
-        empty.className = 'ag-ko-rt-empty';
-        empty.textContent = '오른쪽 화면에 Antigravity 원격 웹앱이 표시됩니다.';
-        if (!isSshWindow && ipc) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'ag-ko-rt-empty-btn';
-          btn.textContent = 'SSH 컴퓨터 연결…';
-          btn.addEventListener('click', () => {
-            const trigger = document.querySelector('[data-testid="project-selector-connect-ssh-host"], [data-testid="ssh-connect-button"]');
-            if (trigger) trigger.click();
-            else {
-              const host = window.prompt('연결할 SSH 호스트를 입력하세요 (예: user@host)');
-              if (host && host.trim()) ipc.invoke('ssh:connect', host.trim(), {}).catch(() => {});
-            }
-          });
-          empty.append(document.createElement('br'), btn);
-        }
-        remotePanel.append(empty);
-        return;
-      }
+      if (!computers.length) return;
 
       for (const comp of computers) {
         const compWrap = document.createElement('div');

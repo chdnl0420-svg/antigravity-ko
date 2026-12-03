@@ -122,25 +122,26 @@
     function hideOwnTip() { if (ownTip) { ownTip.remove(); ownTip = null; ownAnchor = null; } }
 
     // ---- 마우스 추적: 모델 행 / 생각 강도 항목 ----
-    let hoverRow = null;
+    let hoverRow = null, lastModelRow = null;
     document.addEventListener('mouseover', ev => {
       const tg = ev.target;
       if (!tg || !tg.closest) return;
       try {
-        const row = tg.closest('[role="menuitem"]');
-        hoverRow = row && rowLabel(row) ? row : null;
-        const item = tg.closest('[role="menuitemradio"]');
-        const opt = item && item.querySelector('[data-testid="model-selector-effort-option"]');
+        const item = tg.closest('[role="menuitemradio"], [role="menuitem"]');
+        const opt = item && item.querySelector('[data-testid="model-selector-effort-option"], [data-effort]');
         if (opt) {
           if (ownAnchor === item) return;
           const menu = item.closest('[role="menu"]');
-          const parentRow = menu && document.getElementById(menu.getAttribute('aria-labelledby') || '');
+          const parentRow = (menu && document.getElementById(menu.getAttribute('aria-labelledby') || '')) || lastModelRow;
           const info = findFamily(rowLabel(parentRow), parentRow);
           let ef = String(opt.getAttribute('data-effort') || '').toLowerCase().replace(/[^a-z]/g, '');
           if (ef === 'extrahigh' || ef === 'veryhigh') ef = 'xhigh';
           if (info) showOwnTip(item, effortRows(info, ef), 'right');
           return;
         }
+        const row = tg.closest('[role="menuitem"]');
+        hoverRow = row && rowLabel(row) ? row : null;
+        if (hoverRow && findFamily(rowLabel(hoverRow), hoverRow)) lastModelRow = hoverRow;
         if (ownAnchor && !ownAnchor.contains(tg) && !(tg.closest('[data-ag-price-icon]'))) hideOwnTip();
       } catch { }
     }, true);

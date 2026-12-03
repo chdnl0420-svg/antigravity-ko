@@ -12,6 +12,9 @@
 
     let ipc = null;
     try { ipc = require('electron').ipcRenderer; } catch {}
+    if (isRemoteWeb && ipc) {
+      document.addEventListener('pointerdown', () => { try { ipc.send('ag-ko-remote-view-focus'); } catch {} }, true);
+    }
 
     const RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
     let csrf = null, groups = null, fetchedAt = 0, inflight = null;

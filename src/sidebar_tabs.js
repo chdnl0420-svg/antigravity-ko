@@ -587,6 +587,9 @@
     function setTab(next) {
       activeTab = next;
       try { sessionStorage.setItem(TAB_KEY, next); } catch {}
+      if (next === 'remote') {
+        try { document.activeElement?.blur?.(); } catch {}
+      }
       applyTabState();
       if (next === 'remote') fetchAll(true);
     }

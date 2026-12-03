@@ -132,7 +132,17 @@ function ensureRemoteView(ownerWin) {
 
   const entry = { win: ownerWin, view, attached: false, loadedUrl: '' };
   remoteViews.set(ownerWin.id, entry);
+
+  const focusView = () => {
+    if (entry.attached && !view.webContents.isDestroyed()) {
+      try { view.webContents.focus(); } catch {}
+    }
+  };
+  view.webContents.on('did-finish-load', focusView);
+  view.webContents.on('did-navigate-in-page', focusView);
+  ownerWin.on('focus', focusView);
   ownerWin.once('closed', () => {
+    ownerWin.off('focus', focusView);
     const cur = remoteViews.get(ownerWin.id);
     if (cur === entry) remoteViews.delete(ownerWin.id);
     try { if (!view.webContents.isDestroyed()) view.webContents.close(); } catch {}
@@ -173,6 +183,7 @@ ipcMain.handle('ag-ko-remote-view-sync', async (event, payload) => {
   if (!entry.attached) {
     try { ownerWin.contentView.addChildView(entry.view); } catch {}
     entry.attached = true;
+    try { entry.view.webContents.focus(); } catch {}
   }
   entry.view.setBounds(rect);
 
@@ -207,6 +218,15 @@ ipcMain.handle('ag-ko-remote-view-action', async (event, action, url) => {
     return true;
   }
   return false;
+});
+
+ipcMain.on('ag-ko-remote-view-focus', (event) => {
+  for (const entry of remoteViews.values()) {
+    if (entry.attached && !entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender) {
+      try { entry.view.webContents.focus(); } catch {}
+      break;
+    }
+  }
 });
 
 ipcMain.handle('ag-ko-get-quota', async (event, force) => {

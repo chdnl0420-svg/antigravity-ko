@@ -1,9 +1,17 @@
 'use strict';
 
-const { BrowserWindow, WebContentsView, ipcMain, shell } = require('electron');
+const { BrowserWindow, WebContentsView, webFrameMain, ipcMain, shell } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const remoteViews = new Map(); // ownerWinId -> { win, view, attached, loadedUrl }
+let cachedRemotePreloadSource = null;
+function getRemotePreloadSource() {
+  if (cachedRemotePreloadSource !== null) return cachedRemotePreloadSource;
+  try { cachedRemotePreloadSource = fs.readFileSync(path.join(__dirname, 'remote_control_preload.js'), 'utf8'); }
+  catch { cachedRemotePreloadSource = ''; }
+  return cachedRemotePreloadSource;
+}
 
 function isValidHubSender(event) {
   const frame = event.senderFrame;
@@ -146,6 +154,17 @@ function ensureRemoteView(ownerWin) {
   };
   view.webContents.on('did-finish-load', () => { focusView(); flushCookies(); });
   view.webContents.on('did-navigate-in-page', focusView);
+  view.webContents.on('did-frame-finish-load', (_ev, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (isMainFrame) return;
+    try {
+      const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+      if (!frame || frame.isDestroyed()) return;
+      const fUrl = frame.url || '';
+      if (/^https:\/\/(?:accounts|myaccount|gds)\.google\.com\b/i.test(fUrl)) return;
+      const src = getRemotePreloadSource();
+      if (src) frame.executeJavaScript(src, true).catch(() => {});
+    } catch {}
+  });
   ownerWin.on('focus', focusView);
   ownerWin.once('closed', () => {
     flushCookies();

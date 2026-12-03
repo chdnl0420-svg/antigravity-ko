@@ -5,7 +5,7 @@
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?$/i.test(location.origin);
+    const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
     if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb) return;
     if (window.__agKoUsage) return;
     window.__agKoUsage = true;
@@ -14,6 +14,36 @@
     try { ipc = require('electron').ipcRenderer; } catch {}
     if (isRemoteWeb && ipc) {
       document.addEventListener('pointerdown', () => { try { ipc.send('ag-ko-remote-view-focus'); } catch {} }, true);
+      // 서브프레임(iframe)에서 요청하는 사용량 조회를 최상위 프레임의 IPC로 중계한다.
+      if (window === window.top) {
+        window.addEventListener('message', async (ev) => {
+          if (ev.data?.type === 'ag-ko-subframe-quota-req' && ev.source) {
+            const data = await ipc.invoke('ag-ko-get-quota', Boolean(ev.data.force)).catch(() => null);
+            try { ev.source.postMessage({ type: 'ag-ko-subframe-quota-res', id: ev.data.id, data }, '*'); } catch {}
+          } else if (ev.data?.type === 'ag-ko-subframe-focus') {
+            try { ipc.send('ag-ko-remote-view-focus'); } catch {}
+          }
+        });
+      }
+    } else if (isRemoteWeb && window !== window.top) {
+      document.addEventListener('pointerdown', () => { try { window.top.postMessage({ type: 'ag-ko-subframe-focus' }, '*'); } catch {} }, true);
+    }
+
+    function requestQuotaFromTop(force) {
+      return new Promise(resolve => {
+        const id = Math.random().toString(36).slice(2);
+        const timer = setTimeout(() => { window.removeEventListener('message', onMsg); resolve(null); }, 4000);
+        const onMsg = ev => {
+          if (ev.data?.type === 'ag-ko-subframe-quota-res' && ev.data.id === id) {
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(ev.data.data || null);
+          }
+        };
+        window.addEventListener('message', onMsg);
+        try { window.top.postMessage({ type: 'ag-ko-subframe-quota-req', id, force: Boolean(force) }, '*'); }
+        catch { clearTimeout(timer); window.removeEventListener('message', onMsg); resolve(null); }
+      });
     }
 
     const RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
@@ -42,6 +72,9 @@
           let j;
           if (isRemoteWeb && ipc) {
             j = await ipc.invoke('ag-ko-get-quota', !!force);
+            if (!j) throw new Error('no quota');
+          } else if (isRemoteWeb && window !== window.top) {
+            j = await requestQuotaFromTop(!!force);
             if (!j) throw new Error('no quota');
           } else {
             let res = await call(await token(false), force);

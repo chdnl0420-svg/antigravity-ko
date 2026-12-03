@@ -1,7 +1,7 @@
 ;/* ==== Antigravity 한글화 패치: 대화 기반 후속 프롬프트 ==== */
 (function () {
-  const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?$/i.test(location.origin);
-  if (window !== window.top || (!/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin) && !isRemoteWeb)) return;
+  const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
+  if ((window !== window.top && !isRemoteWeb) || (!/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin) && !isRemoteWeb)) return;
   if (window.__agKoPromptPrediction) return;
   window.__agKoPromptPrediction = true;
 

@@ -228,8 +228,9 @@ function apply() {
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
+  const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase;
   addFile('ko_patch_meta.json', Buffer.from(metaJson, 'utf8'));
-  addFile('remote_control_preload.js', Buffer.from(rtBase, 'utf8'));
+  addFile('remote_control_preload.js', Buffer.from(rcPreload, 'utf8'));
   if (autoRepatch) {
     addFile('update_patch_main.js', fs.readFileSync(path.join(HERE, 'src', 'update_patch_main.js')));
   }

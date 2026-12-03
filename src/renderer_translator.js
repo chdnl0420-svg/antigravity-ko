@@ -3,7 +3,8 @@
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !/^https?:\/\/localhost(:\d+)?$/.test(location.origin) && !/^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?$/i.test(location.origin)) return;
+    const isRemotePreload = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
+    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !/^https?:\/\/localhost(:\d+)?$/.test(location.origin) && !isRemotePreload) return;
     if (window.__agKoInstalled) return;
     window.__agKoInstalled = true;
 

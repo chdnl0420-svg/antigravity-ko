@@ -338,30 +338,40 @@
       if (activeTab !== 'remote') return;
 
       remotePanel.textContent = '';
+      if (rcInfo?.companionOrigin && ipc) {
+        const rcBar = document.createElement('div');
+        rcBar.style.cssText = 'display:flex;gap:4px;margin:2px 0 8px;';
+        const appBtn = document.createElement('button');
+        appBtn.type = 'button';
+        appBtn.className = 'ag-ko-rt-empty-btn';
+        appBtn.style.cssText = 'margin:0;flex:1;padding:6px 8px;font-weight:500;';
+        appBtn.textContent = 'Remote Control 창 열기';
+        appBtn.addEventListener('click', () => {
+          ipc.invoke('ag-ko-open-remote-control', rcInfo.companionOrigin).catch(() => {});
+        });
+        const extBtn = document.createElement('button');
+        extBtn.type = 'button';
+        extBtn.className = 'ag-ko-rt-empty-btn';
+        extBtn.style.cssText = 'margin:0;flex:none;padding:6px 8px;';
+        extBtn.title = '기본 브라우저로 열기';
+        extBtn.textContent = '↗';
+        extBtn.addEventListener('click', () => {
+          ipc.invoke('shell:open-external', rcInfo.companionOrigin).catch(() => {});
+        });
+        rcBar.append(appBtn, extBtn);
+        remotePanel.append(rcBar);
+      }
+
       if (!computers.length) {
         const empty = document.createElement('div');
         empty.className = 'ag-ko-rt-empty';
-        empty.textContent = rcInfo?.enabled
-          ? '데스크톱 앱에서 다른 Remote Control PC의 세션 목록이 아직 제공되지 않아요. 아래 버튼으로 Remote Control 웹을 열거나 SSH로 연결할 수 있어요.'
+        empty.textContent = rcInfo?.companionOrigin
+          ? '위 버튼으로 Remote Control 창을 열어 다른 PC의 세션을 확인할 수 있어요.'
           : '연결된 원격 컴퓨터나 원격 세션이 없어요.';
-        const actions = document.createElement('div');
-        actions.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:10px;align-items:center;';
-        if (rcInfo?.companionOrigin && ipc) {
-          const rcBtn = document.createElement('button');
-          rcBtn.type = 'button';
-          rcBtn.className = 'ag-ko-rt-empty-btn';
-          rcBtn.style.marginTop = '0';
-          rcBtn.textContent = 'Remote Control 웹 열기';
-          rcBtn.addEventListener('click', () => {
-            ipc.invoke('shell:open-external', rcInfo.companionOrigin).catch(() => {});
-          });
-          actions.append(rcBtn);
-        }
         if (!isSshWindow && ipc) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'ag-ko-rt-empty-btn';
-          btn.style.marginTop = '0';
           btn.textContent = 'SSH 컴퓨터 연결…';
           btn.addEventListener('click', () => {
             const trigger = document.querySelector('[data-testid="project-selector-connect-ssh-host"], [data-testid="ssh-connect-button"]');
@@ -371,9 +381,8 @@
               if (host && host.trim()) ipc.invoke('ssh:connect', host.trim(), {}).catch(() => {});
             }
           });
-          actions.append(btn);
+          empty.append(document.createElement('br'), btn);
         }
-        if (actions.childElementCount) empty.append(actions);
         remotePanel.append(empty);
         return;
       }
@@ -406,7 +415,7 @@
           openBtn.textContent = '열기';
           openBtn.addEventListener('click', e => {
             e.stopPropagation();
-            ipc.invoke('shell:open-external', comp.rcUrl).catch(() => {});
+            ipc.invoke('ag-ko-open-remote-control', comp.rcUrl).catch(() => {});
           });
           compHdr.append(openBtn);
         } else if (comp.kind === 'offline' && comp.sshEntry && !isSshWindow && ipc) {

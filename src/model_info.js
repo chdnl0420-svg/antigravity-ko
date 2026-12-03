@@ -3,7 +3,7 @@
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !/^https?:\/\/localhost(:\d+)?$/.test(location.origin)) return;
+    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !/^https?:\/\/localhost(:\d+)?$/.test(location.origin) && !/^https:\/\/([a-z0-9-]+\.)*antigravity\.google$/i.test(location.origin)) return;
     if (window.__agKoModelInfo) return;
     window.__agKoModelInfo = true;
 

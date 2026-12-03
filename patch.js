@@ -186,13 +186,14 @@ function apply() {
   // 1) 화면(preload) 번역 스크립트 덧붙이기 — 샌드박스 preload 라 require 대신 직접 넣는다.
   const models = fs.readFileSync(path.join(HERE, 'data', 'models.json'), 'utf8');
   JSON.parse(models); // 형식 확인
-  const rt = fs.readFileSync(path.join(HERE, 'src', 'renderer_translator.js'), 'utf8')
+  const rtBase = fs.readFileSync(path.join(HERE, 'src', 'renderer_translator.js'), 'utf8')
     .replace('/*__DICT__*/{}', () => JSON.stringify(dict))
     .replace('/*__TPL__*/[]', () => JSON.stringify(tpls)) + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'model_info.js'), 'utf8')
       .replace('/*__MODELS__*/{ families: [] }', () => models) + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'autoscroll.js'), 'utf8') + '\n' +
-    fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8');
+  const rt = rtBase + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs.js'), 'utf8') + '\n' +
@@ -228,6 +229,7 @@ function apply() {
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   addFile('ko_patch_meta.json', Buffer.from(metaJson, 'utf8'));
+  addFile('remote_control_preload.js', Buffer.from(rtBase, 'utf8'));
   if (autoRepatch) {
     addFile('update_patch_main.js', fs.readFileSync(path.join(HERE, 'src', 'update_patch_main.js')));
   }

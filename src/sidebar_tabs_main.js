@@ -1,6 +1,9 @@
 'use strict';
 
-const { BrowserWindow, ipcMain } = require('electron');
+const { BrowserWindow, ipcMain, shell } = require('electron');
+const path = require('node:path');
+
+let remoteControlWin = null;
 
 function isValidHubSender(event) {
   const frame = event.senderFrame;
@@ -93,5 +96,89 @@ ipcMain.handle('ag-ko-open-remote-session', async (event, windowId, cascadeId) =
     return true;
   } catch {
     return false;
+  }
+});
+
+function isAllowedRemoteControlUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'antigravity.google' || h.endsWith('.antigravity.google') || h.endsWith('.google.com');
+  } catch { return false; }
+}
+
+ipcMain.handle('ag-ko-open-remote-control', async (event, targetUrl) => {
+  if (!isValidHubSender(event) || !isAllowedRemoteControlUrl(targetUrl)) return false;
+  if (remoteControlWin && !remoteControlWin.isDestroyed()) {
+    if (remoteControlWin.isMinimized()) remoteControlWin.restore();
+    remoteControlWin.show();
+    remoteControlWin.focus();
+    try {
+      if (targetUrl && remoteControlWin.webContents.getURL() !== targetUrl) {
+        await remoteControlWin.loadURL(targetUrl);
+      }
+    } catch {}
+    return true;
+  }
+
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    title: 'Antigravity Remote Control',
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: 'persist:ag-ko-remote-control',
+      preload: path.join(__dirname, 'remote_control_preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  remoteControlWin = win;
+  win.on('closed', () => { if (remoteControlWin === win) remoteControlWin = null; });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedRemoteControlUrl(url)) return { action: 'allow' };
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:' || u.protocol === 'http:') shell.openExternal(url);
+    } catch {}
+    return { action: 'deny' };
+  });
+  try {
+    await win.loadURL(targetUrl);
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle('ag-ko-get-quota', async (event, force) => {
+  if (!remoteControlWin || remoteControlWin.isDestroyed() || event.sender !== remoteControlWin.webContents) return null;
+  try {
+    const { getLocalHubWindows, getHubWebContents } = require('./utils');
+    const localWeb = getLocalHubWindows().map(getHubWebContents).find(w => w && !w.isDestroyed());
+    if (!localWeb) return null;
+    const f = Boolean(force);
+    return await localWeb.executeJavaScript(`(async () => {
+      try {
+        let token = null;
+        try { token = localStorage.getItem('agy_session_csrf_token'); } catch {}
+        if (!token) {
+          const html = await (await fetch(location.href, { cache: 'no-store', credentials: 'include' })).text();
+          const m = html.match(/"?csrfToken"?\\s*:\\s*"([^"]+)"/);
+          if (m) token = m[1];
+        }
+        const res = await fetch('/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary', {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', ...(token ? { 'x-codeium-csrf-token': token } : {}) },
+          body: JSON.stringify({ forceRefresh: ${f} }),
+        });
+        return res.ok ? await res.json() : null;
+      } catch { return null; }
+    })()`, true);
+  } catch {
+    return null;
   }
 });

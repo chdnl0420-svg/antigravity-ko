@@ -5,9 +5,13 @@
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin)) return;
+    const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google$/i.test(location.origin);
+    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb) return;
     if (window.__agKoUsage) return;
     window.__agKoUsage = true;
+
+    let ipc = null;
+    try { ipc = require('electron').ipcRenderer; } catch {}
 
     const RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
     let csrf = null, groups = null, fetchedAt = 0, inflight = null;
@@ -32,10 +36,16 @@
       if (inflight) return inflight;
       inflight = (async () => {
         try {
-          let res = await call(await token(false), force);
-          if (res.status === 401 || res.status === 403) res = await call(await token(true), force); // 토큰이 바뀌었으면 새로 받아 한 번 더
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const j = await res.json();
+          let j;
+          if (isRemoteWeb && ipc) {
+            j = await ipc.invoke('ag-ko-get-quota', !!force);
+            if (!j) throw new Error('no quota');
+          } else {
+            let res = await call(await token(false), force);
+            if (res.status === 401 || res.status === 403) res = await call(await token(true), force); // 토큰이 바뀌었으면 새로 받아 한 번 더
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            j = await res.json();
+          }
           const root = j.response || j;
           groups = (root.groups || []).map(g => ({
             name: g.displayName || '',

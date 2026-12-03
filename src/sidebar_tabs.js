@@ -14,13 +14,13 @@
     const TAB_KEY = 'ag_ko_sidebar_tab';
     const COLLAPSE_KEY = 'ag_ko_remote_collapsed';
     const LIST_SEL = '[data-testid="conversation-list-sidebar"]';
-    const isSshWindow = window.sshRemote?.kind === 'ssh';
+    let isSshWindow = false;
+    let currentSshHost = null;
 
     let activeTab = 'local';
     try {
       const saved = sessionStorage.getItem(TAB_KEY);
       if (saved === 'local' || saved === 'remote') activeTab = saved;
-      else if (isSshWindow) activeTab = 'remote';
     } catch {}
 
     let collapsed = new Set();
@@ -36,6 +36,8 @@
     let localSummaries = {};
     let remoteWindows = [];
     let sshHosts = [];
+    let rcInfo = null;
+    let rcLocations = [];
     let fetching = false;
     let lastFetch = 0;
     let tabBar = null;
@@ -259,8 +261,8 @@
         for (const u of uris) { sshHost = parseSshHostFromUri(u); if (sshHost) break; }
         const isCloud = Boolean(summary.cloud);
         if (!sshHost && !isCloud && !isSshWindow) continue;
-        const compKey = sshHost ? `ssh:${sshHost}` : isSshWindow ? 'ssh:current' : `cloud:${summary.trajectoryMetadata?.environmentId || 'default'}`;
-        const compName = sshHost || (isSshWindow ? '현재 원격 컴퓨터' : (summary.trajectoryMetadata?.environmentId || '클라우드 원격'));
+        const compKey = sshHost ? `ssh:${sshHost}` : isSshWindow ? `ssh:${currentSshHost || 'current'}` : `cloud:${summary.trajectoryMetadata?.environmentId || 'default'}`;
+        const compName = sshHost || (isSshWindow ? (currentSshHost || '현재 원격 컴퓨터') : (summary.trajectoryMetadata?.environmentId || '클라우드 원격'));
         const kind = sshHost || isSshWindow ? 'ssh' : 'cloud';
         const comp = ensureComputer(compKey, compName, kind, { windowId: null });
         addSession(comp, projectNameOf(summary), {
@@ -272,7 +274,21 @@
         });
       }
 
-      // 3) 최근/설정에 등록된 미연결 SSH 컴퓨터
+      // 3) Remote Control Federation으로 연결된 다른 PC 목록 (지원 시)
+      for (const loc of rcLocations) {
+        if (!loc?.instanceId || (rcInfo?.instanceId && loc.instanceId === rcInfo.instanceId)) continue;
+        const label = loc.displayName || loc.instanceId;
+        const connected = loc.status === 'STATUS_CONNECTED' || loc.status === 1;
+        const key = `rc:${loc.instanceId}`;
+        if (!computers.has(key)) {
+          ensureComputer(key, label, connected ? 'ssh' : 'offline', {
+            rcInstanceId: loc.instanceId,
+            rcUrl: rcInfo?.companionOrigin ? `${rcInfo.companionOrigin}/r/${encodeURIComponent(loc.instanceId)}` : null,
+          });
+        }
+      }
+
+      // 4) 최근/설정에 등록된 미연결 SSH 컴퓨터
       for (const h of sshHosts) {
         const label = typeof h === 'string' ? h : h?.host;
         if (!label) continue;
@@ -325,22 +341,39 @@
       if (!computers.length) {
         const empty = document.createElement('div');
         empty.className = 'ag-ko-rt-empty';
-        empty.textContent = '연결된 원격 컴퓨터나 원격 세션이 없어요.';
-        if (window.sshRemote?.kind === 'local') {
+        empty.textContent = rcInfo?.enabled
+          ? '데스크톱 앱에서 다른 Remote Control PC의 세션 목록이 아직 제공되지 않아요. 아래 버튼으로 Remote Control 웹을 열거나 SSH로 연결할 수 있어요.'
+          : '연결된 원격 컴퓨터나 원격 세션이 없어요.';
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:10px;align-items:center;';
+        if (rcInfo?.companionOrigin && ipc) {
+          const rcBtn = document.createElement('button');
+          rcBtn.type = 'button';
+          rcBtn.className = 'ag-ko-rt-empty-btn';
+          rcBtn.style.marginTop = '0';
+          rcBtn.textContent = 'Remote Control 웹 열기';
+          rcBtn.addEventListener('click', () => {
+            ipc.invoke('shell:open-external', rcInfo.companionOrigin).catch(() => {});
+          });
+          actions.append(rcBtn);
+        }
+        if (!isSshWindow && ipc) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'ag-ko-rt-empty-btn';
+          btn.style.marginTop = '0';
           btn.textContent = 'SSH 컴퓨터 연결…';
           btn.addEventListener('click', () => {
             const trigger = document.querySelector('[data-testid="project-selector-connect-ssh-host"], [data-testid="ssh-connect-button"]');
             if (trigger) trigger.click();
             else {
               const host = window.prompt('연결할 SSH 호스트를 입력하세요 (예: user@host)');
-              if (host && host.trim()) window.sshRemote.connect(host.trim()).catch(() => {});
+              if (host && host.trim()) ipc.invoke('ssh:connect', host.trim(), {}).catch(() => {});
             }
           });
-          empty.append(document.createElement('br'), btn);
+          actions.append(btn);
         }
+        if (actions.childElementCount) empty.append(actions);
         remotePanel.append(empty);
         return;
       }
@@ -366,7 +399,17 @@
         name.title = comp.name;
         compHdr.append(chev, dot, name);
 
-        if (comp.kind === 'offline' && window.sshRemote?.kind === 'local') {
+        if (comp.rcUrl && ipc && comp.sessionCount === 0) {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'ag-ko-rt-connect';
+          openBtn.textContent = '열기';
+          openBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            ipc.invoke('shell:open-external', comp.rcUrl).catch(() => {});
+          });
+          compHdr.append(openBtn);
+        } else if (comp.kind === 'offline' && comp.sshEntry && !isSshWindow && ipc) {
           const conn = document.createElement('button');
           conn.type = 'button';
           conn.className = 'ag-ko-rt-connect';
@@ -375,7 +418,7 @@
             e.stopPropagation();
             conn.disabled = true;
             conn.textContent = '연결 중…';
-            window.sshRemote.connect(comp.sshEntry.host, { configFile: comp.sshEntry.configFile })
+            ipc.invoke('ssh:connect', comp.sshEntry.host, { configFile: comp.sshEntry.configFile })
               .finally(() => { conn.disabled = false; conn.textContent = '연결'; fetchAll(true); });
           });
           compHdr.append(conn);
@@ -499,17 +542,33 @@
       } catch {}
 
       try {
-        // 2) 열려 있는 SSH 원격 창들의 대화 목록
+        // 2) 현재 창의 Remote Control 정보 조회
+        const tok = await getCsrf(false);
+        const rcRes = await fetch('/exa.language_server_pb.LanguageServerService/GetRemoteControlInfo', {
+          method: 'POST', credentials: 'include', signal: AbortSignal.timeout(3000),
+          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', ...(tok ? { 'x-codeium-csrf-token': tok } : {}) },
+          body: '{}',
+        });
+        if (rcRes.ok) rcInfo = await rcRes.json();
+      } catch {}
+
+      try {
+        // 3) 열려 있는 SSH 원격 창들의 대화 목록 및 SSH 상태
         if (ipc) {
+          const state = await ipc.invoke('ssh:get-state').catch(() => null);
+          if (state?.currentHost) {
+            isSshWindow = true;
+            currentSshHost = state.currentHost;
+          }
           const list = await ipc.invoke('ag-ko-list-remote-windows');
           if (Array.isArray(list)) remoteWindows = list;
         }
       } catch {}
 
       try {
-        // 3) 최근/SSH 설정 호스트 목록
-        if (window.sshRemote?.kind === 'local' && typeof window.sshRemote.listHosts === 'function') {
-          const res = await window.sshRemote.listHosts();
+        // 4) 최근/SSH 설정 호스트 목록 (preload에서 직접 IPC 호출)
+        if (!isSshWindow && ipc) {
+          const res = await ipc.invoke('ssh:list-hosts', {});
           const hosts = [];
           if (Array.isArray(res?.recent)) hosts.push(...res.recent);
           if (Array.isArray(res?.configHosts)) hosts.push(...res.configHosts);

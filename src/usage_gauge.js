@@ -5,7 +5,7 @@
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google$/i.test(location.origin);
+    const isRemoteWeb = /^https:\/\/([a-z0-9-]+\.)*antigravity\.google(\.com)?$/i.test(location.origin);
     if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb) return;
     if (window.__agKoUsage) return;
     window.__agKoUsage = true;

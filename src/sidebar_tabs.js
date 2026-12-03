@@ -339,9 +339,18 @@
 
       remotePanel.textContent = '';
       if (!isSshWindow && ipc) {
-        const webUrl = rcInfo?.companionOrigin || DEFAULT_REMOTE_URL;
+        const webUrl = remoteHomeUrl();
         const rcBar = document.createElement('div');
         rcBar.style.cssText = 'display:flex;gap:4px;margin:2px 0 8px;';
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'ag-ko-rt-empty-btn';
+        backBtn.style.cssText = 'margin:0;flex:none;padding:5px 7px;';
+        backBtn.title = '뒤로';
+        backBtn.textContent = '←';
+        backBtn.addEventListener('click', () => {
+          ipc.invoke('ag-ko-remote-view-action', 'back').catch(() => {});
+        });
         const homeBtn = document.createElement('button');
         homeBtn.type = 'button';
         homeBtn.className = 'ag-ko-rt-empty-btn';
@@ -368,7 +377,7 @@
         extBtn.addEventListener('click', () => {
           ipc.invoke('ag-ko-remote-view-action', 'open-external', webUrl).catch(() => {});
         });
-        rcBar.append(homeBtn, reloadBtn, extBtn);
+        rcBar.append(backBtn, homeBtn, reloadBtn, extBtn);
         remotePanel.append(rcBar);
       }
 
@@ -520,8 +529,15 @@
       }
     }
 
-    const DEFAULT_REMOTE_URL = 'https://antigravity.google/';
+    const DEFAULT_REMOTE_URL = 'https://antigravity.google.com/remote';
     let lastBoundsKey = '';
+
+    function remoteHomeUrl() {
+      if (rcInfo?.companionOrigin) {
+        return rcInfo.companionOrigin.replace(/\/+$/, '') + '/remote';
+      }
+      return DEFAULT_REMOTE_URL;
+    }
 
     function computeRightPaneBounds() {
       // 왼쪽 사이드바 열의 오른쪽 경계를 찾아 오른쪽 메인 AI 영역 좌표를 계산한다.
@@ -565,7 +581,7 @@
       }
       const bounds = computeRightPaneBounds();
       if (bounds.width < 80 || bounds.height < 80) return;
-      const url = customUrl || rcInfo?.companionOrigin || DEFAULT_REMOTE_URL;
+      const url = customUrl || remoteHomeUrl();
       const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height},${url}`;
       if (!forceNavigate && key === lastBoundsKey) return;
       lastBoundsKey = key;

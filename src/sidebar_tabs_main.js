@@ -203,6 +203,14 @@ ipcMain.handle('ag-ko-remote-view-action', async (event, action, url) => {
   if (!ownerWin || ownerWin.isDestroyed()) return false;
   const entry = remoteViews.get(ownerWin.id);
   if (!entry || entry.view.webContents.isDestroyed()) return false;
+  if (action === 'back') {
+    if (entry.view.webContents.navigationHistory?.canGoBack?.()) {
+      entry.view.webContents.navigationHistory.goBack();
+    } else if (entry.view.webContents.canGoBack?.()) {
+      entry.view.webContents.goBack();
+    }
+    return true;
+  }
   if (action === 'reload') {
     entry.view.webContents.reload();
     return true;

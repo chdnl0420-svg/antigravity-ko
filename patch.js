@@ -196,6 +196,7 @@ function apply() {
     fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction.js'), 'utf8');
   const rt = rtBase + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'remote_media.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'patch_self_update.js'), 'utf8');
   const pre = contents.get('dist/preload.js');

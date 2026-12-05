@@ -1,9 +1,10 @@
-;/* ==== Antigravity 한글화 패치: 원격 탭 인라인 영상·이미지 미리보기, 시네마 확대 뷰어 & 취소선 제거 ==== */
+;/* ==== Antigravity 한글화 패치: 로컬·원격 탭 컴팩트 영상/이미지 미리보기, 시네마 확대 뷰어 & 취소선 제거 ==== */
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (!window.__agKoRemotePreload) return;
-    if (/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname)) return;
+    const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
+    const isLocalApp = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(location.origin);
+    if (!isRemoteWeb && !isLocalApp) return;
     if (window.__agKoRemoteMediaInstalled) return;
     window.__agKoRemoteMediaInstalled = true;
 
@@ -130,30 +131,34 @@
           text-decoration-line: none !important;
         }
 
-        /* 인라인 영상 카드 */
+        /* 인라인 영상 카드: 평소 컴팩트(280px), 재생 시 2배(560px), 최대화 시 원본 해상도 */
         .ag-video-card {
           position: relative !important;
           display: block !important;
           width: 100% !important;
-          max-width: 520px !important;
+          max-width: 280px !important;
           margin: 8px 0 !important;
           border-radius: 10px !important;
           overflow: hidden !important;
           background: #0b0e14 !important;
           border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          transition: max-width 200ms ease !important;
+        }
+        .ag-video-card[data-expanded="1"] {
+          max-width: 560px !important;
         }
         .ag-video-card > video {
           display: block !important;
           width: 100% !important;
-          min-height: 150px !important;
-          max-height: 240px !important;
+          min-height: 120px !important;
+          max-height: 180px !important;
           object-fit: contain !important;
           background: #0b0e14 !important;
-          transition: max-height 200ms ease !important;
+          transition: max-height 200ms ease, min-height 200ms ease !important;
         }
         .ag-video-card[data-expanded="1"] > video {
-          min-height: 220px !important;
-          max-height: 58vh !important;
+          min-height: 240px !important;
+          max-height: 380px !important;
         }
         .ag-video-poster {
           position: absolute !important;
@@ -239,11 +244,11 @@
           backdrop-filter: blur(6px);
         }
 
-        /* 인라인 이미지 카드 */
+        /* 인라인 이미지 카드 & 대화창 내 일반 이미지 컴팩트 미리보기 (클릭 시 원본 해상도 확대) */
         .ag-img-card {
           display: block !important;
           width: fit-content !important;
-          max-width: min(380px, 100%) !important;
+          max-width: min(280px, 100%) !important;
           margin: 8px 0 !important;
           border-radius: 10px !important;
           overflow: hidden !important;
@@ -254,8 +259,19 @@
         .ag-img-card > img {
           display: block !important;
           max-width: 100% !important;
-          max-height: 280px !important;
+          max-height: 200px !important;
           object-fit: contain !important;
+        }
+        [data-markdown-root] img:not(.ag-video-poster),
+        [data-testid="agent-response"] img:not(.ag-video-poster),
+        [data-testid="user-message-bubble"] img:not(.ag-video-poster) {
+          max-width: min(280px, 100%) !important;
+          max-height: 200px !important;
+          width: auto !important;
+          height: auto !important;
+          object-fit: contain !important;
+          border-radius: 8px !important;
+          cursor: zoom-in !important;
         }
 
         /* 시네마 전체화면 확대·이동 뷰어 (이미지·동영상 공용) */
@@ -456,6 +472,56 @@
       const m = Math.floor(s / 60);
       const r = s % 60;
       return m + ':' + (r < 10 ? '0' : '') + r;
+    }
+
+    // 미디어 서버 외 로컬 <video>용 순차(단일 디코더) 캔버스 섬네일 추출 큐
+    const thumbQueue = [];
+    let thumbBusy = false;
+    function enqueueClientThumb(srcUrl, onThumb) {
+      if (!srcUrl || !onThumb) return;
+      thumbQueue.push({ srcUrl, onThumb });
+      if (!thumbBusy) drainThumbQueue();
+    }
+    function drainThumbQueue() {
+      if (thumbBusy || !thumbQueue.length) return;
+      thumbBusy = true;
+      const item = thumbQueue.shift();
+      const tmp = document.createElement('video');
+      tmp.muted = true;
+      tmp.playsInline = true;
+      tmp.preload = 'metadata';
+      let done = false;
+      const finish = dataUrl => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { tmp.pause(); tmp.removeAttribute('src'); tmp.load(); } catch {}
+        if (dataUrl) { try { item.onThumb(dataUrl); } catch {} }
+        thumbBusy = false;
+        setTimeout(drainThumbQueue, 60);
+      };
+      const timer = setTimeout(() => finish(''), 4500);
+      tmp.addEventListener('error', () => finish(''), { once: true });
+      tmp.addEventListener('loadeddata', () => {
+        try {
+          if (tmp.duration > 0.4) tmp.currentTime = 0.3;
+          else capture();
+        } catch { capture(); }
+      }, { once: true });
+      const capture = () => {
+        try {
+          const w = tmp.videoWidth || 0, h = tmp.videoHeight || 0;
+          if (!w || !h) return finish('');
+          const scale = Math.min(1, 480 / Math.max(w, h));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(w * scale));
+          c.height = Math.max(1, Math.round(h * scale));
+          c.getContext('2d').drawImage(tmp, 0, 0, c.width, c.height);
+          finish(c.toDataURL('image/jpeg', 0.72));
+        } catch { finish(''); }
+      };
+      tmp.addEventListener('seeked', capture, { once: true });
+      tmp.src = item.srcUrl;
     }
 
     let activeCard = null;
@@ -963,6 +1029,7 @@
       posterImg.addEventListener('error', () => { posterImg.style.display = 'none'; });
       if (video.poster) applyPoster(video.poster);
       else if (serverThumb) applyPoster(serverThumb);
+      else if (rawSrcForThumb) enqueueClientThumb(rawSrcForThumb, applyPoster);
       card.appendChild(posterImg);
 
       const overlay = document.createElement('button');
@@ -1107,9 +1174,9 @@
       fab.style.color = cfg && cfg.url ? '#86efac' : '#fde68a';
     }
 
-    // 최상위 원격 프레임 전용: 미디어 서버 URL/토큰 설정 버튼 & 모달
+    // 최상위 원격 프레임 전용: 미디어 서버 URL/토큰 설정 버튼 & 모달 (로컬 탭에서는 숨김)
     function ensureMediaConfigButton() {
-      if (window !== window.top || !document.body) return;
+      if (!isRemoteWeb || window !== window.top || !document.body) return;
       if (document.querySelector('.ag-media-cfg-fab')) { updateFabBadge(); return; }
       const fab = document.createElement('button');
       fab.type = 'button';
@@ -1173,19 +1240,19 @@
       if (node.querySelectorAll) {
         const videos = node.querySelectorAll('video');
         for (let i = 0; i < videos.length; i++) enhanceVideo(videos[i]);
-        if (getMediaConfig()) {
+        if (isRemoteWeb && getMediaConfig()) {
           const chips = node.querySelectorAll(CHIP_SEL);
           for (let i = 0; i < chips.length; i++) enhanceMediaChip(chips[i]);
         }
       }
     }
 
-    // 대화창 일반 <img> 클릭 시에도 확대 뷰어 열기
+    // 대화창 일반 <img> 클릭 시에도 원본 해상도 확대 뷰어 열기
     document.addEventListener('click', ev => {
       const target = ev.target;
       if (!target || target.tagName !== 'IMG') return;
       if (target.closest('.ag-cinema-lightbox, .ag-img-card')) return;
-      if (!target.closest('[data-markdown-root]')) return;
+      if (!target.closest(CHAT_SCOPE)) return;
       const src = target.currentSrc || target.src;
       if (!src) return;
       if ((target.naturalWidth && target.naturalWidth < 48) || (target.clientWidth && target.clientWidth < 48)) return;

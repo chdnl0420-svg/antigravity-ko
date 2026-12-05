@@ -131,33 +131,47 @@
           text-decoration-line: none !important;
         }
 
-        /* 인라인 영상 카드: 평소 컴팩트(280px), 재생 시 2배(560px), 최대화 시 원본 해상도 */
+        /* 인라인 영상 카드: 영상 비율에 딱 맞는 컴팩트 크기(fit-content), 재생 시 2배, 최대화 시 원본 해상도 */
+        .ag-video-host {
+          width: fit-content !important;
+          max-width: 100% !important;
+          background: transparent !important;
+          border: none !important;
+          padding: 0 !important;
+          box-shadow: none !important;
+        }
         .ag-video-card {
           position: relative !important;
-          display: block !important;
-          width: 100% !important;
-          max-width: 280px !important;
-          margin: 8px 0 !important;
+          display: inline-block !important;
+          width: fit-content !important;
+          max-width: min(280px, 100%) !important;
+          margin: 6px 0 !important;
           border-radius: 10px !important;
           overflow: hidden !important;
           background: #0b0e14 !important;
           border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          line-height: 0 !important;
           transition: max-width 200ms ease !important;
         }
         .ag-video-card[data-expanded="1"] {
-          max-width: 560px !important;
+          max-width: min(560px, 100%) !important;
         }
         .ag-video-card > video {
           display: block !important;
-          width: 100% !important;
-          min-height: 120px !important;
-          max-height: 180px !important;
+          width: auto !important;
+          height: auto !important;
+          min-width: 110px !important;
+          min-height: 110px !important;
+          max-width: min(280px, 100%) !important;
+          max-height: 190px !important;
           object-fit: contain !important;
           background: #0b0e14 !important;
-          transition: max-height 200ms ease, min-height 200ms ease !important;
+          transition: max-width 200ms ease, max-height 200ms ease !important;
         }
         .ag-video-card[data-expanded="1"] > video {
-          min-height: 240px !important;
+          min-width: 200px !important;
+          min-height: 180px !important;
+          max-width: min(560px, 100%) !important;
           max-height: 380px !important;
         }
         .ag-video-poster {
@@ -985,6 +999,33 @@
       document.body.appendChild(box);
     }
 
+    function hideOrigPlayOverlays(card) {
+      let cur = card.parentElement;
+      for (let depth = 0; depth < 3 && cur && cur !== document.body; depth++) {
+        // Antigravity가 <video>를 감싸는 불필요한 전체 폭 검은 래퍼 축소
+        const csParent = getComputedStyle(cur);
+        if (depth <= 1 && !cur.matches(CHAT_SCOPE) && cur.tagName !== 'P' && cur.tagName !== 'LI') {
+          const textOnly = (cur.textContent || '').trim();
+          if (!textOnly || cur.querySelectorAll('video').length === 1) {
+            cur.classList.add('ag-video-host');
+          }
+        }
+        for (const sib of cur.children) {
+          if (sib === card || sib.contains(card) || sib.classList?.contains('ag-video-card')) continue;
+          const cs = getComputedStyle(sib);
+          const cls = String(sib.className || '');
+          const isOverlay = cs.position === 'absolute' || cls.includes('inset-0') || cls.includes('pointer-events-none');
+          if (!isOverlay) continue;
+          const r = sib.getBoundingClientRect();
+          const hasSvg = Boolean(sib.querySelector && sib.querySelector('svg'));
+          if (hasSvg && (cls.includes('inset-0') || cls.includes('items-center') || cls.includes('justify-center') || r.width >= 32)) {
+            sib.style.setProperty('display', 'none', 'important');
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+
     function enhanceVideo(video, displayLabel) {
       if (!video || video.getAttribute('data-ag-inline-video') === '1') return;
       video.setAttribute('data-ag-inline-video', '1');
@@ -1091,6 +1132,8 @@
       });
 
       card.append(overlay, topBar);
+      hideOrigPlayOverlays(card);
+      setTimeout(() => hideOrigPlayOverlays(card), 200);
 
       overlay.addEventListener('click', ev => {
         ev.preventDefault(); ev.stopPropagation();

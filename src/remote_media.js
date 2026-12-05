@@ -155,6 +155,20 @@
           min-height: 220px !important;
           max-height: 58vh !important;
         }
+        .ag-video-poster {
+          position: absolute !important;
+          inset: 0 !important;
+          width: 100% !important;
+          height: 100% !important;
+          object-fit: contain !important;
+          background: #0b0e14 !important;
+          z-index: 2 !important;
+          pointer-events: none !important;
+          transition: opacity 160ms ease !important;
+        }
+        .ag-video-card[data-expanded="1"][data-playing="1"] > .ag-video-poster {
+          opacity: 0 !important;
+        }
         .ag-video-play-overlay {
           position: absolute !important;
           inset: 0 !important;
@@ -472,6 +486,7 @@
       video.controls = false;
       if (card) {
         card.setAttribute('data-expanded', '0');
+        card.setAttribute('data-playing', '0');
         card.setAttribute('data-hud', '0');
       }
       if (video.dataset.agSrc) {
@@ -924,10 +939,31 @@
       const card = document.createElement('div');
       card.className = 'ag-video-card';
       card.setAttribute('data-expanded', '0');
+      card.setAttribute('data-playing', '0');
       card.setAttribute('data-hud', '0');
       card.setAttribute('data-ag-ko-skip', '1');
       parent.insertBefore(card, video);
       card.appendChild(video);
+
+      // 작을 때(접힘)와 클 때(재생 전) 모두 실제 영상 섬네일 표시
+      const posterImg = document.createElement('img');
+      posterImg.className = 'ag-video-poster';
+      posterImg.alt = '';
+      posterImg.loading = 'lazy';
+      posterImg.decoding = 'async';
+      posterImg.style.display = 'none';
+      const rawSrcForThumb = getVideoSourceUrl(video);
+      const serverThumb = /\/stream\?/i.test(rawSrcForThumb) ? rawSrcForThumb.replace(/\/stream\?/i, '/thumb?') : '';
+      const applyPoster = url => {
+        if (!url) return;
+        posterImg.src = url;
+        posterImg.style.display = 'block';
+        try { video.poster = url; } catch {}
+      };
+      posterImg.addEventListener('error', () => { posterImg.style.display = 'none'; });
+      if (video.poster) applyPoster(video.poster);
+      else if (serverThumb) applyPoster(serverThumb);
+      card.appendChild(posterImg);
 
       const overlay = document.createElement('button');
       overlay.type = 'button';
@@ -968,6 +1004,7 @@
       video.addEventListener('volumechange', () => {
         if (card.getAttribute('data-expanded') === '1') setSavedMuted(video.muted || video.volume === 0);
       });
+      video.addEventListener('playing', () => card.setAttribute('data-playing', '1'));
       video.addEventListener('play', () => {
         if (video.ended || (video.duration > 0 && video.currentTime >= video.duration - 0.15)) {
           try { video.currentTime = 0; } catch {}

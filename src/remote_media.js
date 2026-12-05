@@ -13,6 +13,9 @@
     const MUTE_KEY = 'ag_ko_remote_video_muted';
     const CFG_KEY = 'ag_ko_remote_media_cfg';
 
+    let ipc = null;
+    try { ipc = require('electron').ipcRenderer; } catch {}
+
     let cachedCfg = null;
     function readLocalCfg() {
       try {
@@ -27,6 +30,16 @@
       }
     }
 
+    function broadcastCfg(cfg) {
+      const msg = { type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: cfg || null };
+      try { window.postMessage(msg, '*'); } catch {}
+      try {
+        document.querySelectorAll('iframe').forEach(f => {
+          try { f.contentWindow.postMessage(msg, '*'); } catch {}
+        });
+      } catch {}
+    }
+
     function saveLocalCfg(url, token) {
       const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
       const cleanToken = String(token || '').trim();
@@ -35,13 +48,11 @@
         if (cleanUrl) localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg));
         else localStorage.removeItem(CFG_KEY);
       } catch {}
-      const msg = { type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: cachedCfg };
-      try { window.postMessage(msg, '*'); } catch {}
-      try {
-        document.querySelectorAll('iframe').forEach(f => {
-          try { f.contentWindow.postMessage(msg, '*'); } catch {}
-        });
-      } catch {}
+      if (ipc) {
+        try { ipc.invoke('ag-ko-set-remote-media-cfg', cachedCfg || { url: '', token: '' }).catch(() => {}); } catch {}
+      }
+      broadcastCfg(cachedCfg);
+      updateFabBadge();
     }
 
     function getMediaConfig() {
@@ -51,18 +62,44 @@
       return null;
     }
 
+    // 최상위 프레임: Electron IPC에서 저장된 설정 또는 로컬 media-server/config.json 자동 로드
+    if (window === window.top && ipc) {
+      ipc.invoke('ag-ko-get-remote-media-cfg').then(cfg => {
+        if (cfg && cfg.url) {
+          cachedCfg = cfg;
+          try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {}
+          broadcastCfg(cfg);
+          updateFabBadge();
+          if (document.body) checkNode(document.body);
+        }
+      }).catch(() => {});
+    }
+
     // 최상위 프레임 ↔ 원격 iframe 간 미디어 서버 설정 동기화
     window.addEventListener('message', ev => {
       if (!ev || !ev.data) return;
       if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG_REQ' && window === window.top && ev.source) {
-        try { ev.source.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: getMediaConfig() }, '*'); } catch {}
+        const cur = getMediaConfig();
+        if (cur) {
+          try { ev.source.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: cur }, '*'); } catch {}
+        } else if (ipc) {
+          ipc.invoke('ag-ko-get-remote-media-cfg').then(cfg => {
+            if (cfg && cfg.url) {
+              cachedCfg = cfg;
+              try { ev.source.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg }, '*'); } catch {}
+            }
+          }).catch(() => {});
+        }
       } else if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG') {
         cachedCfg = ev.data.cfg || null;
         if (document.body) checkNode(document.body);
       }
     });
     if (window !== window.top) {
-      try { window.top.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG_REQ' }, '*'); } catch {}
+      const reqCfg = () => { try { window.top.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG_REQ' }, '*'); } catch {} };
+      reqCfg();
+      setTimeout(() => { if (!getMediaConfig()) reqCfg(); }, 800);
+      setTimeout(() => { if (!getMediaConfig()) reqCfg(); }, 2500);
     }
 
     function getSavedMuted() {
@@ -327,20 +364,20 @@
           font-variant-numeric: tabular-nums !important;
         }
 
-        /* 원격 미디어 서버 설정 버튼 & 모달 (최상위 프레임 전용) */
+        /* 원격 미디어 서버 설정 버튼 & 모달 (최상위 프레임 전용, Hide snow 버튼 위로 배치) */
         .ag-media-cfg-fab {
           position: fixed !important;
-          right: 12px !important;
-          bottom: 12px !important;
+          right: 16px !important;
+          bottom: 54px !important;
           z-index: 2147482000 !important;
-          padding: 5px 10px !important;
+          padding: 5px 11px !important;
           border-radius: 999px !important;
-          border: 1px solid rgba(255,255,255,0.18) !important;
-          background: rgba(15,23,42,0.72) !important;
-          color: rgba(255,255,255,0.78) !important;
-          font-size: 11px !important;
+          border: 1px solid rgba(255,255,255,0.22) !important;
+          background: rgba(15,23,42,0.82) !important;
+          color: rgba(255,255,255,0.88) !important;
+          font-size: 11.5px !important;
           cursor: pointer !important;
-          opacity: 0.55 !important;
+          opacity: 0.72 !important;
           transition: opacity 160ms ease !important;
         }
         .ag-media-cfg-fab:hover { opacity: 1 !important; color: #ffffff !important; }
@@ -1025,15 +1062,23 @@
       enhanceVideo(v, label);
     }
 
+    function updateFabBadge() {
+      const fab = document.querySelector('.ag-media-cfg-fab');
+      if (!fab) return;
+      const cfg = getMediaConfig();
+      fab.textContent = cfg && cfg.url ? '● 미디어 서버' : '○ 미디어 서버 설정';
+      fab.style.color = cfg && cfg.url ? '#86efac' : '#fde68a';
+    }
+
     // 최상위 원격 프레임 전용: 미디어 서버 URL/토큰 설정 버튼 & 모달
     function ensureMediaConfigButton() {
       if (window !== window.top || !document.body) return;
-      if (document.querySelector('.ag-media-cfg-fab')) return;
+      if (document.querySelector('.ag-media-cfg-fab')) { updateFabBadge(); return; }
       const fab = document.createElement('button');
       fab.type = 'button';
       fab.className = 'ag-media-cfg-fab';
       fab.setAttribute('data-ag-ko-skip', '1');
-      fab.textContent = '미디어 서버';
+      fab.textContent = '○ 미디어 서버 설정';
       fab.addEventListener('click', () => {
         const prev = document.querySelector('.ag-media-cfg-modal');
         if (prev) prev.remove();
@@ -1080,6 +1125,7 @@
         document.body.appendChild(modal);
       });
       document.body.appendChild(fab);
+      updateFabBadge();
     }
 
     const CHIP_SEL = '[data-markdown-root] a, [data-markdown-root] button, [data-markdown-root] [role="button"]';

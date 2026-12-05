@@ -1,8 +1,68 @@
 'use strict';
 
-const { BrowserWindow, WebContentsView, webFrameMain, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, webFrameMain, ipcMain, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+
+function getRemoteMediaCfgPath() {
+  try { return path.join(app.getPath('userData'), 'ko-remote-media.json'); }
+  catch { return path.join(os.homedir(), '.ag-ko-remote-media.json'); }
+}
+
+function readRemoteMediaCfg() {
+  try {
+    const p = getRemoteMediaCfgPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const url = String(parsed?.url || '').trim().replace(/\/+$/, '');
+      const token = String(parsed?.token || '').trim();
+      if (url) return { url, token };
+    }
+  } catch {}
+  // 저장된 설정이 없으면 로컬 PC의 media-server/config.json 자동 감지
+  const candidates = [
+    'D:\\Project\\AntiGravityApp\\media-server\\config.json',
+    path.join(os.homedir(), 'AntiGravityApp', 'media-server', 'config.json'),
+  ];
+  for (const cp of candidates) {
+    try {
+      if (!fs.existsSync(cp)) continue;
+      const c = JSON.parse(fs.readFileSync(cp, 'utf8'));
+      if (c && c.token) {
+        const port = Number(c.port || 47821);
+        return { url: `http://127.0.0.1:${port}`, token: String(c.token) };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function isRemoteControlSender(event) {
+  for (const entry of remoteViews.values()) {
+    if (!entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender) return true;
+  }
+  return false;
+}
+
+ipcMain.handle('ag-ko-get-remote-media-cfg', (event) => {
+  if (!isRemoteControlSender(event) && !isValidHubSender(event)) return null;
+  return readRemoteMediaCfg();
+});
+
+ipcMain.handle('ag-ko-set-remote-media-cfg', (event, payload) => {
+  if (!isRemoteControlSender(event) && !isValidHubSender(event)) return false;
+  const url = String(payload?.url || '').trim().replace(/\/+$/, '');
+  const token = String(payload?.token || '').trim();
+  const p = getRemoteMediaCfgPath();
+  try {
+    if (url) fs.writeFileSync(p, JSON.stringify({ url, token }, null, 2), 'utf8');
+    else if (fs.existsSync(p)) fs.unlinkSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 const remoteViews = new Map(); // ownerWinId -> { win, view, attached, loadedUrl }
 let cachedRemotePreloadSource = null;

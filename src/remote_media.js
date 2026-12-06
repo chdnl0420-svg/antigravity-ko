@@ -57,7 +57,11 @@
     }
 
     function getMediaConfig() {
-      if (cachedCfg) return cachedCfg;
+      if (cachedCfg && cachedCfg.url) return cachedCfg;
+      if (window.__agKoRemoteMediaCfg && window.__agKoRemoteMediaCfg.url) {
+        cachedCfg = window.__agKoRemoteMediaCfg;
+        return cachedCfg;
+      }
       const local = readLocalCfg();
       if (local) { cachedCfg = local; return cachedCfg; }
       return null;
@@ -1179,7 +1183,7 @@
 
     function enhanceMediaChip(el) {
       if (!el || el.getAttribute('data-ag-video-link') === '1') return;
-      if (!el.closest('[data-markdown-root]')) return;
+      if (!el.closest(CHAT_SCOPE)) return;
       if (el.closest('.ag-video-card, .ag-img-card')) return;
       if (el.parentElement && el.parentElement.closest('[data-ag-video-link="1"]')) return;
 
@@ -1208,6 +1212,11 @@
       el.setAttribute('data-ag-video-link', '1');
 
       if (isImage) {
+        // 원격 프록시 2MB 제한(HTTP 500)을 우회해 링크 클릭 시에도 미디어 서버 원본으로 시네마 뷰어 열기
+        el.addEventListener('click', ev => {
+          ev.preventDefault(); ev.stopPropagation();
+          openImageCinema(streamSrc, label);
+        }, true);
         if (el.querySelector('img')) return;
         const card = document.createElement('div');
         card.className = 'ag-img-card';
@@ -1302,7 +1311,7 @@
       updateFabBadge();
     }
 
-    const CHIP_SEL = '[data-markdown-root] a, [data-markdown-root] button, [data-markdown-root] [role="button"]';
+    const CHIP_SEL = '[data-markdown-root] a, [data-markdown-root] button, [data-markdown-root] [role="button"], [data-testid="agent-response"] a, [data-testid="agent-response"] button, [data-testid="agent-response"] [role="button"]';
     function checkNode(node) {
       if (!node || node.nodeType !== 1) return;
       if (node.tagName === 'VIDEO') { enhanceVideo(node); return; }

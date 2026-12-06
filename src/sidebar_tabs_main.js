@@ -50,14 +50,35 @@ ipcMain.handle('ag-ko-get-remote-media-cfg', (event) => {
   return readRemoteMediaCfg();
 });
 
+function broadcastMediaCfgToAllRemoteViews(cfg) {
+  const js = `(() => {
+    try {
+      window.__agKoRemoteMediaCfg = ${JSON.stringify(cfg || null)};
+      window.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: window.__agKoRemoteMediaCfg }, '*');
+    } catch {}
+  })();`;
+  for (const entry of remoteViews.values()) {
+    try {
+      if (entry.view.webContents.isDestroyed()) continue;
+      const frames = entry.view.webContents.mainFrame?.framesInSubtree || [];
+      for (const f of frames) {
+        if (!f || f.isDestroyed()) continue;
+        f.executeJavaScript(js, true).catch(() => {});
+      }
+    } catch {}
+  }
+}
+
 ipcMain.handle('ag-ko-set-remote-media-cfg', (event, payload) => {
   if (!isRemoteControlSender(event) && !isValidHubSender(event)) return false;
   const url = String(payload?.url || '').trim().replace(/\/+$/, '');
   const token = String(payload?.token || '').trim();
+  const cfg = url ? { url, token } : null;
   const p = getRemoteMediaCfgPath();
   try {
-    if (url) fs.writeFileSync(p, JSON.stringify({ url, token }, null, 2), 'utf8');
+    if (cfg) fs.writeFileSync(p, JSON.stringify(cfg, null, 2), 'utf8');
     else if (fs.existsSync(p)) fs.unlinkSync(p);
+    broadcastMediaCfgToAllRemoteViews(cfg);
     return true;
   } catch {
     return false;
@@ -245,8 +266,9 @@ function ensureRemoteView(ownerWin) {
       const fUrl = frame.url || '';
       if (/^https:\/\/(?:accounts|myaccount|gds)\.google\.com\b/i.test(fUrl)) return;
       frame.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
+      const cfgPrefix = `window.__agKoRemoteMediaCfg = ${JSON.stringify(readRemoteMediaCfg())};\n`;
       const src = getRemotePreloadSource();
-      if (src) frame.executeJavaScript(src, true).catch(() => {});
+      if (src) frame.executeJavaScript(cfgPrefix + src, true).catch(() => {});
     } catch {}
   });
 

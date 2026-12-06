@@ -1228,8 +1228,8 @@
       const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
       const isVideoHref = Boolean(href && VIDEO_EXT_RE.test(href));
       const isImageHref = Boolean(href && IMAGE_EXT_RE.test(href));
-      const isVideoText = !href && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:mp4|webm|mov|m4v|ogv)$/i.test(text);
-      const isImageText = !href && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:png|jpe?g|webp|gif|bmp)$/i.test(text);
+      const isVideoText = !isVideoHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:mp4|webm|mov|m4v|ogv)$/i.test(text);
+      const isImageText = !isVideoHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:png|jpe?g|webp|gif|bmp)$/i.test(text);
       if (!isVideoHref && !isImageHref && !isVideoText && !isImageText) return;
 
       const isImage = isImageHref || isImageText;
@@ -1280,6 +1280,16 @@
       v.playsInline = true;
       el.insertAdjacentElement('afterend', v);
       enhanceVideo(v, label);
+      // 원격 탭에서 영상 링크 자체를 클릭해도 무한 로딩 우측 탭 대신 인라인 카드가 바로 재생되도록 연결
+      el.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const cardEl = v.closest('.ag-video-card');
+        if (cardEl) {
+          const playBtn = cardEl.querySelector('.ag-video-play-overlay');
+          if (cardEl.getAttribute('data-expanded') !== '1' && playBtn) playBtn.click();
+          else openVideoCinema(cardEl, v, null);
+        }
+      }, true);
     }
 
     function updateFabBadge() {
@@ -1435,6 +1445,8 @@
       injectStyles();
       ensureMediaConfigButton();
       if (document.body) checkNode(document.body);
+      setTimeout(() => { if (document.body) checkNode(document.body); }, 1200);
+      setTimeout(() => { if (document.body) checkNode(document.body); }, 3000);
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
     else init();

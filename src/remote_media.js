@@ -189,6 +189,7 @@
           background: #0b0e14 !important;
           border: 1px solid rgba(255, 255, 255, 0.14) !important;
           line-height: 0 !important;
+          pointer-events: auto !important;
           transition: max-width 200ms ease !important;
         }
         .ag-video-card[data-expanded="1"] {
@@ -273,15 +274,82 @@
           gap: 6px !important;
           z-index: 4 !important;
         }
-        .ag-video-card[data-expanded="1"] > .ag-video-topbar {
+        .ag-video-card[data-expanded="1"] > .ag-video-topbar,
+        .ag-video-card[data-expanded="1"] > .ag-video-center-btn,
+        .ag-video-card[data-expanded="1"] > .ag-video-bottom-bar {
           display: flex !important;
           opacity: 0 !important;
           pointer-events: none !important;
           transition: opacity 180ms ease !important;
         }
-        .ag-video-card[data-expanded="1"][data-hud="1"] > .ag-video-topbar {
+        .ag-video-card[data-expanded="1"][data-hud="1"] > .ag-video-topbar,
+        .ag-video-card[data-expanded="1"][data-hud="1"] > .ag-video-center-btn,
+        .ag-video-card[data-expanded="1"][data-hud="1"] > .ag-video-bottom-bar {
           opacity: 1 !important;
           pointer-events: auto !important;
+        }
+        .ag-video-center-btn {
+          position: absolute !important;
+          top: 50% !important;
+          left: 50% !important;
+          transform: translate(-50%, -50%) !important;
+          z-index: 10 !important;
+          display: none !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 48px !important;
+          height: 48px !important;
+          border-radius: 999px !important;
+          border: 1.5px solid rgba(255, 255, 255, 0.35) !important;
+          background: rgba(0, 0, 0, 0.56) !important;
+          color: #ffffff !important;
+          cursor: pointer !important;
+          backdrop-filter: blur(6px);
+        }
+        .ag-video-center-btn:hover { background: rgba(0, 0, 0, 0.78) !important; }
+        .ag-video-bottom-bar {
+          position: absolute !important;
+          left: 0 !important;
+          right: 0 !important;
+          bottom: 0 !important;
+          z-index: 10 !important;
+          display: none !important;
+          flex-direction: column !important;
+          gap: 3px !important;
+          padding: 14px 10px 8px !important;
+          background: linear-gradient(0deg, rgba(0, 0, 0, 0.8), transparent) !important;
+          line-height: 1.2 !important;
+        }
+        .ag-video-bottom-row {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          gap: 6px !important;
+        }
+        .ag-video-time {
+          color: rgba(255, 255, 255, 0.92) !important;
+          font-size: 11.5px !important;
+          font-variant-numeric: tabular-nums !important;
+        }
+        .ag-video-icon-btn {
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 30px !important;
+          height: 28px !important;
+          border: none !important;
+          border-radius: 999px !important;
+          background: transparent !important;
+          color: #ffffff !important;
+          cursor: pointer !important;
+        }
+        .ag-video-icon-btn:hover { background: rgba(255, 255, 255, 0.16) !important; }
+        .ag-video-seek {
+          width: 100% !important;
+          height: 16px !important;
+          margin: 0 !important;
+          accent-color: #4f8cff !important;
+          cursor: pointer !important;
         }
         .ag-video-mini-btn {
           padding: 4px 10px !important;
@@ -516,6 +584,7 @@
     const ICON_CLOSE = 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
     const ICON_VOL_ON = 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z';
     const ICON_VOL_OFF = 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z';
+    const ICON_FULLSCREEN = 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z';
 
     function fmtTime(sec) {
       if (!isFinite(sec) || sec < 0) return '0:00';
@@ -669,7 +738,7 @@
         pauseAllVideos(video);
         activeCard = card;
         card.setAttribute('data-expanded', '1');
-        video.controls = true;
+        video.controls = false;
         applySavedAudio(video);
         if (showCollapseBriefly) showCollapseBriefly(true);
 
@@ -1150,26 +1219,117 @@
         overlay.appendChild(badge);
       }
 
-      // 재생기 기본 컨트롤([ ] 전체화면 포함)만 쓰고 중복 없는 '접기' 버튼 1개만 재생기 컨트롤과 동일하게 자동 숨김
+      // 커스텀 인라인 HUD (우측 상단 '접기' + 중앙 재생/일시정지/다시재생 + 하단 시크바·시간·음소거·전체화면)
       const topBar = document.createElement('div');
       topBar.className = 'ag-video-topbar';
       const collapseBtn = document.createElement('button');
       collapseBtn.type = 'button'; collapseBtn.className = 'ag-video-mini-btn'; collapseBtn.textContent = '접기';
       topBar.appendChild(collapseBtn);
 
-      let hudTimer = null;
+      const centerBtn = document.createElement('button');
+      centerBtn.type = 'button'; centerBtn.className = 'ag-video-center-btn';
+      centerBtn.setAttribute('aria-label', '재생/일시정지');
+
+      const bottomBar = document.createElement('div');
+      bottomBar.className = 'ag-video-bottom-bar';
+      const seekInput = document.createElement('input');
+      seekInput.type = 'range'; seekInput.className = 'ag-video-seek';
+      seekInput.min = '0'; seekInput.max = '1000'; seekInput.value = '0';
+
+      const bottomRow = document.createElement('div');
+      bottomRow.className = 'ag-video-bottom-row';
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'ag-video-time';
+      timeSpan.textContent = '0:00 / 0:00';
+
+      const rightBtns = document.createElement('div');
+      rightBtns.style.display = 'flex'; rightBtns.style.alignItems = 'center'; rightBtns.style.gap = '2px';
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button'; muteBtn.className = 'ag-video-icon-btn'; muteBtn.setAttribute('aria-label', '음소거');
+      const fsBtn = document.createElement('button');
+      fsBtn.type = 'button'; fsBtn.className = 'ag-video-icon-btn'; fsBtn.setAttribute('aria-label', '전체화면');
+      fsBtn.appendChild(makeSvg(ICON_FULLSCREEN, 19));
+      rightBtns.append(muteBtn, fsBtn);
+
+      bottomRow.append(timeSpan, rightBtns);
+      bottomBar.append(seekInput, bottomRow);
+
+      let hudTimer = null, draggingSeek = false;
+      const setBtnIcon = (btn, d, sz) => {
+        while (btn.firstChild) btn.removeChild(btn.firstChild);
+        btn.appendChild(makeSvg(d, sz));
+      };
+      const syncInlineHud = () => {
+        const isEnded = video.ended || (video.duration > 0 && video.currentTime >= video.duration - 0.15);
+        setBtnIcon(centerBtn, isEnded ? ICON_REPLAY : (video.paused ? ICON_PLAY : ICON_PAUSE), 25);
+        setBtnIcon(muteBtn, (video.muted || video.volume === 0) ? ICON_VOL_OFF : ICON_VOL_ON, 18);
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        if (!draggingSeek) {
+          timeSpan.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
+          if (dur > 0) seekInput.value = String(Math.round((video.currentTime / dur) * 1000));
+        }
+      };
+
       const showCollapseBriefly = show => {
         if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
         if (card.getAttribute('data-expanded') !== '1') { card.setAttribute('data-hud', '0'); return; }
+        syncInlineHud();
         if (video.paused || video.ended || show) {
           card.setAttribute('data-hud', '1');
-          if (!video.paused && !video.ended) {
-            hudTimer = setTimeout(() => { if (!video.paused && !video.ended) card.setAttribute('data-hud', '0'); }, 1800);
+          if (!video.paused && !video.ended && !draggingSeek) {
+            hudTimer = setTimeout(() => { if (!video.paused && !video.ended && !draggingSeek) card.setAttribute('data-hud', '0'); }, 1800);
           }
         } else {
           card.setAttribute('data-hud', '0');
         }
       };
+
+      centerBtn.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        if (video.paused || video.ended) {
+          if (video.ended || (video.duration > 0 && video.currentTime >= video.duration - 0.25)) {
+            delete video.dataset.agResumeTime;
+            try { video.currentTime = 0; } catch {}
+          }
+          applySavedAudio(video);
+          const p = video.play();
+          if (p && typeof p.catch === 'function') p.catch(() => reloadAndPlay(video));
+          showCollapseBriefly(true);
+        } else {
+          try { video.pause(); } catch {}
+          showCollapseBriefly(true);
+        }
+      });
+
+      muteBtn.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const nextMuted = !(video.muted || video.volume === 0);
+        video.muted = nextMuted;
+        if (!nextMuted && video.volume === 0) video.volume = 1;
+        setSavedMuted(nextMuted);
+        syncInlineHud();
+        showCollapseBriefly(true);
+      });
+
+      fsBtn.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        openVideoCinema(card, video, showCollapseBriefly);
+      });
+
+      bottomBar.addEventListener('click', ev => ev.stopPropagation());
+      seekInput.addEventListener('input', () => {
+        draggingSeek = true;
+        if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        if (dur > 0) timeSpan.textContent = `${fmtTime((Number(seekInput.value) / 1000) * dur)} / ${fmtTime(dur)}`;
+      });
+      seekInput.addEventListener('change', () => {
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        if (dur > 0) { try { video.currentTime = (Number(seekInput.value) / 1000) * dur; } catch {} }
+        draggingSeek = false;
+        syncInlineHud();
+        showCollapseBriefly(true);
+      });
 
       video.addEventListener('volumechange', () => {
         if (card.getAttribute('data-expanded') === '1' && video.dataset.agApplyingAudio !== '1') {
@@ -1177,16 +1337,20 @@
           setSavedMuted(isMutedNow);
           if (!isMutedNow && video.volume > 0) setSavedVolume(video.volume);
         }
+        syncInlineHud();
       });
-      video.addEventListener('playing', () => card.setAttribute('data-playing', '1'));
+      video.addEventListener('playing', () => { card.setAttribute('data-playing', '1'); syncInlineHud(); });
       video.addEventListener('play', () => {
         if (video.ended || (video.duration > 0 && video.currentTime >= video.duration - 0.15)) {
           try { video.currentTime = 0; } catch {}
         }
+        syncInlineHud();
         showCollapseBriefly(false);
       });
-      video.addEventListener('pause', () => showCollapseBriefly(true));
-      video.addEventListener('ended', () => showCollapseBriefly(true));
+      video.addEventListener('timeupdate', syncInlineHud);
+      video.addEventListener('loadedmetadata', syncInlineHud);
+      video.addEventListener('pause', () => { syncInlineHud(); showCollapseBriefly(true); });
+      video.addEventListener('ended', () => { syncInlineHud(); showCollapseBriefly(true); });
 
       collapseBtn.addEventListener('click', ev => {
         ev.preventDefault(); ev.stopPropagation();
@@ -1197,12 +1361,13 @@
         if (card.getAttribute('data-expanded') === '1') showCollapseBriefly(true);
       });
       card.addEventListener('mouseleave', () => {
-        if (card.getAttribute('data-expanded') === '1' && !video.paused && !video.ended) {
+        if (card.getAttribute('data-expanded') === '1' && !video.paused && !video.ended && !draggingSeek) {
           showCollapseBriefly(false);
         }
       });
 
-      card.append(overlay, topBar);
+      card.append(overlay, topBar, centerBtn, bottomBar);
+      syncInlineHud();
       hideOrigPlayOverlays(card);
       setTimeout(() => hideOrigPlayOverlays(card), 200);
 
@@ -1216,35 +1381,9 @@
           setExpanded(card, video, true, showCollapseBriefly);
         } else {
           ev.stopPropagation();
-          const wasHudHidden = card.getAttribute('data-hud') !== '1';
-          showCollapseBriefly(true);
-          const rect = video.getBoundingClientRect();
-          const isBottomBar = ev.clientY > rect.bottom - 52;
-          const isBottomPlayBtn = isBottomBar && ev.clientX < rect.left + 64;
-          // 재생 중 클릭/터치 시 가려진 재생기 컨트롤과 접기 버튼을 함께 즉시 표시
-          if (!isBottomBar && !video.paused && !video.ended && (wasHudHidden || !video.controls)) {
-            video.controls = false;
-            void video.offsetWidth;
-            video.controls = true;
-          }
-          // 재생이 끝난(ended) 상태에서 영상 화면 또는 좌하단 ▶ 버튼을 눌렀을 때 반응이 없으면 0초부터 강제 재재생
-          const isAtEnd = video.ended || (video.duration > 0 && video.currentTime >= video.duration - 0.25);
-          if (isAtEnd && (!isBottomBar || isBottomPlayBtn)) {
-            setTimeout(() => {
-              if (!video.paused && !video.ended) return;
-              delete video.dataset.agResumeTime;
-              try { video.currentTime = 0; } catch {}
-              applySavedAudio(video);
-              const p = video.play();
-              if (p && typeof p.catch === 'function') p.catch(() => reloadAndPlay(video));
-              setTimeout(() => {
-                if (video.paused || video.ended) {
-                  delete video.dataset.agResumeTime;
-                  reloadAndPlay(video);
-                }
-              }, 300);
-            }, 120);
-          }
+          const isHudOn = card.getAttribute('data-hud') === '1';
+          if (isHudOn && !video.paused && !video.ended) showCollapseBriefly(false);
+          else showCollapseBriefly(true);
         }
       });
     }

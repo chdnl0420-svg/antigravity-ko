@@ -279,8 +279,7 @@
           pointer-events: none !important;
           transition: opacity 180ms ease !important;
         }
-        .ag-video-card[data-expanded="1"][data-hud="1"] > .ag-video-topbar,
-        .ag-video-card[data-expanded="1"]:hover > .ag-video-topbar {
+        .ag-video-card[data-expanded="1"][data-hud="1"] > .ag-video-topbar {
           opacity: 1 !important;
           pointer-events: auto !important;
         }
@@ -1151,22 +1150,21 @@
         overlay.appendChild(badge);
       }
 
+      // 재생기 기본 컨트롤([ ] 전체화면 포함)만 쓰고 중복 없는 '접기' 버튼 1개만 재생기 컨트롤과 동일하게 자동 숨김
       const topBar = document.createElement('div');
       topBar.className = 'ag-video-topbar';
-      const zoomBtn = document.createElement('button');
-      zoomBtn.type = 'button'; zoomBtn.className = 'ag-video-mini-btn'; zoomBtn.textContent = '확대';
       const collapseBtn = document.createElement('button');
       collapseBtn.type = 'button'; collapseBtn.className = 'ag-video-mini-btn'; collapseBtn.textContent = '접기';
-      topBar.append(zoomBtn, collapseBtn);
+      topBar.appendChild(collapseBtn);
 
       let hudTimer = null;
       const showCollapseBriefly = show => {
         if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
         if (card.getAttribute('data-expanded') !== '1') { card.setAttribute('data-hud', '0'); return; }
-        if (video.paused || show) {
+        if (video.paused || video.ended || show) {
           card.setAttribute('data-hud', '1');
-          if (!video.paused) {
-            hudTimer = setTimeout(() => { if (!video.paused) card.setAttribute('data-hud', '0'); }, 2400);
+          if (!video.paused && !video.ended) {
+            hudTimer = setTimeout(() => { if (!video.paused && !video.ended) card.setAttribute('data-hud', '0'); }, 1800);
           }
         } else {
           card.setAttribute('data-hud', '0');
@@ -1190,13 +1188,18 @@
       video.addEventListener('pause', () => showCollapseBriefly(true));
       video.addEventListener('ended', () => showCollapseBriefly(true));
 
-      zoomBtn.addEventListener('click', ev => {
-        ev.preventDefault(); ev.stopPropagation();
-        openVideoCinema(card, video, showCollapseBriefly);
-      });
       collapseBtn.addEventListener('click', ev => {
         ev.preventDefault(); ev.stopPropagation();
         setExpanded(card, video, false, showCollapseBriefly);
+      });
+
+      card.addEventListener('mousemove', () => {
+        if (card.getAttribute('data-expanded') === '1') showCollapseBriefly(true);
+      });
+      card.addEventListener('mouseleave', () => {
+        if (card.getAttribute('data-expanded') === '1' && !video.paused && !video.ended) {
+          showCollapseBriefly(false);
+        }
       });
 
       card.append(overlay, topBar);
@@ -1213,7 +1216,16 @@
           setExpanded(card, video, true, showCollapseBriefly);
         } else {
           ev.stopPropagation();
+          const wasHudHidden = card.getAttribute('data-hud') !== '1';
           showCollapseBriefly(true);
+          const rect = video.getBoundingClientRect();
+          const isBottomBar = ev.clientY > rect.bottom - 52;
+          // 재생 중 클릭/터치 시 가려진 재생기 컨트롤과 접기 버튼을 함께 즉시 표시
+          if (!isBottomBar && !video.paused && !video.ended && (wasHudHidden || !video.controls)) {
+            video.controls = false;
+            void video.offsetWidth;
+            video.controls = true;
+          }
         }
       });
     }

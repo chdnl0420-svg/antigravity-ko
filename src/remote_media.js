@@ -1326,7 +1326,7 @@
         for (let i = 0; i < imgs.length; i++) {
           if (imgs[i].closest(CHAT_SCOPE)) shrinkMediaContainers(imgs[i]);
         }
-        if (isRemoteWeb && getMediaConfig()) {
+        if (getMediaConfig()) {
           const chips = node.querySelectorAll(CHIP_SEL);
           for (let i = 0; i < chips.length; i++) enhanceMediaChip(chips[i]);
         }

@@ -10,17 +10,7 @@ function getRemoteMediaCfgPath() {
   catch { return path.join(os.homedir(), '.ag-ko-remote-media.json'); }
 }
 
-function readRemoteMediaCfg() {
-  try {
-    const p = getRemoteMediaCfgPath();
-    if (fs.existsSync(p)) {
-      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-      const url = String(parsed?.url || '').trim().replace(/\/+$/, '');
-      const token = String(parsed?.token || '').trim();
-      if (url) return { url, token };
-    }
-  } catch {}
-  // 저장된 설정이 없으면 로컬 PC의 media-server/config.json 자동 감지
+function readLocalMediaServerCfg() {
   const candidates = [
     'D:\\Project\\AntiGravityApp\\media-server\\config.json',
     path.join(os.homedir(), 'AntiGravityApp', 'media-server', 'config.json'),
@@ -38,6 +28,19 @@ function readRemoteMediaCfg() {
   return null;
 }
 
+function readRemoteMediaCfg() {
+  try {
+    const p = getRemoteMediaCfgPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const url = String(parsed?.url || '').trim().replace(/\/+$/, '');
+      const token = String(parsed?.token || '').trim();
+      if (url) return { url, token };
+    }
+  } catch {}
+  return readLocalMediaServerCfg();
+}
+
 function isRemoteControlSender(event) {
   for (const entry of remoteViews.values()) {
     if (!entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender) return true;
@@ -46,8 +49,9 @@ function isRemoteControlSender(event) {
 }
 
 ipcMain.handle('ag-ko-get-remote-media-cfg', (event) => {
-  if (!isRemoteControlSender(event) && !isValidHubSender(event)) return null;
-  return readRemoteMediaCfg();
+  if (isRemoteControlSender(event)) return readRemoteMediaCfg();
+  if (isValidHubSender(event)) return readLocalMediaServerCfg() || readRemoteMediaCfg();
+  return null;
 });
 
 function broadcastMediaCfgToAllRemoteViews(cfg) {

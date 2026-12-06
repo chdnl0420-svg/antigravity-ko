@@ -187,8 +187,10 @@ function ensureRemoteView(ownerWin) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
+  try { view.webContents.setBackgroundThrottling(false); } catch {}
   view.setBackgroundColor('#0f1115');
   view.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedRemoteControlUrl(url)) return { action: 'allow' };
@@ -212,8 +214,29 @@ function ensureRemoteView(ownerWin) {
       if (!view.webContents.isDestroyed()) view.webContents.session.cookies.flushStore().catch(() => {});
     } catch {}
   };
-  view.webContents.on('did-finish-load', () => { focusView(); flushCookies(); });
-  view.webContents.on('did-navigate-in-page', focusView);
+  // 로컬 탭에 오래 머물러도 원격 탭 세션(WebSocket/RPC 하트비트)이 절전·끊김되지 않도록 유지
+  const KEEPALIVE_MAIN_WORLD_JS = `(() => {
+    try {
+      if (window.__agKoRemoteKeepAlive) return;
+      window.__agKoRemoteKeepAlive = true;
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.addEventListener('visibilitychange', e => { e.stopImmediatePropagation(); }, true);
+      window.addEventListener('visibilitychange', e => { e.stopImmediatePropagation(); }, true);
+    } catch {}
+  })();`;
+
+  const applyKeepAliveToMain = () => {
+    try {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.setBackgroundThrottling(false);
+        view.webContents.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
+      }
+    } catch {}
+  };
+
+  view.webContents.on('did-finish-load', () => { focusView(); flushCookies(); applyKeepAliveToMain(); });
+  view.webContents.on('did-navigate-in-page', () => { focusView(); applyKeepAliveToMain(); });
   view.webContents.on('did-frame-finish-load', (_ev, isMainFrame, frameProcessId, frameRoutingId) => {
     if (isMainFrame) return;
     try {
@@ -221,12 +244,25 @@ function ensureRemoteView(ownerWin) {
       if (!frame || frame.isDestroyed()) return;
       const fUrl = frame.url || '';
       if (/^https:\/\/(?:accounts|myaccount|gds)\.google\.com\b/i.test(fUrl)) return;
+      frame.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
       const src = getRemotePreloadSource();
       if (src) frame.executeJavaScript(src, true).catch(() => {});
     } catch {}
   });
+
+  // 백그라운드 상태에서도 45초마다 렌더러 프로세스 활성 상태 유지
+  const keepAliveTimer = setInterval(() => {
+    try {
+      if (view.webContents.isDestroyed()) { clearInterval(keepAliveTimer); return; }
+      if (!entry.attached && entry.loadedUrl) {
+        view.webContents.executeJavaScript('void 0', true).catch(() => {});
+      }
+    } catch {}
+  }, 45000);
+
   ownerWin.on('focus', focusView);
   ownerWin.once('closed', () => {
+    clearInterval(keepAliveTimer);
     flushCookies();
     try { ownerWin.off('focus', focusView); } catch {}
     const cur = remoteViews.get(winId);

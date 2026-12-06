@@ -1348,9 +1348,37 @@
       updateFabBadge();
     }
 
+    const STRIKE_SEL = 'del, s, strike, .line-through, [style*="line-through"]';
+    function clearStrikethrough(root) {
+      if (!root || root.nodeType !== 1) return;
+      const strip = el => {
+        try {
+          el.style.setProperty('text-decoration', 'none', 'important');
+          el.style.setProperty('text-decoration-line', 'none', 'important');
+        } catch {}
+      };
+      if (root.matches && root.matches(STRIKE_SEL)) strip(root);
+      if (root.querySelectorAll) {
+        const list = root.querySelectorAll(STRIKE_SEL);
+        for (let i = 0; i < list.length; i++) strip(list[i]);
+      }
+      if (root.shadowRoot) {
+        if (!root.shadowRoot.getElementById('ag-ko-nostrike-style')) {
+          const st = document.createElement('style');
+          st.id = 'ag-ko-nostrike-style';
+          st.textContent = 'del,s,strike,.line-through,del *,s *,strike *,.line-through *{text-decoration:none!important;text-decoration-line:none!important;}';
+          root.shadowRoot.appendChild(st);
+        }
+        const slist = root.shadowRoot.querySelectorAll(STRIKE_SEL);
+        for (let i = 0; i < slist.length; i++) strip(slist[i]);
+      }
+    }
+
     const CHIP_SEL = '[data-markdown-root] a, [data-markdown-root] button, [data-markdown-root] [role="button"], [data-testid="agent-response"] a, [data-testid="agent-response"] button, [data-testid="agent-response"] [role="button"]';
     function checkNode(node) {
       if (!node || node.nodeType !== 1) return;
+      injectStyles();
+      clearStrikethrough(node);
       if (node.tagName === 'VIDEO') { enhanceVideo(node); return; }
       if (node.tagName === 'IMG' && !node.classList.contains('ag-video-poster') && node.closest(CHAT_SCOPE)) {
         shrinkMediaContainers(node);

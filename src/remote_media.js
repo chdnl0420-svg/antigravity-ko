@@ -131,14 +131,26 @@
           text-decoration-line: none !important;
         }
 
-        /* 인라인 영상 카드: 영상 비율에 딱 맞는 컴팩트 크기(fit-content), 재생 시 2배, 최대화 시 원본 해상도 */
-        .ag-video-host {
+        /* 인라인 영상·이미지 감싸는 외부 박스/선택영역을 미리보기 크기에 딱 맞춤 */
+        .ag-video-host,
+        .ag-media-tight {
           width: fit-content !important;
           max-width: 100% !important;
+          min-width: 0 !important;
+          align-self: flex-start !important;
+        }
+        .ag-video-host {
           background: transparent !important;
           border: none !important;
           padding: 0 !important;
           box-shadow: none !important;
+        }
+        .ag-media-tight-outer {
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: flex-start !important;
+          width: fit-content !important;
+          max-width: 100% !important;
         }
         .ag-video-card {
           position: relative !important;
@@ -999,11 +1011,26 @@
       document.body.appendChild(box);
     }
 
+    function shrinkMediaContainers(mediaRoot) {
+      if (!mediaRoot) return;
+      let cur = mediaRoot.parentElement;
+      for (let depth = 0; depth < 4 && cur && cur !== document.body; depth++) {
+        if (cur.matches && (cur.matches(CHAT_SCOPE) || cur.matches('p, li, ul, ol, article, section, main'))) break;
+        const mediaCount = cur.querySelectorAll('video, img:not(.ag-video-poster)').length;
+        if (mediaCount !== 1) break;
+        // 긴 본문 문단이 같이 들어있는 상위 컨테이너는 건드리지 않음 (짧은 캡션만 허용)
+        const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt.length > 100) break;
+        cur.classList.add('ag-media-tight');
+        if (depth >= 1) cur.classList.add('ag-media-tight-outer');
+        cur = cur.parentElement;
+      }
+    }
+
     function hideOrigPlayOverlays(card) {
+      shrinkMediaContainers(card);
       let cur = card.parentElement;
       for (let depth = 0; depth < 3 && cur && cur !== document.body; depth++) {
-        // Antigravity가 <video>를 감싸는 불필요한 전체 폭 검은 래퍼 축소
-        const csParent = getComputedStyle(cur);
         if (depth <= 1 && !cur.matches(CHAT_SCOPE) && cur.tagName !== 'P' && cur.tagName !== 'LI') {
           const textOnly = (cur.textContent || '').trim();
           if (!textOnly || cur.querySelectorAll('video').length === 1) {
@@ -1279,10 +1306,17 @@
     function checkNode(node) {
       if (!node || node.nodeType !== 1) return;
       if (node.tagName === 'VIDEO') { enhanceVideo(node); return; }
+      if (node.tagName === 'IMG' && !node.classList.contains('ag-video-poster') && node.closest(CHAT_SCOPE)) {
+        shrinkMediaContainers(node);
+      }
       if (node.matches && node.matches(CHIP_SEL)) enhanceMediaChip(node);
       if (node.querySelectorAll) {
         const videos = node.querySelectorAll('video');
         for (let i = 0; i < videos.length; i++) enhanceVideo(videos[i]);
+        const imgs = node.querySelectorAll('img:not(.ag-video-poster)');
+        for (let i = 0; i < imgs.length; i++) {
+          if (imgs[i].closest(CHAT_SCOPE)) shrinkMediaContainers(imgs[i]);
+        }
         if (isRemoteWeb && getMediaConfig()) {
           const chips = node.querySelectorAll(CHIP_SEL);
           for (let i = 0; i < chips.length; i++) enhanceMediaChip(chips[i]);

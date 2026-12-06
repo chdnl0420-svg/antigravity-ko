@@ -1220,11 +1220,30 @@
           showCollapseBriefly(true);
           const rect = video.getBoundingClientRect();
           const isBottomBar = ev.clientY > rect.bottom - 52;
+          const isBottomPlayBtn = isBottomBar && ev.clientX < rect.left + 64;
           // 재생 중 클릭/터치 시 가려진 재생기 컨트롤과 접기 버튼을 함께 즉시 표시
           if (!isBottomBar && !video.paused && !video.ended && (wasHudHidden || !video.controls)) {
             video.controls = false;
             void video.offsetWidth;
             video.controls = true;
+          }
+          // 재생이 끝난(ended) 상태에서 영상 화면 또는 좌하단 ▶ 버튼을 눌렀을 때 반응이 없으면 0초부터 강제 재재생
+          const isAtEnd = video.ended || (video.duration > 0 && video.currentTime >= video.duration - 0.25);
+          if (isAtEnd && (!isBottomBar || isBottomPlayBtn)) {
+            setTimeout(() => {
+              if (!video.paused && !video.ended) return;
+              delete video.dataset.agResumeTime;
+              try { video.currentTime = 0; } catch {}
+              applySavedAudio(video);
+              const p = video.play();
+              if (p && typeof p.catch === 'function') p.catch(() => reloadAndPlay(video));
+              setTimeout(() => {
+                if (video.paused || video.ended) {
+                  delete video.dataset.agResumeTime;
+                  reloadAndPlay(video);
+                }
+              }, 300);
+            }, 120);
           }
         }
       });

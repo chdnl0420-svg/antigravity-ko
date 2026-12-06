@@ -12,6 +12,7 @@
     const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|m4v|ogv)(?:[?#].*)?$/i;
     const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp)(?:[?#].*)?$/i;
     const MUTE_KEY = 'ag_ko_remote_video_muted';
+    const VOL_KEY = 'ag_ko_remote_video_volume';
     const CFG_KEY = 'ag_ko_remote_media_cfg';
 
     let ipc = null;
@@ -112,6 +113,27 @@
     }
     function setSavedMuted(muted) {
       try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch {}
+    }
+    function getSavedVolume() {
+      try {
+        const v = parseFloat(localStorage.getItem(VOL_KEY) || '1');
+        return isFinite(v) && v > 0 && v <= 1 ? v : 1;
+      } catch { return 1; }
+    }
+    function setSavedVolume(vol) {
+      try { if (isFinite(vol) && vol > 0 && vol <= 1) localStorage.setItem(VOL_KEY, String(vol)); } catch {}
+    }
+    function applySavedAudio(video) {
+      if (!video) return;
+      const wantMuted = getSavedMuted();
+      const wantVol = getSavedVolume();
+      video.dataset.agApplyingAudio = '1';
+      try {
+        if (!wantMuted) video.removeAttribute('muted');
+        video.muted = wantMuted;
+        video.volume = wantVol;
+      } catch {}
+      setTimeout(() => { delete video.dataset.agApplyingAudio; }, 120);
     }
 
     function buildStreamUrl(pathOrName, isFilenameOnly) {
@@ -616,10 +638,24 @@
       video.src = srcUrl;
       try { video.load(); } catch {}
       const startPlay = () => {
+        applySavedAudio(video);
         if (resumeAt > 0.2) { try { video.currentTime = resumeAt; } catch {} }
         const p = video.play();
         if (p && typeof p.catch === 'function') {
-          p.catch(() => { video.muted = true; video.play().catch(() => {}); });
+          p.catch(err => {
+            // AbortError(로드 경합)는 음소거하지 않고 재시도, NotAllowedError만 임시 음소거(사용자 설정 덮어쓰기 금지)
+            if (err && err.name === 'NotAllowedError') {
+              video.dataset.agApplyingAudio = '1';
+              video.muted = true;
+              setTimeout(() => { delete video.dataset.agApplyingAudio; }, 120);
+              video.play().catch(() => {});
+            } else {
+              setTimeout(() => {
+                applySavedAudio(video);
+                video.play().catch(() => {});
+              }, 120);
+            }
+          });
         }
       };
       if (resumeAt > 0.2) video.addEventListener('loadedmetadata', startPlay, { once: true });
@@ -635,10 +671,7 @@
         activeCard = card;
         card.setAttribute('data-expanded', '1');
         video.controls = true;
-        const wantMuted = getSavedMuted();
-        if (!wantMuted) video.removeAttribute('muted');
-        video.muted = wantMuted;
-        if (video.volume === 0 && !wantMuted) video.volume = 1;
+        applySavedAudio(video);
         if (showCollapseBriefly) showCollapseBriefly(true);
 
         const needLoad = !video.getAttribute('src') || Boolean(video.error) || video.readyState === 0;
@@ -1141,7 +1174,11 @@
       };
 
       video.addEventListener('volumechange', () => {
-        if (card.getAttribute('data-expanded') === '1') setSavedMuted(video.muted || video.volume === 0);
+        if (card.getAttribute('data-expanded') === '1' && video.dataset.agApplyingAudio !== '1') {
+          const isMutedNow = Boolean(video.muted || video.volume === 0);
+          setSavedMuted(isMutedNow);
+          if (!isMutedNow && video.volume > 0) setSavedVolume(video.volume);
+        }
       });
       video.addEventListener('playing', () => card.setAttribute('data-playing', '1'));
       video.addEventListener('play', () => {

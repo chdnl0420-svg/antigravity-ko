@@ -1405,8 +1405,10 @@
       const isImage = isImageHref || isImageText;
       let streamSrc = null, label = text;
       if (isVideoHref || isImageHref) {
-        if (/^https?:/i.test(href)) streamSrc = href;
-        else if (/^file:/i.test(href) || /^[A-Za-z]:[\\/]/.test(href) || href.includes('/')) streamSrc = buildStreamUrl(href, false);
+        const winPathInHttp = href.match(/^https?:\/\/[^/]+(\/[A-Za-z]:\/.+)$/i);
+        if (winPathInHttp) streamSrc = buildStreamUrl(winPathInHttp[1], false);
+        else if (/^https?:/i.test(href)) streamSrc = href;
+        else if (/^file:/i.test(href) || /^[\\/]?[A-Za-z]:[\\/]/.test(href) || href.includes('/')) streamSrc = buildStreamUrl(href, false);
         else streamSrc = buildStreamUrl(href, true);
         if (!label) label = href.split(/[\\/]/).pop();
       } else {

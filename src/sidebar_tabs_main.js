@@ -327,8 +327,18 @@ function ensureRemoteView(ownerWin) {
           }
         }
       };
+      const deepCollect = (root, sel, out) => {
+        if (!root || !root.querySelectorAll) return;
+        const hits = root.querySelectorAll(sel);
+        for (let i = 0; i < hits.length; i++) out.push(hits[i]);
+        const all = root.querySelectorAll('*');
+        for (let i = 0; i < all.length; i++) {
+          if (all[i].shadowRoot) deepCollect(all[i].shadowRoot, sel, out);
+        }
+      };
       const sweep = () => {
-        const list = document.querySelectorAll('[class*="animate-spin"], [role="progressbar"], [aria-busy="true"], svg, div[class*="rounded-full"][class*="border"], video, audio');
+        const list = [];
+        deepCollect(document, '[class*="animate-spin"], [role="progressbar"], [aria-busy="true"], svg, div[class*="rounded-full"][class*="border"], video, audio', list);
         for (let i = 0; i < list.length; i++) {
           const el = list[i];
           if (el.closest('.ag-video-card, .ag-audio-card, .ag-img-card')) continue;
@@ -360,6 +370,7 @@ function ensureRemoteView(ownerWin) {
       const fUrl = frame.url || '';
       if (/^https:\/\/(?:accounts|myaccount|gds)\.google\.com\b/i.test(fUrl)) return;
       frame.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
+      frame.executeJavaScript(MEDIA_PROBE_MAIN_WORLD_JS, true).catch(() => {});
       const cfgPrefix = `window.__agKoRemoteMediaCfg = ${JSON.stringify(readRemoteMediaCfg())};\n`;
       const src = getRemotePreloadSource();
       if (src) frame.executeJavaScript(cfgPrefix + src, true).catch(() => {});

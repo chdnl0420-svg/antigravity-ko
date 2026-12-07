@@ -1873,7 +1873,13 @@
         return b;
       });
 
-      bottomBar.append(colorGroup, sizeGroup);
+      const zoomResetBtn = document.createElement('button');
+      zoomResetBtn.type = 'button';
+      zoomResetBtn.className = 'ag-pen-btn';
+      zoomResetBtn.textContent = '100%';
+      zoomResetBtn.title = '배율 초기화';
+
+      bottomBar.append(colorGroup, sizeGroup, zoomResetBtn);
       overlay.append(topBar, stage, bottomBar);
 
       const ctx = canvas.getContext('2d');
@@ -1882,6 +1888,50 @@
       const strokes = [];
       let activeStroke = null;
       let loaded = false;
+
+      // 줌(마우스 휠 / 두 손가락 핀치) 및 팬(우클릭·중클릭 드래그 / 두 손가락 이동)
+      let zoom = 1;
+      let panX = 0;
+      let panY = 0;
+      const MIN_ZOOM = 1;
+      const MAX_ZOOM = 8;
+
+      const clampPan = () => {
+        if (zoom <= 1.01) { zoom = 1; panX = 0; panY = 0; return; }
+        const sr = stage.getBoundingClientRect();
+        const cw = canvas.offsetWidth || sr.width;
+        const ch = canvas.offsetHeight || sr.height;
+        const maxX = Math.max(0, (cw * zoom - sr.width) / 2 + 48);
+        const maxY = Math.max(0, (ch * zoom - sr.height) / 2 + 48);
+        if (panX > maxX) panX = maxX;
+        if (panX < -maxX) panX = -maxX;
+        if (panY > maxY) panY = maxY;
+        if (panY < -maxY) panY = -maxY;
+      };
+      const applyZoomTransform = () => {
+        clampPan();
+        canvas.style.transform = 'translate3d(' + panX.toFixed(1) + 'px,' + panY.toFixed(1) + 'px,0) scale(' + zoom.toFixed(3) + ')';
+        zoomResetBtn.textContent = Math.round(zoom * 100) + '%';
+      };
+      const zoomAround = (nextZoom, clientX, clientY) => {
+        const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+        if (clamped <= 1.01) {
+          zoom = 1; panX = 0; panY = 0;
+          applyZoomTransform();
+          return;
+        }
+        const sr = stage.getBoundingClientRect();
+        const cx = sr.left + sr.width / 2;
+        const cy = sr.top + sr.height / 2;
+        const dx = clientX - cx;
+        const dy = clientY - cy;
+        const ratio = clamped / zoom;
+        panX = dx - (dx - panX) * ratio;
+        panY = dy - (dy - panY) * ratio;
+        zoom = clamped;
+        applyZoomTransform();
+      };
+      zoomResetBtn.addEventListener('click', () => { zoom = 1; panX = 0; panY = 0; applyZoomTransform(); });
 
       const redraw = () => {
         if (!loaded) return;
@@ -1912,6 +1962,7 @@
         canvas.height = baseImg.naturalHeight || 600;
         loaded = true;
         redraw();
+        applyZoomTransform();
       };
       baseImg.src = src;
 
@@ -1924,11 +1975,62 @@
         };
       };
 
-      canvas.addEventListener('pointerdown', ev => {
+      stage.addEventListener('wheel', ev => {
         if (!loaded) return;
         ev.preventDefault();
-        try { canvas.setPointerCapture(ev.pointerId); } catch {}
+        const factor = ev.deltaY < 0 ? 1.18 : 1 / 1.18;
+        zoomAround(zoom * factor, ev.clientX, ev.clientY);
+      }, { passive: false });
+
+      stage.addEventListener('contextmenu', ev => ev.preventDefault());
+
+      const pointers = new Map();
+      let pinchState = null;
+      let panningPointerId = null;
+      let panLastX = 0;
+      let panLastY = 0;
+      let activeStrokeStartTs = 0;
+
+      const getPinchMetrics = () => {
+        const pts = [...pointers.values()];
+        const dx = pts[1].x - pts[0].x;
+        const dy = pts[1].y - pts[0].y;
+        return {
+          dist: Math.hypot(dx, dy) || 1,
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+        };
+      };
+
+      stage.addEventListener('pointerdown', ev => {
+        if (!loaded) return;
+        ev.preventDefault();
+        try { stage.setPointerCapture(ev.pointerId); } catch {}
+        pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+        if (pointers.size >= 2) {
+          // 핀치 진입 시 직전 우발적 1손가락 점/획 자동 취소
+          if (activeStroke && (Date.now() - activeStrokeStartTs < 240 || activeStroke.points.length <= 5)) {
+            if (strokes[strokes.length - 1] === activeStroke) strokes.pop();
+            redraw();
+          }
+          activeStroke = null;
+          panningPointerId = null;
+          pinchState = getPinchMetrics();
+          return;
+        }
+
+        // 마우스 우클릭/중클릭 드래그는 화면 이동(팬)
+        if (ev.pointerType === 'mouse' && (ev.button === 1 || ev.button === 2)) {
+          panningPointerId = ev.pointerId;
+          panLastX = ev.clientX;
+          panLastY = ev.clientY;
+          return;
+        }
+
+        if (ev.target !== canvas) return;
         const baseUnit = Math.max(3, Math.max(canvas.width, canvas.height) / 220);
+        activeStrokeStartTs = Date.now();
         activeStroke = {
           color: curColor,
           width: baseUnit * curSizeFactor,
@@ -1937,15 +2039,46 @@
         strokes.push(activeStroke);
         redraw();
       });
-      canvas.addEventListener('pointermove', ev => {
+
+      stage.addEventListener('pointermove', ev => {
+        if (!pointers.has(ev.pointerId)) return;
+        pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+        if (pointers.size >= 2 && pinchState) {
+          ev.preventDefault();
+          const cur = getPinchMetrics();
+          const scaleRatio = cur.dist / pinchState.dist;
+          panX += cur.midX - pinchState.midX;
+          panY += cur.midY - pinchState.midY;
+          zoomAround(zoom * scaleRatio, cur.midX, cur.midY);
+          pinchState = cur;
+          return;
+        }
+
+        if (panningPointerId === ev.pointerId) {
+          ev.preventDefault();
+          panX += ev.clientX - panLastX;
+          panY += ev.clientY - panLastY;
+          panLastX = ev.clientX;
+          panLastY = ev.clientY;
+          applyZoomTransform();
+          return;
+        }
+
         if (!activeStroke) return;
         ev.preventDefault();
         activeStroke.points.push(toCanvasPoint(ev));
         redraw();
       });
-      const endStroke = () => { activeStroke = null; };
-      canvas.addEventListener('pointerup', endStroke);
-      canvas.addEventListener('pointercancel', endStroke);
+
+      const endPointer = ev => {
+        pointers.delete(ev.pointerId);
+        if (pointers.size < 2) pinchState = null;
+        if (panningPointerId === ev.pointerId) panningPointerId = null;
+        if (pointers.size === 0) activeStroke = null;
+      };
+      stage.addEventListener('pointerup', endPointer);
+      stage.addEventListener('pointercancel', endPointer);
 
       const closeEditor = () => {
         window.removeEventListener('keydown', onKey, true);

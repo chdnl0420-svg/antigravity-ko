@@ -561,6 +561,115 @@
           color: #ffffff !important;
           font-size: 13px !important;
         }
+        .ag-pen-editor {
+          position: fixed !important;
+          inset: 0 !important;
+          z-index: 999999 !important;
+          display: flex !important;
+          flex-direction: column !important;
+          background: rgba(5, 8, 15, 0.96) !important;
+          user-select: none !important;
+        }
+        .ag-pen-top {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          padding: 12px 16px !important;
+          gap: 8px !important;
+          background: linear-gradient(180deg, rgba(0,0,0,0.75), transparent) !important;
+        }
+        .ag-pen-top-right {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+        }
+        .ag-pen-btn {
+          height: 34px !important;
+          padding: 0 14px !important;
+          border-radius: 999px !important;
+          border: 1px solid rgba(255,255,255,0.22) !important;
+          background: rgba(255,255,255,0.12) !important;
+          color: #ffffff !important;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          cursor: pointer !important;
+        }
+        .ag-pen-btn:hover { background: rgba(255,255,255,0.22) !important; }
+        .ag-pen-btn.primary {
+          border-color: rgba(96,165,250,0.6) !important;
+          background: #2563eb !important;
+        }
+        .ag-pen-btn.primary:hover { background: #1d4ed8 !important; }
+        .ag-pen-stage {
+          flex: 1 1 auto !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          overflow: hidden !important;
+          padding: 8px 16px !important;
+        }
+        .ag-pen-canvas {
+          max-width: 96vw !important;
+          max-height: calc(100vh - 140px) !important;
+          width: auto !important;
+          height: auto !important;
+          border-radius: 8px !important;
+          box-shadow: 0 12px 40px rgba(0,0,0,0.6) !important;
+          cursor: crosshair !important;
+          touch-action: none !important;
+        }
+        .ag-pen-bar {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          flex-wrap: wrap !important;
+          gap: 12px !important;
+          padding: 12px 16px 18px !important;
+          background: linear-gradient(0deg, rgba(0,0,0,0.8), transparent) !important;
+        }
+        .ag-pen-group {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+          padding: 6px 12px !important;
+          border-radius: 999px !important;
+          background: rgba(255,255,255,0.1) !important;
+          border: 1px solid rgba(255,255,255,0.18) !important;
+        }
+        .ag-pen-color {
+          width: 24px !important;
+          height: 24px !important;
+          border-radius: 50% !important;
+          border: 2px solid rgba(255,255,255,0.35) !important;
+          cursor: pointer !important;
+          padding: 0 !important;
+        }
+        .ag-pen-color.active {
+          border-color: #ffffff !important;
+          transform: scale(1.18) !important;
+          box-shadow: 0 0 0 2px rgba(59,130,246,0.9) !important;
+        }
+        .ag-pen-size {
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 30px !important;
+          height: 28px !important;
+          border-radius: 999px !important;
+          border: 1px solid transparent !important;
+          background: transparent !important;
+          cursor: pointer !important;
+          padding: 0 !important;
+        }
+        .ag-pen-size.active {
+          background: rgba(59,130,246,0.35) !important;
+          border-color: rgba(96,165,250,0.8) !important;
+        }
+        .ag-pen-size-dot {
+          border-radius: 50% !important;
+          background: #ffffff !important;
+          display: block !important;
+        }
       `;
       (document.head || document.documentElement).appendChild(style);
     }
@@ -1094,7 +1203,9 @@
       zoomLabel.type = 'button'; zoomLabel.className = 'ag-cinema-pill-btn'; zoomLabel.textContent = '100%';
       const zoomInBtn = document.createElement('button');
       zoomInBtn.type = 'button'; zoomInBtn.className = 'ag-cinema-pill-btn'; zoomInBtn.textContent = '+';
-      zoomPill.append(zoomOutBtn, zoomLabel, zoomInBtn);
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button'; editBtn.className = 'ag-cinema-pill-btn'; editBtn.textContent = '편집';
+      zoomPill.append(zoomOutBtn, zoomLabel, zoomInBtn, editBtn);
       topBar.append(closeBtn, zoomPill);
       topBar.addEventListener('click', ev => ev.stopPropagation());
 
@@ -1108,6 +1219,10 @@
       const onKey = ev => { if (ev.key === 'Escape') { ev.preventDefault(); closeImg(); } };
       window.addEventListener('keydown', onKey, true);
       closeBtn.addEventListener('click', closeImg);
+      editBtn.addEventListener('click', () => {
+        closeImg();
+        openImagePenEditor(src, { removeBtn: null });
+      });
 
       const zoomCtrl = attachDesktopZoomPan(stage, img, zoomLabel, zoomInBtn, zoomOutBtn, (ev, scale) => {
         if (scale <= 1.01 && ev.target === stage) closeImg();
@@ -1609,11 +1724,283 @@
       }
     }
 
-    // 대화창 일반 <img> 클릭 시에도 원본 해상도 확대 뷰어 열기
+    function findComposerEditor() {
+      const box = document.querySelector('[data-testid="agent-input-box"]');
+      if (box) {
+        const ed = box.querySelector('[contenteditable="true"], textarea');
+        if (ed) return { box, editor: ed };
+      }
+      const ed = document.querySelector('[contenteditable="true"], textarea');
+      if (!ed) return null;
+      return { box: ed.closest('form, [data-testid="agent-input-box"]') || ed.parentElement, editor: ed };
+    }
+
+    function attachFileToComposer(file) {
+      const comp = findComposerEditor();
+      if (!comp || !comp.editor) return false;
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      comp.editor.focus();
+      const pasteEvt = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+      const notCanceled = comp.editor.dispatchEvent(pasteEvt);
+      if (notCanceled) {
+        const fileInput = (comp.box && comp.box.querySelector('input[type="file"]')) || document.querySelector('input[type="file"]');
+        if (fileInput) {
+          fileInput.files = dt.files;
+          fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        } else if (comp.box) {
+          comp.box.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }
+      }
+      return true;
+    }
+
+    function findAttachedThumbContext(img) {
+      if (!img || img.tagName !== 'IMG') return null;
+      if (img.closest(CHAT_SCOPE) || img.closest('.ag-cinema-lightbox, .ag-pen-editor, .ag-img-card, .ag-video-card')) return null;
+      const src = img.currentSrc || img.src || '';
+      if (!src || /^data:image\/svg|\.svg(?:[?#]|$)/i.test(src)) return null;
+      const w = img.naturalWidth || img.clientWidth || 0;
+      const h = img.naturalHeight || img.clientHeight || 0;
+      if (w < 24 || h < 24) return null;
+
+      let composer = img.closest('[data-testid="agent-input-box"]');
+      if (!composer) {
+        let cur = img.parentElement;
+        for (let d = 0; d < 7 && cur && cur !== document.body; d++, cur = cur.parentElement) {
+          if (cur.querySelector && cur.querySelector('[contenteditable="true"], textarea')) {
+            composer = cur;
+            break;
+          }
+        }
+      }
+      if (!composer) return null;
+
+      let removeBtn = null;
+      let chip = img.parentElement;
+      for (let d = 0; d < 4 && chip && chip !== composer; d++, chip = chip.parentElement) {
+        if (chip.querySelector('[contenteditable="true"], textarea')) break;
+        const btns = chip.querySelectorAll('button');
+        for (const b of btns) {
+          if (b.contains(img)) continue;
+          const r = b.getBoundingClientRect();
+          if (r.width > 0 && r.width <= 44 && r.height > 0 && r.height <= 44) {
+            removeBtn = b;
+            break;
+          }
+        }
+        if (removeBtn) break;
+      }
+      return { src, removeBtn };
+    }
+
+    function openImagePenEditor(src, opts) {
+      const options = opts || {};
+      const prev = document.querySelector('.ag-pen-editor');
+      if (prev) prev.remove();
+
+      const overlay = document.createElement('div');
+      overlay.className = 'ag-pen-editor';
+      overlay.setAttribute('data-ag-ko-skip', '1');
+
+      const topBar = document.createElement('div');
+      topBar.className = 'ag-pen-top';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button'; cancelBtn.className = 'ag-pen-btn'; cancelBtn.textContent = '취소';
+
+      const topRight = document.createElement('div');
+      topRight.className = 'ag-pen-top-right';
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button'; undoBtn.className = 'ag-pen-btn'; undoBtn.textContent = '실행 취소';
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button'; clearBtn.className = 'ag-pen-btn'; clearBtn.textContent = '초기화';
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button'; applyBtn.className = 'ag-pen-btn primary'; applyBtn.textContent = '적용';
+      topRight.append(undoBtn, clearBtn, applyBtn);
+      topBar.append(cancelBtn, topRight);
+
+      const stage = document.createElement('div');
+      stage.className = 'ag-pen-stage';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'ag-pen-canvas';
+      stage.appendChild(canvas);
+
+      const bottomBar = document.createElement('div');
+      bottomBar.className = 'ag-pen-bar';
+
+      const COLORS = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ffffff'];
+      const SIZES = [
+        { key: 's', factor: 0.6, dot: 6 },
+        { key: 'm', factor: 1.2, dot: 10 },
+        { key: 'l', factor: 2.2, dot: 15 },
+      ];
+      let curColor = COLORS[0];
+      let curSizeFactor = SIZES[1].factor;
+
+      const colorGroup = document.createElement('div');
+      colorGroup.className = 'ag-pen-group';
+      const colorBtns = COLORS.map((c, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ag-pen-color' + (idx === 0 ? ' active' : '');
+        b.style.background = c;
+        b.addEventListener('click', () => {
+          curColor = c;
+          colorBtns.forEach(x => x.classList.remove('active'));
+          b.classList.add('active');
+        });
+        colorGroup.appendChild(b);
+        return b;
+      });
+
+      const sizeGroup = document.createElement('div');
+      sizeGroup.className = 'ag-pen-group';
+      const sizeBtns = SIZES.map((s, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ag-pen-size' + (idx === 1 ? ' active' : '');
+        const d = document.createElement('span');
+        d.className = 'ag-pen-size-dot';
+        d.style.width = s.dot + 'px';
+        d.style.height = s.dot + 'px';
+        b.appendChild(d);
+        b.addEventListener('click', () => {
+          curSizeFactor = s.factor;
+          sizeBtns.forEach(x => x.classList.remove('active'));
+          b.classList.add('active');
+        });
+        sizeGroup.appendChild(b);
+        return b;
+      });
+
+      bottomBar.append(colorGroup, sizeGroup);
+      overlay.append(topBar, stage, bottomBar);
+
+      const ctx = canvas.getContext('2d');
+      const baseImg = new Image();
+      if (/^https?:/i.test(src)) baseImg.crossOrigin = 'anonymous';
+      const strokes = [];
+      let activeStroke = null;
+      let loaded = false;
+
+      const redraw = () => {
+        if (!loaded) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const st of strokes) {
+          if (!st.points.length) continue;
+          ctx.strokeStyle = st.color;
+          ctx.fillStyle = st.color;
+          ctx.lineWidth = st.width;
+          if (st.points.length === 1) {
+            ctx.beginPath();
+            ctx.arc(st.points[0].x, st.points[0].y, st.width / 2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(st.points[0].x, st.points[0].y);
+            for (let i = 1; i < st.points.length; i++) ctx.lineTo(st.points[i].x, st.points[i].y);
+            ctx.stroke();
+          }
+        }
+      };
+
+      baseImg.onload = () => {
+        canvas.width = baseImg.naturalWidth || 800;
+        canvas.height = baseImg.naturalHeight || 600;
+        loaded = true;
+        redraw();
+      };
+      baseImg.src = src;
+
+      const toCanvasPoint = ev => {
+        const r = canvas.getBoundingClientRect();
+        if (!r.width || !r.height) return { x: 0, y: 0 };
+        return {
+          x: ((ev.clientX - r.left) / r.width) * canvas.width,
+          y: ((ev.clientY - r.top) / r.height) * canvas.height,
+        };
+      };
+
+      canvas.addEventListener('pointerdown', ev => {
+        if (!loaded) return;
+        ev.preventDefault();
+        try { canvas.setPointerCapture(ev.pointerId); } catch {}
+        const baseUnit = Math.max(3, Math.max(canvas.width, canvas.height) / 220);
+        activeStroke = {
+          color: curColor,
+          width: baseUnit * curSizeFactor,
+          points: [toCanvasPoint(ev)],
+        };
+        strokes.push(activeStroke);
+        redraw();
+      });
+      canvas.addEventListener('pointermove', ev => {
+        if (!activeStroke) return;
+        ev.preventDefault();
+        activeStroke.points.push(toCanvasPoint(ev));
+        redraw();
+      });
+      const endStroke = () => { activeStroke = null; };
+      canvas.addEventListener('pointerup', endStroke);
+      canvas.addEventListener('pointercancel', endStroke);
+
+      const closeEditor = () => {
+        window.removeEventListener('keydown', onKey, true);
+        overlay.remove();
+      };
+      const onKey = ev => {
+        if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(); }
+        else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+          ev.preventDefault();
+          if (strokes.length) { strokes.pop(); redraw(); }
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+
+      cancelBtn.addEventListener('click', closeEditor);
+      undoBtn.addEventListener('click', () => { if (strokes.length) { strokes.pop(); redraw(); } });
+      clearBtn.addEventListener('click', () => { strokes.length = 0; redraw(); });
+      applyBtn.addEventListener('click', () => {
+        if (!loaded) return;
+        applyBtn.disabled = true;
+        applyBtn.textContent = '적용 중...';
+        try {
+          canvas.toBlob(blob => {
+            if (!blob) { applyBtn.disabled = false; applyBtn.textContent = '적용'; return; }
+            const file = new File([blob], 'edited_' + Date.now() + '.png', { type: 'image/png' });
+            if (options.removeBtn && options.removeBtn.isConnected) {
+              try { options.removeBtn.click(); } catch {}
+            }
+            setTimeout(() => {
+              attachFileToComposer(file);
+              closeEditor();
+            }, options.removeBtn ? 80 : 0);
+          }, 'image/png');
+        } catch {
+          applyBtn.disabled = false;
+          applyBtn.textContent = '적용';
+        }
+      });
+
+      document.body.appendChild(overlay);
+    }
+
+    // 대화창 일반 <img> 클릭 시 확대 뷰어 / 입력창 첨부 이미지 클릭 시 즉시 펜 편집기 열기
     document.addEventListener('click', ev => {
       const target = ev.target;
       if (!target || target.tagName !== 'IMG') return;
-      if (target.closest('.ag-cinema-lightbox, .ag-img-card')) return;
+      if (target.closest('.ag-cinema-lightbox, .ag-pen-editor, .ag-img-card')) return;
+
+      const attachedCtx = findAttachedThumbContext(target);
+      if (attachedCtx) {
+        ev.preventDefault(); ev.stopPropagation();
+        openImagePenEditor(attachedCtx.src, { removeBtn: attachedCtx.removeBtn });
+        return;
+      }
+
       if (!target.closest(CHAT_SCOPE)) return;
       const src = target.currentSrc || target.src;
       if (!src) return;

@@ -1116,12 +1116,28 @@
       document.body.appendChild(box);
     }
 
+    function isRealContentImg(img) {
+      if (!img || img.tagName !== 'IMG') return false;
+      if (img.classList.contains('ag-video-poster')) return false;
+      if (img.closest('a, button, [role="button"], code, pre, h1, h2, h3, h4, h5, h6')) return false;
+      const src = String(img.currentSrc || img.getAttribute('src') || '');
+      if (/^data:image\/svg|\.svg(?:[?#]|$)/i.test(src)) return false;
+      const w = img.naturalWidth || img.clientWidth || 0;
+      const h = img.naturalHeight || img.clientHeight || 0;
+      if (w > 0 && w < 64) return false;
+      if (h > 0 && h < 64) return false;
+      return w >= 64 && h >= 64;
+    }
+
     function shrinkMediaContainers(mediaRoot) {
       if (!mediaRoot) return;
+      if (mediaRoot.tagName === 'IMG' && !isRealContentImg(mediaRoot)) return;
       let cur = mediaRoot.parentElement;
       for (let depth = 0; depth < 4 && cur && cur !== document.body; depth++) {
-        if (cur.matches && (cur.matches(CHAT_SCOPE) || cur.matches('p, li, ul, ol, article, section, main'))) break;
-        const mediaCount = cur.querySelectorAll('video, img:not(.ag-video-poster)').length;
+        if (cur.matches && (cur.matches(CHAT_SCOPE) || cur.matches('a, button, [role="button"], span, code, pre, p, li, ul, ol, article, section, main'))) break;
+        if (cur.tagName !== 'DIV' && cur.tagName !== 'FIGURE') break;
+        const mediaCount = cur.querySelectorAll('video, .ag-video-card, .ag-img-card').length +
+          [...cur.querySelectorAll('img:not(.ag-video-poster)')].filter(isRealContentImg).length;
         if (mediaCount !== 1) break;
         // 긴 본문 문단이 같이 들어있는 상위 컨테이너는 건드리지 않음 (짧은 캡션만 허용)
         const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
@@ -1129,6 +1145,19 @@
         cur.classList.add('ag-media-tight');
         if (depth >= 1) cur.classList.add('ag-media-tight-outer');
         cur = cur.parentElement;
+      }
+    }
+
+    function handleChatImg(img) {
+      if (!img || img.classList.contains('ag-video-poster') || !img.closest(CHAT_SCOPE)) return;
+      if (img.closest('a, button, [role="button"], code, pre')) return;
+      if (img.complete) {
+        if (isRealContentImg(img)) shrinkMediaContainers(img);
+      } else if (img.getAttribute('data-ag-img-wait') !== '1') {
+        img.setAttribute('data-ag-img-wait', '1');
+        img.addEventListener('load', () => {
+          if (isRealContentImg(img)) shrinkMediaContainers(img);
+        }, { once: true });
       }
     }
 
@@ -1562,8 +1591,8 @@
       injectStyles();
       clearStrikethrough(node);
       if (node.tagName === 'VIDEO') { enhanceVideo(node); return; }
-      if (node.tagName === 'IMG' && !node.classList.contains('ag-video-poster') && node.closest(CHAT_SCOPE)) {
-        shrinkMediaContainers(node);
+      if (node.tagName === 'IMG') {
+        handleChatImg(node);
       }
       if (node.matches && node.matches(CHIP_SEL)) enhanceMediaChip(node);
       if (node.querySelectorAll) {
@@ -1571,7 +1600,7 @@
         for (let i = 0; i < videos.length; i++) enhanceVideo(videos[i]);
         const imgs = node.querySelectorAll('img:not(.ag-video-poster)');
         for (let i = 0; i < imgs.length; i++) {
-          if (imgs[i].closest(CHAT_SCOPE)) shrinkMediaContainers(imgs[i]);
+          handleChatImg(imgs[i]);
         }
         if (getMediaConfig()) {
           const chips = node.querySelectorAll(CHIP_SEL);

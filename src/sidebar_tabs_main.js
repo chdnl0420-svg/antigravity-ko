@@ -251,11 +251,101 @@ function ensureRemoteView(ownerWin) {
     } catch {}
   })();`;
 
+  const MEDIA_PROBE_MAIN_WORLD_JS = `(() => {
+    try {
+      if (window.__agKoMediaProbeInstalled) return;
+      window.__agKoMediaProbeInstalled = true;
+      const MEDIA_RE = /\\.(?:mp4|webm|mov|m4v|ogv|mp3|wav|ogg|m4a|flac|aac|opus|png|jpe?g|webp|gif|bmp)(?:[?#].*)?$/i;
+      const IMG_RE = /\\.(?:png|jpe?g|webp|gif|bmp)(?:[?#].*)?$/i;
+      const isCand = s => {
+        if (typeof s !== 'string') return false;
+        const t = s.trim();
+        if (t.length < 5 || t.length > 600) return false;
+        if (/^(?:data:image\\/svg|https?:\\/\\/lh\\d\\.googleusercontent\\.com|https?:\\/\\/www\\.gstatic\\.com|\\/static\\/|\\/assets\\/)/i.test(t)) return false;
+        if (!MEDIA_RE.test(t)) return false;
+        if (IMG_RE.test(t)) return /^(?:file:|[\\\\/]?[A-Za-z]:[\\\\/]|\\/Users\\/|\\/home\\/|https?:\\/\\/[^/]+\\/[A-Za-z]:\\/)/i.test(t) || /(?:brain|Project|artifact|screenshot|preview)/i.test(t);
+        return true;
+      };
+      const scanVal = (v, depth, seen) => {
+        if (!v || depth > 2) return '';
+        if (typeof v === 'string') return isCand(v) ? v.trim() : '';
+        if (typeof v !== 'object') return '';
+        if (seen.has(v)) return '';
+        seen.add(v);
+        if (Array.isArray(v)) {
+          const lim = Math.min(v.length, 160);
+          for (let i = 0; i < lim; i++) {
+            const it = v[i];
+            if (typeof it === 'string' && isCand(it)) return it.trim();
+            if (it && typeof it === 'object' && !(it instanceof Node) && depth < 2) {
+              const r = scanVal(it, depth + 1, seen);
+              if (r) return r;
+            }
+          }
+          return '';
+        }
+        if (v instanceof Node) return '';
+        let n = 0;
+        for (const k in v) {
+          if (n++ > 28) break;
+          if (k === 'children' || k === '_owner' || k === 'stateNode' || k === 'return' || k === 'sibling' || k === 'child' || k === 'parentNode') continue;
+          let fv; try { fv = v[k]; } catch { continue; }
+          if (typeof fv === 'string' && isCand(fv)) return fv.trim();
+          if (fv && typeof fv === 'object' && !(fv instanceof Node) && depth < 2) {
+            const r = scanVal(fv, depth + 1, seen);
+            if (r) return r;
+          }
+        }
+        return '';
+      };
+      const probeEl = el => {
+        if (!el || el.getAttribute('data-ag-media-raw')) return;
+        const seen = new WeakSet();
+        let cur = el;
+        for (let up = 0; up < 8 && cur && cur !== document.body; up++, cur = cur.parentElement) {
+          // 1) Angular Ivy __ngContext__ (LView)
+          let lv = cur.__ngContext__;
+          for (let hop = 0; hop < 6 && Array.isArray(lv); hop++, lv = lv[3]) {
+            const hit = scanVal(lv, 0, seen);
+            if (hit) { el.setAttribute('data-ag-media-raw', hit); return; }
+          }
+          // 2) React Fiber
+          const keys = Object.keys(cur);
+          for (let i = 0; i < keys.length; i++) {
+            if (keys[i].startsWith('__reactFiber$') || keys[i].startsWith('__reactInternalInstance$')) {
+              let f = cur[keys[i]];
+              for (let hop = 0; hop < 16 && f; hop++, f = f.return) {
+                const hit = scanVal(f.memoizedProps || f.pendingProps, 0, seen);
+                if (hit) { el.setAttribute('data-ag-media-raw', hit); return; }
+                let st = f.memoizedState;
+                for (let h = 0; h < 10 && st; h++, st = st.next) {
+                  const sh = scanVal(st.memoizedState, 1, seen);
+                  if (sh) { el.setAttribute('data-ag-media-raw', sh); return; }
+                }
+              }
+            }
+          }
+        }
+      };
+      const sweep = () => {
+        const list = document.querySelectorAll('[class*="animate-spin"], [role="progressbar"], [aria-busy="true"], svg, div[class*="rounded-full"][class*="border"], video, audio');
+        for (let i = 0; i < list.length; i++) {
+          const el = list[i];
+          if (el.closest('.ag-video-card, .ag-audio-card, .ag-img-card')) continue;
+          probeEl(el);
+        }
+      };
+      sweep();
+      setInterval(sweep, 1200);
+    } catch {}
+  })();`;
+
   const applyKeepAliveToMain = () => {
     try {
       if (!view.webContents.isDestroyed()) {
         view.webContents.setBackgroundThrottling(false);
         view.webContents.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
+        view.webContents.executeJavaScript(MEDIA_PROBE_MAIN_WORLD_JS, true).catch(() => {});
       }
     } catch {}
   };

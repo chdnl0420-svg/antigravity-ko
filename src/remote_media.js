@@ -1627,6 +1627,8 @@
 
     function extractMediaFromFiber(el) {
       if (!el) return null;
+      const stamped = el.getAttribute && el.getAttribute('data-ag-media-raw');
+      if (stamped) return { raw: stamped, alt: '' };
       const keys = Object.keys(el);
       let fiber = null;
       for (let i = 0; i < keys.length; i++) {
@@ -1635,7 +1637,16 @@
           break;
         }
       }
-      if (!fiber) return null;
+      if (!fiber) {
+        let lv = el.__ngContext__;
+        const isCand = s => typeof s === 'string' && (VIDEO_EXT_RE.test(s) || AUDIO_EXT_RE.test(s));
+        for (let hop = 0; hop < 6 && Array.isArray(lv); hop++, lv = lv[3]) {
+          for (let i = 0; i < Math.min(lv.length, 160); i++) {
+            if (isCand(lv[i])) return { raw: lv[i].trim(), alt: '' };
+          }
+        }
+        return null;
+      }
       const isCandidateMedia = s => {
         if (typeof s !== 'string') return false;
         const t = s.trim();

@@ -10,6 +10,7 @@
 
     const CHAT_SCOPE = '[data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-bubble"]';
     const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|m4v|ogv)(?:[?#].*)?$/i;
+    const AUDIO_EXT_RE = /\.(?:mp3|wav|ogg|m4a|flac|aac|opus)(?:[?#].*)?$/i;
     const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp)(?:[?#].*)?$/i;
     const MUTE_KEY = 'ag_ko_remote_video_muted';
     const VOL_KEY = 'ag_ko_remote_video_volume';
@@ -676,6 +677,82 @@
           border-radius: 50% !important;
           background: #ffffff !important;
           display: block !important;
+        }
+        .ag-audio-card {
+          display: flex !important;
+          align-items: center !important;
+          gap: 10px !important;
+          width: min(440px, 100%) !important;
+          max-width: 100% !important;
+          margin: 6px 0 !important;
+          padding: 9px 12px !important;
+          border-radius: 12px !important;
+          background: #111622 !important;
+          border: 1px solid rgba(148, 163, 184, 0.22) !important;
+          box-sizing: border-box !important;
+        }
+        .ag-audio-card > audio { display: none !important; }
+        .ag-audio-play-btn {
+          flex-shrink: 0 !important;
+          width: 36px !important;
+          height: 36px !important;
+          border-radius: 999px !important;
+          border: none !important;
+          background: #2563eb !important;
+          color: #ffffff !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          cursor: pointer !important;
+        }
+        .ag-audio-play-btn:hover { background: #1d4ed8 !important; }
+        .ag-audio-body {
+          flex: 1 1 auto !important;
+          min-width: 0 !important;
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 4px !important;
+        }
+        .ag-audio-meta {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          gap: 8px !important;
+        }
+        .ag-audio-title {
+          color: #f1f5f9 !important;
+          font-size: 12px !important;
+          font-weight: 500 !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          white-space: nowrap !important;
+        }
+        .ag-audio-status {
+          flex-shrink: 0 !important;
+          font-size: 10.5px !important;
+          color: #94a3b8 !important;
+        }
+        .ag-audio-card[data-state="playing"] .ag-audio-status { color: #4ade80 !important; }
+        .ag-audio-card[data-state="loading"] .ag-audio-status { color: #60a5fa !important; }
+        .ag-audio-card[data-state="error"] .ag-audio-status { color: #f87171 !important; }
+        .ag-audio-controls {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+        }
+        .ag-audio-seek {
+          flex: 1 1 auto !important;
+          min-width: 0 !important;
+          height: 16px !important;
+          margin: 0 !important;
+          accent-color: #4f8cff !important;
+          cursor: pointer !important;
+        }
+        .ag-audio-time {
+          flex-shrink: 0 !important;
+          color: rgba(255, 255, 255, 0.85) !important;
+          font-size: 11px !important;
+          font-variant-numeric: tabular-nums !important;
         }
       `;
       (document.head || document.documentElement).appendChild(style);
@@ -1539,28 +1616,265 @@
       });
     }
 
+    function resolveStreamFromRaw(raw) {
+      if (!raw) return null;
+      const winPathInHttp = /^https?:\/\/[^/]+(\/[A-Za-z]:\/.+)$/i.exec(raw);
+      if (winPathInHttp) return buildStreamUrl(winPathInHttp[1], false);
+      if (/^https?:/i.test(raw)) return raw;
+      if (/^file:/i.test(raw) || /^[\\/]?[A-Za-z]:[\\/]/.test(raw) || raw.includes('/')) return buildStreamUrl(raw, false);
+      return buildStreamUrl(raw, true);
+    }
+
+    function extractMediaFromFiber(el) {
+      if (!el) return null;
+      const keys = Object.keys(el);
+      let fiber = null;
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i].startsWith('__reactFiber$') || keys[i].startsWith('__reactInternalInstance$')) {
+          fiber = el[keys[i]];
+          break;
+        }
+      }
+      if (!fiber) return null;
+      const isCandidateMedia = s => {
+        if (typeof s !== 'string') return false;
+        const t = s.trim();
+        if (t.length < 5 || t.length > 600) return false;
+        if (/^(?:data:image\/svg|https?:\/\/lh\d\.googleusercontent\.com|https?:\/\/www\.gstatic\.com|\/static\/|\/assets\/)/i.test(t)) return false;
+        if (VIDEO_EXT_RE.test(t) || AUDIO_EXT_RE.test(t)) return true;
+        if (IMAGE_EXT_RE.test(t)) {
+          return /^(?:file:|[\\/]?[A-Za-z]:[\\/]|\/Users\/|\/home\/|https?:\/\/[^/]+\/[A-Za-z]:\/)/i.test(t) || /(?:brain|Project|artifact|screenshot|preview)/i.test(t);
+        }
+        return false;
+      };
+      const scanObj = (obj, depth) => {
+        if (!obj || typeof obj !== 'object' || depth > 2) return '';
+        let checked = 0;
+        for (const k in obj) {
+          if (checked++ > 28) break;
+          if (k === 'children' || k === '_owner' || k === 'stateNode' || k === 'return' || k === 'sibling' || k === 'child') continue;
+          let v;
+          try { v = obj[k]; } catch { continue; }
+          if (typeof v === 'string') {
+            if (isCandidateMedia(v)) return v.trim();
+          } else if (v && typeof v === 'object' && depth < 2) {
+            const nested = scanObj(v, depth + 1);
+            if (nested) return nested;
+          }
+        }
+        return '';
+      };
+      let cur = fiber;
+      for (let hop = 0; hop < 18 && cur; hop++, cur = cur.return) {
+        const props = cur.memoizedProps || cur.pendingProps;
+        if (props && typeof props === 'object') {
+          const hit = scanObj(props, 0);
+          if (hit) {
+            const alt = String(
+              props.alt || props.title || props.label ||
+              (props.node && props.node.properties && props.node.properties.alt) || ''
+            ).trim();
+            return { raw: hit, alt };
+          }
+        }
+        let st = cur.memoizedState;
+        for (let h = 0; h < 12 && st; h++, st = st.next) {
+          const sv = st.memoizedState;
+          if (typeof sv === 'string' && isCandidateMedia(sv)) return { raw: sv.trim(), alt: '' };
+          if (sv && typeof sv === 'object') {
+            const hit = scanObj(sv, 1);
+            if (hit) return { raw: hit, alt: '' };
+          }
+        }
+      }
+      return null;
+    }
+
+    function pauseAllMedia(exceptEl) {
+      document.querySelectorAll('video, audio').forEach(m => {
+        if (m !== exceptEl && !m.paused) {
+          try { m.pause(); } catch {}
+        }
+      });
+    }
+
+    function enhanceAudio(audio, displayLabel) {
+      if (!audio || audio.getAttribute('data-ag-inline-audio') === '1') return;
+      if (audio.closest('.ag-audio-card')) return;
+      if (audio.closest('[data-ag-spinner-replaced="1"]')) {
+        try { audio.pause(); audio.removeAttribute('src'); audio.load(); audio.style.setProperty('display', 'none', 'important'); } catch {}
+        return;
+      }
+      audio.setAttribute('data-ag-inline-audio', '1');
+      audio.controls = false;
+
+      if (getMediaConfig() && !(audio.dataset.agSrc && /\/stream\?/i.test(audio.dataset.agSrc))) {
+        const fiberInfo = extractMediaFromFiber(audio) || extractMediaFromFiber(audio.parentElement);
+        if (fiberInfo && fiberInfo.raw && AUDIO_EXT_RE.test(fiberInfo.raw)) {
+          const forcedUrl = resolveStreamFromRaw(fiberInfo.raw);
+          if (forcedUrl) {
+            audio.dataset.agSrc = forcedUrl;
+            try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch {}
+            if (!displayLabel) displayLabel = fiberInfo.alt || fiberInfo.raw.split(/[\\/]/).pop();
+          }
+        }
+      }
+
+      const srcUrl = audio.dataset.agSrc || audio.getAttribute('src') || audio.currentSrc || '';
+      if (!srcUrl) return;
+      audio.dataset.agSrc = srcUrl;
+      const parent = audio.parentNode;
+      if (!parent) return;
+
+      const card = document.createElement('div');
+      card.className = 'ag-audio-card';
+      card.setAttribute('data-state', 'idle');
+      card.setAttribute('data-ag-ko-skip', '1');
+      parent.insertBefore(card, audio);
+      card.appendChild(audio);
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'ag-audio-play-btn';
+      playBtn.setAttribute('aria-label', '재생/일시정지');
+
+      const body = document.createElement('div');
+      body.className = 'ag-audio-body';
+
+      const meta = document.createElement('div');
+      meta.className = 'ag-audio-meta';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'ag-audio-title';
+      titleSpan.textContent = displayLabel || '오디오 미리듣기';
+      const statusSpan = document.createElement('span');
+      statusSpan.className = 'ag-audio-status';
+      statusSpan.textContent = '대기 중';
+      meta.append(titleSpan, statusSpan);
+
+      const ctrls = document.createElement('div');
+      ctrls.className = 'ag-audio-controls';
+      const seek = document.createElement('input');
+      seek.type = 'range';
+      seek.className = 'ag-audio-seek';
+      seek.min = '0'; seek.max = '1000'; seek.value = '0';
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'ag-audio-time';
+      timeSpan.textContent = '0:00 / 0:00';
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = 'ag-video-icon-btn';
+      muteBtn.setAttribute('aria-label', '음소거');
+      ctrls.append(seek, timeSpan, muteBtn);
+
+      body.append(meta, ctrls);
+      card.append(playBtn, body);
+
+      let dragging = false;
+      const setIcon = (btn, d, sz) => {
+        while (btn.firstChild) btn.removeChild(btn.firstChild);
+        btn.appendChild(makeSvg(d, sz));
+      };
+      const setState = (st, msg) => {
+        card.setAttribute('data-state', st);
+        if (st === 'loading') statusSpan.textContent = msg || '로딩 중...';
+        else if (st === 'playing') statusSpan.textContent = '재생 중';
+        else if (st === 'paused') statusSpan.textContent = '일시정지';
+        else if (st === 'ended') statusSpan.textContent = '재생 완료';
+        else if (st === 'error') statusSpan.textContent = msg || '재생 오류';
+        else statusSpan.textContent = '대기 중';
+      };
+      const syncUi = () => {
+        const isEnded = audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration - 0.15);
+        setIcon(playBtn, isEnded ? ICON_REPLAY : (audio.paused ? ICON_PLAY : ICON_PAUSE), 19);
+        setIcon(muteBtn, (audio.muted || audio.volume === 0) ? ICON_VOL_OFF : ICON_VOL_ON, 18);
+        const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        if (!dragging) {
+          timeSpan.textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(dur)}`;
+          if (dur > 0) seek.value = String(Math.round((audio.currentTime / dur) * 1000));
+        }
+      };
+
+      const startAudio = () => {
+        pauseAllMedia(audio);
+        applySavedAudio(audio);
+        if (!audio.getAttribute('src') || audio.error) {
+          setState('loading', '로딩 중...');
+          audio.preload = 'auto';
+          audio.src = audio.dataset.agSrc;
+          try { audio.load(); } catch {}
+        }
+        if (audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration - 0.25)) {
+          try { audio.currentTime = 0; } catch {}
+        }
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => setState('error', '재생 실패 (다시 클릭)'));
+        }
+      };
+
+      playBtn.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        if (audio.paused || audio.ended) startAudio();
+        else { try { audio.pause(); } catch {} }
+      });
+      muteBtn.addEventListener('click', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const nextMuted = !(audio.muted || audio.volume === 0);
+        audio.muted = nextMuted;
+        if (!nextMuted && audio.volume === 0) audio.volume = 1;
+        setSavedMuted(nextMuted);
+        syncUi();
+      });
+      seek.addEventListener('input', () => {
+        dragging = true;
+        const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        if (dur > 0) timeSpan.textContent = `${fmtTime((Number(seek.value) / 1000) * dur)} / ${fmtTime(dur)}`;
+      });
+      seek.addEventListener('change', () => {
+        const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        if (dur > 0) { try { audio.currentTime = (Number(seek.value) / 1000) * dur; } catch {} }
+        dragging = false;
+        syncUi();
+      });
+
+      audio.addEventListener('loadstart', () => { if (audio.getAttribute('src')) setState('loading', '로딩 중...'); });
+      audio.addEventListener('waiting', () => { if (!audio.paused && !audio.ended) setState('loading', '버퍼링 중...'); });
+      audio.addEventListener('playing', () => { setState('playing'); syncUi(); });
+      audio.addEventListener('pause', () => { if (!audio.ended && card.getAttribute('data-state') !== 'error') setState('paused'); syncUi(); });
+      audio.addEventListener('ended', () => { setState('ended'); syncUi(); });
+      audio.addEventListener('loadedmetadata', syncUi);
+      audio.addEventListener('timeupdate', syncUi);
+      audio.addEventListener('volumechange', syncUi);
+      audio.addEventListener('error', () => {
+        if (!audio.getAttribute('src')) return;
+        setState('error', '파일 로드 오류');
+        syncUi();
+      });
+
+      syncUi();
+    }
+
     function enhanceMediaChip(el) {
       if (!el || el.getAttribute('data-ag-video-link') === '1') return;
       if (!el.closest(CHAT_SCOPE)) return;
-      if (el.closest('.ag-video-card, .ag-img-card')) return;
+      if (el.closest('.ag-video-card, .ag-img-card, .ag-audio-card')) return;
       if (el.parentElement && el.parentElement.closest('[data-ag-video-link="1"]')) return;
 
       const href = (el.getAttribute('href') || el.getAttribute('data-href') || el.getAttribute('data-path') || el.getAttribute('title') || '').trim();
       const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
       const isVideoHref = Boolean(href && VIDEO_EXT_RE.test(href));
+      const isAudioHref = Boolean(href && AUDIO_EXT_RE.test(href));
       const isImageHref = Boolean(href && IMAGE_EXT_RE.test(href));
-      const isVideoText = !isVideoHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:mp4|webm|mov|m4v|ogv)$/i.test(text);
-      const isImageText = !isVideoHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:png|jpe?g|webp|gif|bmp)$/i.test(text);
-      if (!isVideoHref && !isImageHref && !isVideoText && !isImageText) return;
+      const isVideoText = !isVideoHref && !isAudioHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:mp4|webm|mov|m4v|ogv)$/i.test(text);
+      const isAudioText = !isVideoHref && !isAudioHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:mp3|wav|ogg|m4a|flac|aac|opus)$/i.test(text);
+      const isImageText = !isVideoHref && !isAudioHref && !isImageHref && text.length >= 5 && text.length <= 140 && /^[\w가-힣 .()\-/\\]+\.(?:png|jpe?g|webp|gif|bmp)$/i.test(text);
+      if (!isVideoHref && !isAudioHref && !isImageHref && !isVideoText && !isAudioText && !isImageText) return;
 
       const isImage = isImageHref || isImageText;
+      const isAudio = isAudioHref || isAudioText;
       let streamSrc = null, label = text;
-      if (isVideoHref || isImageHref) {
-        const winPathInHttp = href.match(/^https?:\/\/[^/]+(\/[A-Za-z]:\/.+)$/i);
-        if (winPathInHttp) streamSrc = buildStreamUrl(winPathInHttp[1], false);
-        else if (/^https?:/i.test(href)) streamSrc = href;
-        else if (/^file:/i.test(href) || /^[\\/]?[A-Za-z]:[\\/]/.test(href) || href.includes('/')) streamSrc = buildStreamUrl(href, false);
-        else streamSrc = buildStreamUrl(href, true);
+      if (isVideoHref || isAudioHref || isImageHref) {
+        streamSrc = resolveStreamFromRaw(href);
         if (!label) label = href.split(/[\\/]/).pop();
       } else {
         const hasPath = text.includes('/') || text.includes('\\');
@@ -1568,8 +1882,22 @@
         label = text.split(/[\\/]/).pop();
       }
       if (!streamSrc) return;
-      if (el.nextElementSibling?.classList?.contains('ag-video-card') || el.nextElementSibling?.classList?.contains('ag-img-card')) return;
+      if (el.nextElementSibling?.classList?.contains('ag-video-card') || el.nextElementSibling?.classList?.contains('ag-img-card') || el.nextElementSibling?.classList?.contains('ag-audio-card')) return;
       el.setAttribute('data-ag-video-link', '1');
+
+      if (isAudio) {
+        const a = document.createElement('audio');
+        a.dataset.agSrc = streamSrc;
+        a.preload = 'none';
+        el.insertAdjacentElement('afterend', a);
+        enhanceAudio(a, label);
+        el.addEventListener('click', ev => {
+          ev.preventDefault(); ev.stopPropagation();
+          const btn = a.closest('.ag-audio-card')?.querySelector('.ag-audio-play-btn');
+          if (btn) btn.click();
+        }, true);
+        return;
+      }
 
       if (isImage) {
         // 원격 프록시 2MB 제한(HTTP 500)을 우회해 링크 클릭 시에도 미디어 서버 원본으로 시네마 뷰어 열기
@@ -1707,19 +2035,98 @@
       }
     }
 
+    const SPINNER_SCOPE = '[data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-bubble"], [role="dialog"], main';
+    const SPINNER_SEL = '[class*="animate-spin"], [role="progressbar"], [aria-busy="true"], svg, div[class*="rounded-full"][class*="border"]';
+    function tryRescueSpinner(el) {
+      if (!el || !getMediaConfig()) return;
+      if (el.getAttribute('data-ag-spinner-handled') === '1') return;
+      if (el.closest('.ag-video-card, .ag-img-card, .ag-audio-card, .ag-cinema-lightbox, .ag-pen-editor, [data-ag-spinner-replaced="1"], button, a')) return;
+      if (!el.closest(SPINNER_SCOPE)) return;
+
+      const cls = String(el.getAttribute('class') || '');
+      const tag = (el.tagName || '').toUpperCase();
+      if (!cls.includes('spin') && el.getAttribute('role') !== 'progressbar' && el.getAttribute('aria-busy') !== 'true') {
+        let isAnim = false;
+        try {
+          const cs = getComputedStyle(el);
+          isAnim = Boolean(cs.animationName && cs.animationName !== 'none');
+        } catch {}
+        if (!isAnim) return;
+        if (tag === 'DIV') {
+          const r = el.getBoundingClientRect();
+          if (r.width > 72 || r.height > 72 || r.width < 8) return;
+        }
+      }
+
+      const info = extractMediaFromFiber(el) || extractMediaFromFiber(el.parentElement);
+      if (!info || !info.raw) return;
+      el.setAttribute('data-ag-spinner-handled', '1');
+
+      const isImage = IMAGE_EXT_RE.test(info.raw);
+      const isAudio = AUDIO_EXT_RE.test(info.raw);
+      const delayMs = isImage ? 350 : 0;
+      setTimeout(() => {
+        if (!el.isConnected) return;
+        const host = el.closest('p, figure, div') || el;
+        if (host.querySelector('.ag-video-card, .ag-img-card, .ag-audio-card')) return;
+        if (host.nextElementSibling?.classList?.contains('ag-video-card') || host.nextElementSibling?.classList?.contains('ag-img-card') || host.nextElementSibling?.classList?.contains('ag-audio-card')) return;
+        const streamSrc = resolveStreamFromRaw(info.raw);
+        if (!streamSrc) return;
+        const label = info.alt || info.raw.split(/[\\/]/).pop();
+
+        const hideTarget = (host !== el && (host.textContent || '').trim().length === 0) ? host : el;
+        hideTarget.setAttribute('data-ag-spinner-replaced', '1');
+        hideTarget.style.setProperty('display', 'none', 'important');
+
+        if (isAudio) {
+          const a = document.createElement('audio');
+          a.dataset.agSrc = streamSrc;
+          a.preload = 'none';
+          hideTarget.insertAdjacentElement('afterend', a);
+          enhanceAudio(a, label);
+        } else if (isImage) {
+          const card = document.createElement('div');
+          card.className = 'ag-img-card';
+          card.setAttribute('data-ag-ko-skip', '1');
+          const img = document.createElement('img');
+          img.src = streamSrc;
+          img.alt = label || '';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          card.appendChild(img);
+          card.addEventListener('click', ev => {
+            ev.preventDefault(); ev.stopPropagation();
+            openImageCinema(streamSrc, label);
+          });
+          hideTarget.insertAdjacentElement('afterend', card);
+        } else {
+          const v = document.createElement('video');
+          v.dataset.agSrc = streamSrc;
+          v.preload = 'none';
+          v.playsInline = true;
+          hideTarget.insertAdjacentElement('afterend', v);
+          enhanceVideo(v, label);
+        }
+      }, delayMs);
+    }
+
     const CHIP_SEL = '[data-markdown-root] a, [data-markdown-root] button, [data-markdown-root] [role="button"], [data-testid="agent-response"] a, [data-testid="agent-response"] button, [data-testid="agent-response"] [role="button"]';
     function checkNode(node) {
       if (!node || node.nodeType !== 1) return;
       injectStyles();
       clearStrikethrough(node);
       if (node.tagName === 'VIDEO') { enhanceVideo(node); return; }
+      if (node.tagName === 'AUDIO') { enhanceAudio(node); return; }
       if (node.tagName === 'IMG') {
         handleChatImg(node);
       }
       if (node.matches && node.matches(CHIP_SEL)) enhanceMediaChip(node);
+      if (node.matches && node.matches(SPINNER_SEL)) tryRescueSpinner(node);
       if (node.querySelectorAll) {
         const videos = node.querySelectorAll('video');
         for (let i = 0; i < videos.length; i++) enhanceVideo(videos[i]);
+        const audios = node.querySelectorAll('audio');
+        for (let i = 0; i < audios.length; i++) enhanceAudio(audios[i]);
         const imgs = node.querySelectorAll('img:not(.ag-video-poster)');
         for (let i = 0; i < imgs.length; i++) {
           handleChatImg(imgs[i]);
@@ -1727,6 +2134,8 @@
         if (getMediaConfig()) {
           const chips = node.querySelectorAll(CHIP_SEL);
           for (let i = 0; i < chips.length; i++) enhanceMediaChip(chips[i]);
+          const spinners = node.querySelectorAll(SPINNER_SEL);
+          for (let i = 0; i < spinners.length; i++) tryRescueSpinner(spinners[i]);
         }
       }
     }
@@ -2176,6 +2585,9 @@
       if (document.body) checkNode(document.body);
       setTimeout(() => { if (document.body) checkNode(document.body); }, 1200);
       setTimeout(() => { if (document.body) checkNode(document.body); }, 3000);
+      setInterval(() => {
+        if (document.visibilityState === 'visible' && document.body) checkNode(document.body);
+      }, 1800);
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
     else init();

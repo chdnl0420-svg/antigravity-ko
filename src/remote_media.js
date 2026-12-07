@@ -620,12 +620,19 @@
         }
         .ag-pen-bar {
           display: flex !important;
+          flex-direction: column !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 10px !important;
+          padding: 10px 16px 20px !important;
+          background: linear-gradient(0deg, rgba(0,0,0,0.84), transparent) !important;
+        }
+        .ag-pen-row {
+          display: flex !important;
           align-items: center !important;
           justify-content: center !important;
           flex-wrap: wrap !important;
-          gap: 12px !important;
-          padding: 12px 16px 18px !important;
-          background: linear-gradient(0deg, rgba(0,0,0,0.8), transparent) !important;
+          gap: 10px !important;
         }
         .ag-pen-group {
           display: flex !important;
@@ -1803,21 +1810,14 @@
       overlay.className = 'ag-pen-editor';
       overlay.setAttribute('data-ag-ko-skip', '1');
 
-      const topBar = document.createElement('div');
-      topBar.className = 'ag-pen-top';
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button'; cancelBtn.className = 'ag-pen-btn'; cancelBtn.textContent = '취소';
-
-      const topRight = document.createElement('div');
-      topRight.className = 'ag-pen-top-right';
       const undoBtn = document.createElement('button');
       undoBtn.type = 'button'; undoBtn.className = 'ag-pen-btn'; undoBtn.textContent = '실행 취소';
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button'; clearBtn.className = 'ag-pen-btn'; clearBtn.textContent = '초기화';
       const applyBtn = document.createElement('button');
       applyBtn.type = 'button'; applyBtn.className = 'ag-pen-btn primary'; applyBtn.textContent = '적용';
-      topRight.append(undoBtn, clearBtn, applyBtn);
-      topBar.append(cancelBtn, topRight);
 
       const stage = document.createElement('div');
       stage.className = 'ag-pen-stage';
@@ -1879,8 +1879,16 @@
       zoomResetBtn.textContent = '100%';
       zoomResetBtn.title = '배율 초기화';
 
-      bottomBar.append(colorGroup, sizeGroup, zoomResetBtn);
-      overlay.append(topBar, stage, bottomBar);
+      const toolsRow = document.createElement('div');
+      toolsRow.className = 'ag-pen-row';
+      toolsRow.append(colorGroup, sizeGroup, zoomResetBtn);
+
+      const actionsRow = document.createElement('div');
+      actionsRow.className = 'ag-pen-row';
+      actionsRow.append(cancelBtn, undoBtn, clearBtn, applyBtn);
+
+      bottomBar.append(toolsRow, actionsRow);
+      overlay.append(stage, bottomBar);
 
       const ctx = canvas.getContext('2d');
       const baseImg = new Image();

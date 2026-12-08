@@ -209,6 +209,7 @@ function apply() {
     'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./sidebar_tabs_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./media_server_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./patch_self_update_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
   const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
   contents.set('dist/main.js', Buffer.from(mainNew, 'utf8'));
@@ -227,6 +228,7 @@ function apply() {
   addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
+  addFile('media_server_main.js', fs.readFileSync(path.join(HERE, 'src', 'media_server_main.js')));
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase + '\n' +

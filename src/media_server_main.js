@@ -1,0 +1,216 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { app } = require('electron');
+
+const TUNNEL_REPO = 'chdnl0420-svg/AntigravityApp';
+const TUNNEL_TAG = 'media-tunnel';
+const MEDIA_PORT = 47821;
+
+function getStatePath() {
+  try { return path.join(app.getPath('userData'), 'ko-media-tunnel.json'); }
+  catch { return path.join(os.homedir(), '.ag-ko-media-tunnel.json'); }
+}
+
+function findMediaServerDir() {
+  const dirs = [
+    'D:\\Project\\AntiGravityApp\\media-server',
+    path.join(os.homedir(), 'AntiGravityApp', 'media-server'),
+  ];
+  for (const d of dirs) {
+    if (fs.existsSync(path.join(d, 'server.js'))) return d;
+  }
+  return null;
+}
+
+function readGithubToken(mediaDir) {
+  if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim();
+  const propCandidates = [];
+  if (mediaDir) propCandidates.push(path.join(path.dirname(mediaDir), 'local.properties'));
+  propCandidates.push('D:\\Project\\AntiGravityApp\\local.properties');
+  for (const p of propCandidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        const m = /^\s*github\.token\s*=\s*(.+)\s*$/.exec(line);
+        if (m && m[1].trim()) return m[1].trim();
+      }
+    } catch {}
+  }
+  return '';
+}
+
+async function checkHealth(baseUrl, timeoutMs = 3500) {
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureLocalServer(mediaDir) {
+  const localUrl = `http://127.0.0.1:${MEDIA_PORT}`;
+  if (await checkHealth(localUrl, 1500)) return true;
+  const serverJs = path.join(mediaDir, 'server.js');
+  if (!fs.existsSync(serverJs)) return false;
+
+  try {
+    const child = spawn('node', [serverJs], {
+      cwd: mediaDir,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    return false;
+  }
+
+  for (let i = 0; i < 12; i++) {
+    await new Promise(r => setTimeout(r, 300));
+    if (await checkHealth(localUrl, 1200)) return true;
+  }
+  return false;
+}
+
+function readSavedTunnelUrl() {
+  try {
+    const p = getStatePath();
+    if (!fs.existsSync(p)) return '';
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return typeof parsed?.url === 'string' ? parsed.url.trim().replace(/\/+$/, '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveTunnelUrl(url) {
+  try {
+    const p = getStatePath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ url, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+  } catch {}
+}
+
+async function publishTunnelUrlToGithub(url, token) {
+  if (!url || !token) return false;
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'User-Agent': 'antigravity-ko',
+    'Content-Type': 'application/json',
+  };
+  const bodyPayload = JSON.stringify({ url, updatedAt: new Date().toISOString() });
+  try {
+    const getRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/tags/${TUNNEL_TAG}`, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (getRes.ok) {
+      const existing = await getRes.json();
+      try {
+        const prev = JSON.parse(existing.body || '{}');
+        if (prev.url === url) return true;
+      } catch {}
+      const patchRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/${existing.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ body: bodyPayload, prerelease: true }),
+        signal: AbortSignal.timeout(8000),
+      });
+      return patchRes.ok;
+    }
+    if (getRes.status === 404) {
+      const createRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          tag_name: TUNNEL_TAG,
+          name: 'Media Tunnel Endpoint',
+          body: bodyPayload,
+          prerelease: true,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      return createRes.ok;
+    }
+  } catch {}
+  return false;
+}
+
+async function startDetachedTunnel(mediaDir) {
+  const exe = path.join(mediaDir, 'cloudflared.exe');
+  const bin = fs.existsSync(exe) ? exe : 'cloudflared';
+  const logFile = path.join(os.tmpdir(), 'ag-ko-cloudflared.log');
+  let fd;
+  try {
+    fd = fs.openSync(logFile, 'w');
+  } catch {
+    return '';
+  }
+
+  try {
+    const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${MEDIA_PORT}`], {
+      cwd: mediaDir,
+      detached: true,
+      stdio: ['ignore', fd, fd],
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    try { fs.closeSync(fd); } catch {}
+    return '';
+  }
+  try { fs.closeSync(fd); } catch {}
+
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    try {
+      const text = fs.readFileSync(logFile, 'utf8');
+      const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(text);
+      if (m) return m[0];
+      if (/status 429|failed/i.test(text) && i > 6) break;
+    } catch {}
+  }
+  return '';
+}
+
+let running = false;
+async function ensureMediaAndTunnel() {
+  if (running) return;
+  running = true;
+  try {
+    const mediaDir = findMediaServerDir();
+    if (!mediaDir) return;
+    const serverOk = await ensureLocalServer(mediaDir);
+    if (!serverOk) return;
+
+    const token = readGithubToken(mediaDir);
+    const saved = readSavedTunnelUrl();
+    if (saved && await checkHealth(saved, 4500)) {
+      await publishTunnelUrlToGithub(saved, token);
+      return;
+    }
+
+    const freshUrl = await startDetachedTunnel(mediaDir);
+    if (freshUrl) {
+      saveTunnelUrl(freshUrl);
+      await publishTunnelUrlToGithub(freshUrl, token);
+    }
+  } catch {} finally {
+    running = false;
+  }
+}
+
+app.whenReady().then(() => {
+  setTimeout(() => { void ensureMediaAndTunnel(); }, 1500);
+  const timer = setInterval(() => { void ensureMediaAndTunnel(); }, 10 * 60 * 1000);
+  if (timer.unref) timer.unref();
+});

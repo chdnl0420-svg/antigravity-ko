@@ -563,8 +563,8 @@
         });
         if (rcRes.ok) {
           rcInfo = await rcRes.json();
-          if (rcInfo?.companionOrigin && rcInfo.companionOrigin !== prevOrigin && activeTab === 'remote') {
-            syncRemoteWebview(true);
+          if (!prevOrigin && rcInfo?.companionOrigin && activeTab === 'remote' && lastBoundsKey === 'hidden') {
+            syncRemoteWebview(false);
           }
         }
       } catch {}

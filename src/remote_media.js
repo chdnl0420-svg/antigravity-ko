@@ -2699,10 +2699,11 @@
       }
     }).observe(document.documentElement || document, { childList: true, subtree: true });
 
-    // 원격 제어 인스턴스(컴퓨터) 마지막 선택 자동 기억 및 재진입 시 자동 선택 (아무것도 선택 안 된 경우만)
+    // 원격 제어 인스턴스(컴퓨터) 마지막 선택 자동 기억 및 재진입 시 1회만 자동 선택 (아무것도 선택 안 된 경우만)
     function initRememberRemoteInstance() {
-      if (!isRemoteWeb) return;
+      if (!isRemoteWeb || window !== window.top) return;
       const KEY = 'ag_ko_last_remote_instance';
+      const ONCE_KEY = 'ag_ko_remote_auto_picked_v1';
       const CLOUD_RE = /^(?:Remote Conversations|원격 대화)$/i;
       const MENU_HDR_RE = /원격\s*제어\s*인스턴스|Remote\s*Control\s*Instances/i;
       const cleanLabel = s => String(s || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').replace(/\s+/g, ' ').trim();
@@ -2716,20 +2717,26 @@
         return null;
       };
 
-      let userClicked = false;
+      let userInteracted = false;
+      document.addEventListener('pointerdown', () => { userInteracted = true; }, { capture: true, passive: true });
       document.addEventListener('click', ev => {
         const el = ev.target && ev.target.closest ? ev.target.closest('[role="menuitem"], [role="menuitemradio"], [role="option"], button, li, [role="button"]') : null;
         if (!el) return;
         const pop = findInstancePopover(el);
         if (!pop) return;
-        userClicked = true;
+        userInteracted = true;
         const txt = cleanLabel(el.textContent);
         if (!txt || MENU_HDR_RE.test(txt)) return;
         try {
+          sessionStorage.setItem(ONCE_KEY, '1');
           if (CLOUD_RE.test(txt)) localStorage.removeItem(KEY);
           else localStorage.setItem(KEY, txt);
         } catch {}
       }, true);
+
+      // 이미 세션에서 1회 처리했거나, 이미 특정 대화(/c/...)·인스턴스가 열려 있으면 절대 건드리지 않음
+      try { if (sessionStorage.getItem(ONCE_KEY) === '1') return; } catch {}
+      if (/\/c\/|[?&](?:instance|host|device)=/i.test(location.href)) return;
 
       let saved = '';
       try { saved = (localStorage.getItem(KEY) || '').trim(); } catch {}
@@ -2739,12 +2746,17 @@
       let opening = false;
       const startedAt = Date.now();
       const findTrigger = () => {
+        if (/\/c\/|[?&](?:instance|host|device)=/i.test(location.href)) { done = true; return null; }
         const btns = document.querySelectorAll('button, [role="button"]');
         for (let i = 0; i < btns.length; i++) {
           const b = btns[i];
           const txt = cleanLabel(b.textContent);
           if (!txt) continue;
-          if (txt === saved) { done = true; return null; }
+          if (txt === saved) {
+            done = true;
+            try { sessionStorage.setItem(ONCE_KEY, '1'); } catch {}
+            return null;
+          }
           if (CLOUD_RE.test(txt) && !findInstancePopover(b)) {
             const r = b.getBoundingClientRect();
             if (r.width > 60 && r.height > 20 && r.left < 420) return b;
@@ -2754,11 +2766,12 @@
       };
 
       const timer = setInterval(() => {
-        if (done || userClicked || Date.now() - startedAt > 15000) { clearInterval(timer); return; }
+        if (done || userInteracted || Date.now() - startedAt > 12000) { clearInterval(timer); return; }
         if (opening) return;
         const trigger = findTrigger();
         if (!trigger) return;
         opening = true;
+        try { sessionStorage.setItem(ONCE_KEY, '1'); } catch {}
         try { trigger.click(); } catch { done = true; clearInterval(timer); return; }
 
         let tries = 0;

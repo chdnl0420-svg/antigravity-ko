@@ -2121,6 +2121,114 @@
       }, delayMs);
     }
 
+    let lastClickedMedia = null; // { raw, label, ts }
+    document.addEventListener('click', ev => {
+      const t = ev.target && ev.target.closest ? ev.target.closest('a, button, [role="tab"], [role="button"]') : null;
+      if (!t) return;
+      const href = (t.getAttribute('href') || t.getAttribute('data-href') || t.getAttribute('data-path') || t.getAttribute('title') || '').trim();
+      const txt = (t.textContent || '').replace(/\s+/g, ' ').trim();
+      if (href && (VIDEO_EXT_RE.test(href) || AUDIO_EXT_RE.test(href) || IMAGE_EXT_RE.test(href))) {
+        lastClickedMedia = { raw: href, label: txt || href.split(/[\\/]/).pop(), ts: Date.now() };
+      } else if (txt && (VIDEO_EXT_RE.test(txt) || AUDIO_EXT_RE.test(txt) || IMAGE_EXT_RE.test(txt))) {
+        lastClickedMedia = { raw: txt, label: txt.split(/[\\/]/).pop(), ts: Date.now() };
+      }
+    }, true);
+
+    const OVERSIZE_ERR_RE = /20\s*MB\s*표시\s*제한|exceeds?\s+the\s+20\s*MB|20\s*MB\s+display\s+limit/i;
+    function rescueOversizeViewer(root) {
+      if (!isRemoteWeb || !getMediaConfig() || !root || !root.querySelectorAll) return;
+      const nodes = root.querySelectorAll('div, p, span');
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.getAttribute('data-ag-20mb-rescued') === '1' || el.closest('[data-ag-20mb-rescued="1"], .ag-oversize-viewer')) continue;
+        if (el.children.length > 3) continue;
+        const txt = (el.textContent || '').trim();
+        if (!txt || txt.length > 220 || !OVERSIZE_ERR_RE.test(txt)) continue;
+
+        // 파일 경로·이름 탐색: 1) Fiber 2) 활성 탭 제목 3) 최근 클릭한 미디어
+        let raw = '';
+        let label = '';
+        const fiberInfo = extractMediaFromFiber(el) || extractMediaFromFiber(el.parentElement);
+        if (fiberInfo && fiberInfo.raw) {
+          raw = fiberInfo.raw;
+          label = fiberInfo.alt || raw.split(/[\\/]/).pop();
+        }
+        if (!raw) {
+          const activeTabs = document.querySelectorAll('[role="tab"][aria-selected="true"], [data-state="active"]');
+          for (const tb of activeTabs) {
+            const tt = (tb.textContent || '').replace(/\s+/g, ' ').trim();
+            if (tt && (VIDEO_EXT_RE.test(tt) || AUDIO_EXT_RE.test(tt) || IMAGE_EXT_RE.test(tt))) {
+              raw = tt; label = tt; break;
+            }
+          }
+        }
+        if (!raw && lastClickedMedia && Date.now() - lastClickedMedia.ts < 60000) {
+          raw = lastClickedMedia.raw;
+          label = lastClickedMedia.label;
+        }
+        if (!raw) {
+          const activeTab = document.querySelector('[role="tab"][aria-selected="true"]');
+          const tt = (activeTab?.textContent || '').replace(/\s+/g, ' ').trim();
+          if (tt && tt.length >= 3 && tt.length <= 120) {
+            raw = tt; label = tt;
+          }
+        }
+        if (!raw) continue;
+
+        const streamSrc = resolveStreamFromRaw(raw);
+        if (!streamSrc) continue;
+
+        const host = el.parentElement || el;
+        el.setAttribute('data-ag-20mb-rescued', '1');
+        host.setAttribute('data-ag-20mb-rescued', '1');
+
+        const box = document.createElement('div');
+        box.className = 'ag-oversize-viewer';
+        box.setAttribute('data-ag-ko-skip', '1');
+        box.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:12px;width:min(760px,94%);margin:12px auto;padding:16px;border-radius:14px;background:#111622;border:1px solid rgba(96,165,250,0.3);';
+
+        const hdr = document.createElement('div');
+        hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;';
+        const titleEl = document.createElement('span');
+        titleEl.textContent = label || raw;
+        titleEl.style.cssText = 'color:#f1f5f9;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        const dlBtn = document.createElement('a');
+        dlBtn.href = streamSrc;
+        dlBtn.download = label || 'media';
+        dlBtn.textContent = '다운로드';
+        dlBtn.style.cssText = 'flex-shrink:0;padding:5px 12px;border-radius:8px;background:#2563eb;color:#fff;font-size:12px;font-weight:600;text-decoration:none;';
+        hdr.append(titleEl, dlBtn);
+        box.appendChild(hdr);
+
+        if (AUDIO_EXT_RE.test(raw)) {
+          const a = document.createElement('audio');
+          a.dataset.agSrc = streamSrc;
+          a.preload = 'metadata';
+          box.appendChild(a);
+          enhanceAudio(a, label);
+        } else if (IMAGE_EXT_RE.test(raw)) {
+          const img = document.createElement('img');
+          img.src = streamSrc;
+          img.alt = label || '';
+          img.style.cssText = 'max-width:100%;max-height:70vh;border-radius:10px;cursor:zoom-in;object-fit:contain;';
+          img.addEventListener('click', () => openImageCinema(streamSrc, label));
+          box.appendChild(img);
+        } else {
+          const v = document.createElement('video');
+          v.src = streamSrc;
+          v.controls = true;
+          v.playsInline = true;
+          v.preload = 'metadata';
+          v.style.cssText = 'width:100%;max-height:68vh;border-radius:10px;background:#000;';
+          applySavedAudio(v);
+          box.appendChild(v);
+        }
+
+        host.style.setProperty('display', 'none', 'important');
+        host.insertAdjacentElement('afterend', box);
+      }
+    }
+
     const CHIP_SEL = '[data-markdown-root] a, [data-markdown-root] button, [data-markdown-root] [role="button"], [data-testid="agent-response"] a, [data-testid="agent-response"] button, [data-testid="agent-response"] [role="button"]';
     function checkNode(node) {
       if (!node || node.nodeType !== 1) return;
@@ -2147,6 +2255,7 @@
           for (let i = 0; i < chips.length; i++) enhanceMediaChip(chips[i]);
           const spinners = node.querySelectorAll(SPINNER_SEL);
           for (let i = 0; i < spinners.length; i++) tryRescueSpinner(spinners[i]);
+          rescueOversizeViewer(node);
         }
       }
     }

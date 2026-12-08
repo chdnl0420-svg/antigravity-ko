@@ -2699,20 +2699,31 @@
       }
     }).observe(document.documentElement || document, { childList: true, subtree: true });
 
-    // 원격 제어 인스턴스(컴퓨터) 마지막 선택 자동 기억 및 재진입 시 자동 선택
+    // 원격 제어 인스턴스(컴퓨터) 마지막 선택 자동 기억 및 재진입 시 자동 선택 (아무것도 선택 안 된 경우만)
     function initRememberRemoteInstance() {
       if (!isRemoteWeb) return;
       const KEY = 'ag_ko_last_remote_instance';
       const CLOUD_RE = /^(?:Remote Conversations|원격 대화)$/i;
       const MENU_HDR_RE = /원격\s*제어\s*인스턴스|Remote\s*Control\s*Instances/i;
-      const cleanLabel = s => String(s || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔]+$/, '').replace(/\s+/g, ' ').trim();
+      const cleanLabel = s => String(s || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').replace(/\s+/g, ' ').trim();
 
+      const findInstancePopover = startEl => {
+        let cur = startEl;
+        for (let d = 0; d < 7 && cur && cur !== document.body; d++, cur = cur.parentElement) {
+          const t = cur.textContent || '';
+          if (t.length < 600 && MENU_HDR_RE.test(t)) return cur;
+        }
+        return null;
+      };
+
+      let userClicked = false;
       document.addEventListener('click', ev => {
-        const item = ev.target && ev.target.closest ? ev.target.closest('[role="menuitem"], [role="menuitemradio"], [role="option"], button, li') : null;
-        if (!item) return;
-        const menu = item.closest('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [role="dialog"]');
-        if (!menu || !MENU_HDR_RE.test(menu.textContent || '')) return;
-        const txt = cleanLabel(item.textContent);
+        const el = ev.target && ev.target.closest ? ev.target.closest('[role="menuitem"], [role="menuitemradio"], [role="option"], button, li, [role="button"]') : null;
+        if (!el) return;
+        const pop = findInstancePopover(el);
+        if (!pop) return;
+        userClicked = true;
+        const txt = cleanLabel(el.textContent);
         if (!txt || MENU_HDR_RE.test(txt)) return;
         try {
           if (CLOUD_RE.test(txt)) localStorage.removeItem(KEY);
@@ -2734,16 +2745,16 @@
           const txt = cleanLabel(b.textContent);
           if (!txt) continue;
           if (txt === saved) { done = true; return null; }
-          if (CLOUD_RE.test(txt)) {
+          if (CLOUD_RE.test(txt) && !findInstancePopover(b)) {
             const r = b.getBoundingClientRect();
-            if (r.width > 40 && r.height > 18 && r.top < 220) return b;
+            if (r.width > 60 && r.height > 20 && r.left < 420) return b;
           }
         }
         return null;
       };
 
       const timer = setInterval(() => {
-        if (done || Date.now() - startedAt > 15000) { clearInterval(timer); return; }
+        if (done || userClicked || Date.now() - startedAt > 15000) { clearInterval(timer); return; }
         if (opening) return;
         const trigger = findTrigger();
         if (!trigger) return;
@@ -2753,10 +2764,12 @@
         let tries = 0;
         const pickTimer = setInterval(() => {
           tries++;
-          const menus = document.querySelectorAll('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [role="dialog"]');
-          for (const m of menus) {
-            if (!MENU_HDR_RE.test(m.textContent || '')) continue;
-            const items = m.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], button, li');
+          const allDivs = document.querySelectorAll('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [role="dialog"], div');
+          for (let i = 0; i < allDivs.length; i++) {
+            const m = allDivs[i];
+            const mt = m.textContent || '';
+            if (mt.length > 600 || !MENU_HDR_RE.test(mt)) continue;
+            const items = m.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], button, li, [role="button"]');
             for (const it of items) {
               if (cleanLabel(it.textContent) === saved) {
                 clearInterval(pickTimer);

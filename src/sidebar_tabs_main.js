@@ -350,16 +350,82 @@ function ensureRemoteView(ownerWin) {
     } catch {}
   })();`;
 
+  const NO_STRIKE_USER_CSS = `
+    del, s, strike, .line-through, [class*="line-through"], [style*="line-through"],
+    del *, s *, strike *, .line-through *, [class*="line-through"] * {
+      text-decoration: none !important;
+      text-decoration-line: none !important;
+    }
+  `;
+
+  const NO_STRIKE_MAIN_WORLD_JS = `(() => {
+    try {
+      if (window.__agKoNoStrikeInstalled) return;
+      window.__agKoNoStrikeInstalled = true;
+      const CSS_TEXT = 'del,s,strike,.line-through,[class*="line-through"],[style*="line-through"],del *,s *,strike *,.line-through *,[class*="line-through"] *{text-decoration:none!important;text-decoration-line:none!important;}';
+      const SEL = 'del, s, strike, .line-through, [class*="line-through"], [style*="line-through"]';
+      const injectIntoRoot = root => {
+        if (!root || (root.querySelector && root.querySelector('style[data-ag-no-strike="1"]'))) return;
+        try {
+          const st = document.createElement('style');
+          st.setAttribute('data-ag-no-strike', '1');
+          st.textContent = CSS_TEXT;
+          (root.head || root).appendChild(st);
+        } catch {}
+      };
+      const origAttachShadow = Element.prototype.attachShadow;
+      if (origAttachShadow && !origAttachShadow.__agWrapped) {
+        Element.prototype.attachShadow = function (init) {
+          const sr = origAttachShadow.call(this, init);
+          try { injectIntoRoot(sr); } catch {}
+          return sr;
+        };
+        Element.prototype.attachShadow.__agWrapped = true;
+      }
+      const stripEl = el => {
+        if (!el || el.nodeType !== 1) return;
+        try {
+          el.style.setProperty('text-decoration', 'none', 'important');
+          el.style.setProperty('text-decoration-line', 'none', 'important');
+          if (el.classList && el.classList.contains('line-through')) el.classList.remove('line-through');
+        } catch {}
+      };
+      const cleanRoot = root => {
+        if (!root || !root.querySelectorAll) return;
+        injectIntoRoot(root);
+        const hits = root.querySelectorAll(SEL);
+        for (let i = 0; i < hits.length; i++) stripEl(hits[i]);
+        const all = root.querySelectorAll('*');
+        for (let i = 0; i < all.length; i++) {
+          if (all[i].shadowRoot) cleanRoot(all[i].shadowRoot);
+        }
+      };
+      let raf = 0;
+      const schedule = () => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => { raf = 0; cleanRoot(document); });
+      };
+      cleanRoot(document);
+      new MutationObserver(schedule).observe(document.documentElement || document, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'],
+      });
+      setInterval(() => cleanRoot(document), 1500);
+    } catch {}
+  })();`;
+
   const applyKeepAliveToMain = () => {
     try {
       if (!view.webContents.isDestroyed()) {
         view.webContents.setBackgroundThrottling(false);
+        view.webContents.insertCSS(NO_STRIKE_USER_CSS, { cssOrigin: 'user' }).catch(() => {});
         view.webContents.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
+        view.webContents.executeJavaScript(NO_STRIKE_MAIN_WORLD_JS, true).catch(() => {});
         view.webContents.executeJavaScript(MEDIA_PROBE_MAIN_WORLD_JS, true).catch(() => {});
       }
     } catch {}
   };
 
+  view.webContents.on('dom-ready', () => { applyKeepAliveToMain(); });
   view.webContents.on('did-finish-load', () => { focusView(); flushCookies(); applyKeepAliveToMain(); });
   view.webContents.on('did-navigate-in-page', () => { focusView(); applyKeepAliveToMain(); });
   view.webContents.on('did-frame-finish-load', (_ev, isMainFrame, frameProcessId, frameRoutingId) => {
@@ -370,6 +436,7 @@ function ensureRemoteView(ownerWin) {
       const fUrl = frame.url || '';
       if (/^https:\/\/(?:accounts|myaccount|gds)\.google\.com\b/i.test(fUrl)) return;
       frame.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
+      frame.executeJavaScript(NO_STRIKE_MAIN_WORLD_JS, true).catch(() => {});
       frame.executeJavaScript(MEDIA_PROBE_MAIN_WORLD_JS, true).catch(() => {});
       const cfgPrefix = `window.__agKoRemoteMediaCfg = ${JSON.stringify(readRemoteMediaCfg())};\n`;
       const src = getRemotePreloadSource();

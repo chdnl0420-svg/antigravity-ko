@@ -110,21 +110,104 @@ function Write-UpdateLog([string]$Text) {
     if ($job.logFile) { Add-Content -LiteralPath $job.logFile -Value "[$(Get-Date -Format s)] $Text" -Encoding UTF8 -ErrorAction SilentlyContinue }
 }
 
+$script:ProgressForm = $null
+$script:ProgressLabel = $null
+$script:ProgressBar = $null
+$script:ProgressPct = $null
+
+function Show-UpdateProgress([int]$Percent, [string]$Text) {
+    try {
+        if (-not $script:ProgressForm) {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+            [System.Windows.Forms.Application]::EnableVisualStyles()
+
+            $form = New-Object System.Windows.Forms.Form
+            $form.Text = 'Antigravity 패치 업데이트'
+            $form.Size = New-Object System.Drawing.Size(380, 128)
+            $form.StartPosition = 'CenterScreen'
+            $form.FormBorderStyle = 'FixedDialog'
+            $form.MaximizeBox = $false
+            $form.MinimizeBox = $false
+            $form.ControlBox = $false
+            $form.TopMost = $true
+            $form.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+            $form.ForeColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+
+            $title = New-Object System.Windows.Forms.Label
+            $title.Text = 'Antigravity 패치 업데이트'
+            $title.Font = New-Object System.Drawing.Font('Malgun Gothic', 10, [System.Drawing.FontStyle]::Bold)
+            $title.Location = New-Object System.Drawing.Point(18, 14)
+            $title.AutoSize = $true
+            $form.Controls.Add($title)
+
+            $pct = New-Object System.Windows.Forms.Label
+            $pct.Text = '0%'
+            $pct.Font = New-Object System.Drawing.Font('Segoe UI', 9.5, [System.Drawing.FontStyle]::Bold)
+            $pct.ForeColor = [System.Drawing.Color]::FromArgb(96, 165, 250)
+            $pct.Location = New-Object System.Drawing.Point(312, 15)
+            $pct.Size = New-Object System.Drawing.Size(48, 20)
+            $pct.TextAlign = 'MiddleRight'
+            $form.Controls.Add($pct)
+
+            $lbl = New-Object System.Windows.Forms.Label
+            $lbl.Text = ''
+            $lbl.Font = New-Object System.Drawing.Font('Malgun Gothic', 9)
+            $lbl.ForeColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
+            $lbl.Location = New-Object System.Drawing.Point(18, 42)
+            $lbl.Size = New-Object System.Drawing.Size(342, 22)
+            $form.Controls.Add($lbl)
+
+            $bar = New-Object System.Windows.Forms.ProgressBar
+            $bar.Location = New-Object System.Drawing.Point(18, 70)
+            $bar.Size = New-Object System.Drawing.Size(342, 18)
+            $bar.Minimum = 0
+            $bar.Maximum = 100
+            $bar.Style = 'Continuous'
+            $form.Controls.Add($bar)
+
+            $form.Show()
+            $script:ProgressForm = $form
+            $script:ProgressLabel = $lbl
+            $script:ProgressBar = $bar
+            $script:ProgressPct = $pct
+        }
+        $clamped = [Math]::Max(0, [Math]::Min(100, $Percent))
+        $script:ProgressBar.Value = $clamped
+        $script:ProgressPct.Text = "$clamped%"
+        $script:ProgressLabel.Text = $Text
+        $script:ProgressForm.Refresh()
+        [System.Windows.Forms.Application]::DoEvents()
+    } catch {}
+}
+
+function Close-UpdateProgress() {
+    try {
+        if ($script:ProgressForm) {
+            $script:ProgressForm.Close()
+            $script:ProgressForm.Dispose()
+            $script:ProgressForm = $null
+        }
+    } catch {}
+}
+
 Write-UpdateLog 'Patch self-update worker ready.'
 New-Item -ItemType File -Path (Join-Path $jobDir 'ready') | Out-Null
 
 try {
-    $owner = Get-Process -Id $job.ownerPid -ErrorAction SilentlyContinue
-    if ($owner -and $owner.Path -eq $appExe -and -not $owner.WaitForExit(60000)) { throw 'Antigravity가 종료되지 않았어요.' }
+    Show-UpdateProgress 15 'Antigravity 종료 대기 중...'
     Wait-ForAntigravity $appExe
 
+    Show-UpdateProgress 45 'GitHub에서 최신 패치 다운로드 중...'
     $remotePatchScript = Get-LatestPatchScript $jobDir $job
     if (-not $remotePatchScript) { throw 'GitHub에서 최신 한글화 패치를 내려받지 못했어요.' }
 
+    Show-UpdateProgress 75 '패치 적용 중 (app.asar)...'
     $env:ANTIGRAVITY_DIR = $job.appDir
     $exitCode = Invoke-PatchScript $remotePatchScript $appExe
     if ($exitCode -ne 0) { throw "최신 패치를 적용하지 못했어요. 종료 코드 $exitCode" }
     Write-UpdateLog 'Latest patch applied successfully.'
+    Show-UpdateProgress 95 'Antigravity 다시 실행 중...'
 } catch {
     $message = $_.Exception.Message
 } finally {
@@ -136,6 +219,12 @@ try {
             Write-UpdateLog 'Antigravity relaunched.'
         }
     } catch { $message = $_.Exception.Message }
+
+    if (-not $message) {
+        Show-UpdateProgress 100 '업데이트 완료!'
+        Start-Sleep -Milliseconds 500
+    }
+    Close-UpdateProgress
 
     if ($message) {
         Write-UpdateLog $message

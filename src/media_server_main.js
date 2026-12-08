@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { app } = require('electron');
 
 const TUNNEL_REPO = 'chdnl0420-svg/AntigravityApp';
@@ -99,50 +99,70 @@ function saveTunnelUrl(url) {
   } catch {}
 }
 
+function publishViaGhCli(bodyPayload) {
+  return new Promise(resolve => {
+    execFile(
+      'gh',
+      ['release', 'edit', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--notes', bodyPayload, '--prerelease'],
+      { windowsHide: true, timeout: 12000 },
+      err => {
+        if (!err) return resolve(true);
+        execFile(
+          'gh',
+          ['release', 'create', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--title', 'Media Tunnel Endpoint', '--notes', bodyPayload, '--prerelease'],
+          { windowsHide: true, timeout: 12000 },
+          err2 => resolve(!err2)
+        );
+      }
+    );
+  });
+}
+
 async function publishTunnelUrlToGithub(url, token) {
-  if (!url || !token) return false;
-  const headers = {
-    Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
-    'User-Agent': 'antigravity-ko',
-    'Content-Type': 'application/json',
-  };
+  if (!url) return false;
   const bodyPayload = JSON.stringify({ url, updatedAt: new Date().toISOString() });
-  try {
-    const getRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/tags/${TUNNEL_TAG}`, {
-      headers,
-      signal: AbortSignal.timeout(8000),
-    });
-    if (getRes.ok) {
-      const existing = await getRes.json();
-      try {
-        const prev = JSON.parse(existing.body || '{}');
-        if (prev.url === url) return true;
-      } catch {}
-      const patchRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/${existing.id}`, {
-        method: 'PATCH',
+  if (token) {
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'antigravity-ko',
+      'Content-Type': 'application/json',
+    };
+    try {
+      const getRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/tags/${TUNNEL_TAG}`, {
         headers,
-        body: JSON.stringify({ body: bodyPayload, prerelease: true }),
         signal: AbortSignal.timeout(8000),
       });
-      return patchRes.ok;
-    }
-    if (getRes.status === 404) {
-      const createRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          tag_name: TUNNEL_TAG,
-          name: 'Media Tunnel Endpoint',
-          body: bodyPayload,
-          prerelease: true,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      return createRes.ok;
-    }
-  } catch {}
-  return false;
+      if (getRes.ok) {
+        const existing = await getRes.json();
+        try {
+          const prev = JSON.parse(existing.body || '{}');
+          if (prev.url === url) return true;
+        } catch {}
+        const patchRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/${existing.id}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ body: bodyPayload, prerelease: true }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (patchRes.ok) return true;
+      } else if (getRes.status === 404) {
+        const createRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            tag_name: TUNNEL_TAG,
+            name: 'Media Tunnel Endpoint',
+            body: bodyPayload,
+            prerelease: true,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (createRes.ok) return true;
+      }
+    } catch {}
+  }
+  return publishViaGhCli(bodyPayload);
 }
 
 async function startDetachedTunnel(mediaDir) {

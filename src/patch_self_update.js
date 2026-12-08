@@ -19,15 +19,18 @@
       style.id = 'ag-ko-patch-update-style';
       style.textContent = `
         .ag-ko-pu-wrap {
-          flex: none; margin: 4px 8px 2px;
+          position: fixed; top: 5px; left: calc(50% + 96px);
+          z-index: 99999; -webkit-app-region: no-drag;
         }
         .ag-ko-pu-btn {
-          display: flex; align-items: center; justify-content: center; gap: 6px;
-          width: 100%; height: 30px; padding: 0 10px; border-radius: 8px;
+          display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+          height: 28px; padding: 0 10px; border-radius: 8px;
           border: 1px solid rgba(63, 185, 80, .45);
-          background: rgba(63, 185, 80, .14);
-          color: #3fb950; font: inherit; font-size: 12px; font-weight: 600;
-          cursor: pointer; user-select: none;
+          background: color-mix(in srgb, var(--sidebar-secondary, #1e2026) 92%, #3fb950 18%);
+          color: #3fb950; font: inherit; font-size: 11.5px; font-weight: 600;
+          cursor: pointer; user-select: none; white-space: nowrap;
+          box-shadow: 0 2px 8px rgba(0,0,0,.22);
+          backdrop-filter: blur(8px);
           transition: background-color 120ms ease, opacity 120ms ease;
         }
         .ag-ko-pu-btn:hover { background: rgba(63, 185, 80, .24); }
@@ -42,11 +45,10 @@
         if (banner) { banner.remove(); banner = null; }
         return;
       }
-      const anchor = document.querySelector('[data-testid="conversation-list-sidebar"]');
-      if (!anchor || !anchor.parentElement) return;
+      if (!document.body) return;
       injectStyles();
 
-      if (!banner || !banner.isConnected || banner.nextElementSibling !== anchor) {
+      if (!banner || !banner.isConnected) {
         if (banner) banner.remove();
         banner = document.createElement('div');
         banner.className = 'ag-ko-pu-wrap';
@@ -69,7 +71,7 @@
           }
         });
         banner.append(btn);
-        anchor.parentElement.insertBefore(banner, anchor);
+        document.body.appendChild(banner);
       }
 
       const btn = banner.querySelector('.ag-ko-pu-btn');

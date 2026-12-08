@@ -5,12 +5,27 @@ function Quote-Argument([string]$Value) {
 }
 
 function Wait-ForAntigravity([string]$Executable) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    $softDeadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
         $running = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
         if ($running.Count -eq 0) { return }
         Start-Sleep -Milliseconds 200
-    } while ([DateTime]::UtcNow -lt $deadline)
+    } while ([DateTime]::UtcNow -lt $softDeadline)
+
+    $remaining = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
+    if ($remaining.Count -gt 0) {
+        Write-UpdateLog "Force-closing $($remaining.Count) lingering Antigravity process(es)."
+        foreach ($p in $remaining) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+
+    $hardDeadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $running = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
+        if ($running.Count -eq 0) { return }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $hardDeadline)
     throw 'Antigravity가 종료되지 않았어요.'
 }
 

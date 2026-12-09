@@ -681,12 +681,14 @@
         .ag-audio-card {
           display: flex !important;
           align-items: center !important;
-          gap: 10px !important;
-          width: min(440px, 100%) !important;
+          gap: 8px !important;
+          width: min(420px, 100%) !important;
           max-width: 100% !important;
-          margin: 6px 0 !important;
-          padding: 9px 12px !important;
-          border-radius: 12px !important;
+          height: 32px !important;
+          min-height: 32px !important;
+          margin: 4px 0 !important;
+          padding: 3px 10px 3px 5px !important;
+          border-radius: 999px !important;
           background: #111622 !important;
           border: 1px solid rgba(148, 163, 184, 0.22) !important;
           box-sizing: border-box !important;
@@ -694,10 +696,11 @@
         .ag-audio-card > audio { display: none !important; }
         .ag-audio-play-btn {
           flex-shrink: 0 !important;
-          width: 36px !important;
-          height: 36px !important;
+          width: 24px !important;
+          height: 24px !important;
           border-radius: 999px !important;
           border: none !important;
+          padding: 0 !important;
           background: #2563eb !important;
           color: #ffffff !important;
           display: inline-flex !important;
@@ -706,44 +709,29 @@
           cursor: pointer !important;
         }
         .ag-audio-play-btn:hover { background: #1d4ed8 !important; }
-        .ag-audio-body {
-          flex: 1 1 auto !important;
-          min-width: 0 !important;
-          display: flex !important;
-          flex-direction: column !important;
-          gap: 4px !important;
-        }
-        .ag-audio-meta {
-          display: flex !important;
-          align-items: center !important;
-          justify-content: space-between !important;
-          gap: 8px !important;
-        }
         .ag-audio-title {
-          color: #f1f5f9 !important;
-          font-size: 12px !important;
+          flex: 0 1 auto !important;
+          max-width: 110px !important;
+          color: #e2e8f0 !important;
+          font-size: 11px !important;
           font-weight: 500 !important;
           overflow: hidden !important;
           text-overflow: ellipsis !important;
           white-space: nowrap !important;
         }
         .ag-audio-status {
+          display: none !important;
           flex-shrink: 0 !important;
           font-size: 10.5px !important;
           color: #94a3b8 !important;
+          white-space: nowrap !important;
         }
-        .ag-audio-card[data-state="playing"] .ag-audio-status { color: #4ade80 !important; }
-        .ag-audio-card[data-state="loading"] .ag-audio-status { color: #60a5fa !important; }
-        .ag-audio-card[data-state="error"] .ag-audio-status { color: #f87171 !important; }
-        .ag-audio-controls {
-          display: flex !important;
-          align-items: center !important;
-          gap: 8px !important;
-        }
+        .ag-audio-card[data-state="loading"] .ag-audio-status { display: inline !important; color: #60a5fa !important; }
+        .ag-audio-card[data-state="error"] .ag-audio-status { display: inline !important; color: #f87171 !important; }
         .ag-audio-seek {
           flex: 1 1 auto !important;
-          min-width: 0 !important;
-          height: 16px !important;
+          min-width: 60px !important;
+          height: 12px !important;
           margin: 0 !important;
           accent-color: #4f8cff !important;
           cursor: pointer !important;
@@ -753,7 +741,23 @@
           color: rgba(255, 255, 255, 0.85) !important;
           font-size: 11px !important;
           font-variant-numeric: tabular-nums !important;
+          white-space: nowrap !important;
         }
+        .ag-audio-mute-btn {
+          flex-shrink: 0 !important;
+          width: 22px !important;
+          height: 22px !important;
+          padding: 0 !important;
+          border: none !important;
+          border-radius: 999px !important;
+          background: transparent !important;
+          color: rgba(255, 255, 255, 0.85) !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          cursor: pointer !important;
+        }
+        .ag-audio-mute-btn:hover { background: rgba(255, 255, 255, 0.1) !important; }
       `;
       (document.head || document.documentElement).appendChild(style);
     }
@@ -1741,6 +1745,7 @@
       card.className = 'ag-audio-card';
       card.setAttribute('data-state', 'idle');
       card.setAttribute('data-ag-ko-skip', '1');
+      if (displayLabel) card.title = displayLabel;
       parent.insertBefore(card, audio);
       card.appendChild(audio);
 
@@ -1749,36 +1754,32 @@
       playBtn.className = 'ag-audio-play-btn';
       playBtn.setAttribute('aria-label', '재생/일시정지');
 
-      const body = document.createElement('div');
-      body.className = 'ag-audio-body';
-
-      const meta = document.createElement('div');
-      meta.className = 'ag-audio-meta';
-      const titleSpan = document.createElement('span');
-      titleSpan.className = 'ag-audio-title';
-      titleSpan.textContent = displayLabel || '오디오 미리듣기';
-      const statusSpan = document.createElement('span');
-      statusSpan.className = 'ag-audio-status';
-      statusSpan.textContent = '대기 중';
-      meta.append(titleSpan, statusSpan);
-
-      const ctrls = document.createElement('div');
-      ctrls.className = 'ag-audio-controls';
       const seek = document.createElement('input');
       seek.type = 'range';
       seek.className = 'ag-audio-seek';
       seek.min = '0'; seek.max = '1000'; seek.value = '0';
+
       const timeSpan = document.createElement('span');
       timeSpan.className = 'ag-audio-time';
       timeSpan.textContent = '0:00 / 0:00';
+
+      const statusSpan = document.createElement('span');
+      statusSpan.className = 'ag-audio-status';
+      statusSpan.textContent = '';
+
       const muteBtn = document.createElement('button');
       muteBtn.type = 'button';
-      muteBtn.className = 'ag-video-icon-btn';
+      muteBtn.className = 'ag-audio-mute-btn';
       muteBtn.setAttribute('aria-label', '음소거');
-      ctrls.append(seek, timeSpan, muteBtn);
 
-      body.append(meta, ctrls);
-      card.append(playBtn, body);
+      card.append(playBtn);
+      if (displayLabel && displayLabel !== '오디오 미리듣기') {
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'ag-audio-title';
+        titleSpan.textContent = displayLabel;
+        card.append(titleSpan);
+      }
+      card.append(seek, timeSpan, statusSpan, muteBtn);
 
       let dragging = false;
       const setIcon = (btn, d, sz) => {
@@ -1787,17 +1788,14 @@
       };
       const setState = (st, msg) => {
         card.setAttribute('data-state', st);
-        if (st === 'loading') statusSpan.textContent = msg || '로딩 중...';
-        else if (st === 'playing') statusSpan.textContent = '재생 중';
-        else if (st === 'paused') statusSpan.textContent = '일시정지';
-        else if (st === 'ended') statusSpan.textContent = '재생 완료';
-        else if (st === 'error') statusSpan.textContent = msg || '재생 오류';
-        else statusSpan.textContent = '대기 중';
+        if (st === 'loading') statusSpan.textContent = msg || '로딩...';
+        else if (st === 'error') statusSpan.textContent = msg || '오류';
+        else statusSpan.textContent = '';
       };
       const syncUi = () => {
         const isEnded = audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration - 0.15);
-        setIcon(playBtn, isEnded ? ICON_REPLAY : (audio.paused ? ICON_PLAY : ICON_PAUSE), 19);
-        setIcon(muteBtn, (audio.muted || audio.volume === 0) ? ICON_VOL_OFF : ICON_VOL_ON, 18);
+        setIcon(playBtn, isEnded ? ICON_REPLAY : (audio.paused ? ICON_PLAY : ICON_PAUSE), 13);
+        setIcon(muteBtn, (audio.muted || audio.volume === 0) ? ICON_VOL_OFF : ICON_VOL_ON, 15);
         const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
         if (!dragging) {
           timeSpan.textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(dur)}`;
@@ -1848,17 +1846,24 @@
         syncUi();
       });
 
-      audio.addEventListener('loadstart', () => { if (audio.getAttribute('src')) setState('loading', '로딩 중...'); });
-      audio.addEventListener('waiting', () => { if (!audio.paused && !audio.ended) setState('loading', '버퍼링 중...'); });
+      audio.addEventListener('loadstart', () => { if (audio.getAttribute('src') && audio.readyState < 1) setState('loading', '로딩...'); });
+      audio.addEventListener('waiting', () => { if (!audio.paused && !audio.ended) setState('loading', '버퍼링...'); });
       audio.addEventListener('playing', () => { setState('playing'); syncUi(); });
       audio.addEventListener('pause', () => { if (!audio.ended && card.getAttribute('data-state') !== 'error') setState('paused'); syncUi(); });
       audio.addEventListener('ended', () => { setState('ended'); syncUi(); });
-      audio.addEventListener('loadedmetadata', syncUi);
+      audio.addEventListener('loadedmetadata', () => {
+        if (card.getAttribute('data-state') === 'loading' && audio.paused) setState('idle');
+        syncUi();
+      });
+      audio.addEventListener('canplay', () => {
+        if (card.getAttribute('data-state') === 'loading' && audio.paused) setState('idle');
+        syncUi();
+      });
       audio.addEventListener('timeupdate', syncUi);
       audio.addEventListener('volumechange', syncUi);
       audio.addEventListener('error', () => {
         if (!audio.getAttribute('src')) return;
-        setState('error', '파일 로드 오류');
+        setState('error', '오류');
         syncUi();
       });
 

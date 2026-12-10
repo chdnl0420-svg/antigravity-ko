@@ -278,52 +278,6 @@
           background: rgba(255, 255, 255, 0.08) !important;
           color: #f8fafc !important;
         }
-        .ag-proj-inst-btn {
-          display: inline-flex !important;
-          align-items: center !important;
-          gap: 4px !important;
-          height: 24px !important;
-          padding: 0 9px !important;
-          border-radius: 6px !important;
-          border: 1px solid rgba(129, 140, 248, 0.42) !important;
-          background: rgba(99, 102, 241, 0.2) !important;
-          color: #e0e7ff !important;
-          font-size: 11.5px !important;
-          font-weight: 600 !important;
-          cursor: pointer !important;
-          flex-shrink: 0 !important;
-        }
-        .ag-proj-inst-btn:hover {
-          background: rgba(99, 102, 241, 0.36) !important;
-          border-color: rgba(165, 180, 252, 0.7) !important;
-        }
-        /* 우측 상단(패널 접힘 시에도 바로 누를 수 있는) 지침 버튼 */
-        #ag-ko-proj-inst-top-btn {
-          position: fixed !important;
-          top: 6px !important;
-          right: 118px !important;
-          z-index: 99998 !important;
-          -webkit-app-region: no-drag !important;
-          display: none !important;
-          align-items: center !important;
-          gap: 4px !important;
-          height: 25px !important;
-          padding: 0 10px !important;
-          border-radius: 7px !important;
-          border: 1px solid rgba(129, 140, 248, 0.45) !important;
-          background: rgba(30, 34, 52, 0.92) !important;
-          color: #e0e7ff !important;
-          font-size: 11.5px !important;
-          font-weight: 600 !important;
-          cursor: pointer !important;
-          backdrop-filter: blur(8px) !important;
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
-        }
-        #ag-ko-proj-inst-top-btn.visible { display: inline-flex !important; }
-        #ag-ko-proj-inst-top-btn:hover {
-          background: rgba(79, 70, 229, 0.42) !important;
-          border-color: rgba(165, 180, 252, 0.75) !important;
-        }
 
         /* 스레드 선택 헤더 */
         .ag-proj-thread-bar {
@@ -535,7 +489,6 @@
     // ---- 우측 패널 DOM 생성 ----
     let paneEl = null;
     let expandBtnEl = null;
-    let instTopBtnEl = null;
     let tabThreadsBtn = null;
     let tabThreadsCount = null;
     let tabContextBtn = null;
@@ -568,7 +521,6 @@
           const next = Math.max(320, Math.min(820, startW + (startX - mv.clientX)));
           paneWidth = next;
           paneEl.style.width = paneWidth + 'px';
-          if (instTopBtnEl && !paneCollapsed) instTopBtnEl.style.right = (paneWidth + 118) + 'px';
           applyMainPadding();
         };
         const onUp = () => {
@@ -626,13 +578,6 @@
       const spacer = document.createElement('div');
       spacer.className = 'ag-proj-spacer';
 
-      const instBtn = document.createElement('button');
-      instBtn.type = 'button';
-      instBtn.className = 'ag-proj-inst-btn';
-      instBtn.textContent = '지침';
-      instBtn.title = '컨트롤 타워 및 스레드 공통 지침 수정';
-      instBtn.addEventListener('click', () => { openInstructionsModal(); });
-
       const refreshBtn = document.createElement('button');
       refreshBtn.type = 'button';
       refreshBtn.className = 'ag-proj-icon-btn';
@@ -651,7 +596,7 @@
         renderPane();
       });
 
-      tabsBar.append(tabThreadsBtn, tabContextBtn, tabNewThreadBtn, spacer, instBtn, refreshBtn, collapseBtn);
+      tabsBar.append(tabThreadsBtn, tabContextBtn, tabNewThreadBtn, spacer, refreshBtn, collapseBtn);
 
       threadBarEl = document.createElement('div');
       threadBarEl.className = 'ag-proj-thread-bar';
@@ -697,19 +642,6 @@
         renderPane();
       });
       document.body.appendChild(expandBtnEl);
-
-      instTopBtnEl = document.createElement('button');
-      instTopBtnEl.id = 'ag-ko-proj-inst-top-btn';
-      instTopBtnEl.type = 'button';
-      instTopBtnEl.setAttribute('data-ag-ko-skip', '1');
-      instTopBtnEl.textContent = '지침';
-      instTopBtnEl.title = '컨트롤 타워 및 스레드 공통 지침 보기/수정';
-      instTopBtnEl.addEventListener('click', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        openInstructionsModal();
-      });
-      document.body.appendChild(instTopBtnEl);
     }
 
     function applyMainPadding() {
@@ -794,15 +726,9 @@
       if (!isProject || remoteOn) {
         paneEl.classList.remove('open');
         expandBtnEl.classList.remove('visible');
-        if (instTopBtnEl) instTopBtnEl.classList.remove('visible');
         applyMainPadding();
         syncThreadView();
         return;
-      }
-
-      if (instTopBtnEl) {
-        instTopBtnEl.classList.add('visible');
-        instTopBtnEl.style.right = paneCollapsed ? '118px' : (paneWidth + 118) + 'px';
       }
 
       if (paneCollapsed) {
@@ -824,7 +750,7 @@
       while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
 
       if (activeTab === 'threads') {
-        threadBarEl.style.display = 'flex';
+        threadBarEl.style.setProperty('display', 'flex', 'important');
         const cur = threadsList.find(t => t.id === selectedThreadId) || threadsList[0] || null;
         if (cur && cur.id !== selectedThreadId) selectedThreadId = cur.id;
         if (cur) {
@@ -842,7 +768,7 @@
         }
         renderDropdown();
       } else if (activeTab === 'context') {
-        threadBarEl.style.display = 'none';
+        threadBarEl.style.setProperty('display', 'none', 'important');
         const proj = projectsMap[activeProjectId];
         const wrap = document.createElement('div');
         wrap.className = 'ag-proj-context-wrap';
@@ -856,10 +782,11 @@
 
         const lbl2 = document.createElement('div');
         lbl2.className = 'ag-proj-label';
-        lbl2.textContent = '공유 컨텍스트 / 작업 규칙';
+        lbl2.textContent = '공유 컨텍스트 / 작업 지침 (컨트롤 타워 · 모든 스레드 공통 적용)';
         const ctxArea = document.createElement('textarea');
         ctxArea.className = 'ag-proj-textarea';
-        ctxArea.placeholder = '프로젝트 목표, 코드 규칙, 주의사항 등을 적어두세요...';
+        ctxArea.style.minHeight = '180px';
+        ctxArea.placeholder = '프로젝트 목표, 코드 규칙, 주의사항, 지침 등을 적어두세요...';
         ctxArea.value = proj.context || '';
 
         const row = document.createElement('div');
@@ -869,25 +796,29 @@
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
         saveBtn.className = 'ag-proj-primary-btn';
-        saveBtn.textContent = '컨텍스트 저장';
+        saveBtn.textContent = '저장 및 즉시 반영';
         saveBtn.addEventListener('click', async () => {
+          const nextCtx = ctxArea.value.trim();
           const res = await ipc.invoke('ag-ko-proj-update', {
             id: activeProjectId,
             title: titleIn.value.trim(),
-            context: ctxArea.value,
+            context: nextCtx,
           });
           if (res?.ok && res.project) {
             projectsMap[activeProjectId] = res.project;
-            saveMsg.textContent = '저장됨';
+            saveMsg.textContent = '저장 및 즉시 반영됨';
             styleSidebar();
-            setTimeout(() => { saveMsg.textContent = ''; }, 2000);
+            if (nextCtx) {
+              setTimeout(() => sendInstructionsUpdateToActiveChat(nextCtx), 60);
+            }
+            setTimeout(() => { saveMsg.textContent = ''; }, 2500);
           }
         });
         row.append(saveMsg, saveBtn);
         wrap.append(lbl1, titleIn, lbl2, ctxArea, row);
         bodyEl.appendChild(wrap);
       } else if (activeTab === 'new-thread') {
-        threadBarEl.style.display = 'none';
+        threadBarEl.style.setProperty('display', 'none', 'important');
         const wrap = document.createElement('div');
         wrap.className = 'ag-proj-context-wrap';
 

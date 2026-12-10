@@ -550,9 +550,21 @@
 
     function fmtUsageTok(n) {
       const v = Number(n || 0);
-      if (v >= 1e6) return (v / 1e6).toFixed(v >= 1e7 ? 1 : 2) + 'M';
-      if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K';
-      return String(Math.round(v));
+      const isEn = detectAppLang() === 'en';
+      const unit = isEn ? ' tokens' : ' 토큰';
+      if (!Number.isFinite(v) || v <= 0) return '0' + unit;
+      const trimDec = (num, digits) => num.toFixed(digits).replace(/\.?0+$/, '');
+      if (isEn) {
+        if (v >= 1e9) return trimDec(v / 1e9, 2) + 'B' + unit;
+        if (v >= 1e6) return trimDec(v / 1e6, v >= 1e7 ? 1 : 2) + 'M' + unit;
+        if (v >= 1e3) return trimDec(v / 1e3, v >= 1e5 ? 0 : 1) + 'K' + unit;
+        return Math.round(v).toLocaleString('en-US') + unit;
+      }
+      if (v >= 1e12) return trimDec(v / 1e12, 2) + '조' + unit;
+      if (v >= 1e8) return trimDec(v / 1e8, 2) + '억' + unit;
+      if (v >= 1e6) return Math.round(v / 1e4).toLocaleString('ko-KR') + '만' + unit;
+      if (v >= 1e4) return trimDec(v / 1e4, 1) + '만' + unit;
+      return Math.round(v).toLocaleString('ko-KR') + unit;
     }
 
     async function loadUsageData() {

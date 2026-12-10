@@ -35,6 +35,18 @@ const MIME_MAP = {
   '.opus': 'audio/opus',
 };
 
+function defaultAllowedRoots() {
+  const roots = [os.homedir()];
+  if (process.platform === 'win32') {
+    for (const drv of ['C:\\', 'D:\\', 'E:\\', 'F:\\']) {
+      try { if (fs.existsSync(drv)) roots.push(drv); } catch {}
+    }
+  } else {
+    roots.push('/');
+  }
+  return [...new Set(roots)];
+}
+
 function loadOrCreateConfig() {
   if (fs.existsSync(CONFIG_PATH)) {
     try {
@@ -44,7 +56,7 @@ function loadOrCreateConfig() {
   const cfg = {
     port: DEFAULT_PORT,
     token: crypto.randomBytes(18).toString('base64url'),
-    allowedRoots: ['D:\\', os.homedir()],
+    allowedRoots: defaultAllowedRoots(),
   };
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
   return cfg;
@@ -53,13 +65,18 @@ function loadOrCreateConfig() {
 const config = loadOrCreateConfig();
 const PORT = Number(process.env.AG_MEDIA_PORT || config.port || DEFAULT_PORT);
 const TOKEN = String(process.env.AG_MEDIA_TOKEN || config.token || '');
-const ALLOWED_ROOTS = (config.allowedRoots || ['D:\\', os.homedir()]).map(r => path.resolve(r).toLowerCase());
+const ALLOWED_ROOTS = (Array.isArray(config.allowedRoots) && config.allowedRoots.length ? config.allowedRoots : defaultAllowedRoots())
+  .map(r => path.resolve(r).toLowerCase());
 const SEARCH_DIRS = [
   path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
-  'D:\\Project',
   path.join(os.homedir(), 'Downloads'),
   path.join(os.homedir(), 'Desktop'),
-];
+  path.join(os.homedir(), 'Documents'),
+  path.join(os.homedir(), 'Videos'),
+  path.join(os.homedir(), 'Pictures'),
+  ...(Array.isArray(config.searchDirs) ? config.searchDirs : []),
+  ...(process.platform === 'win32' && fs.existsSync('D:\\Project') ? ['D:\\Project'] : []),
+].filter((d, i, arr) => d && arr.indexOf(d) === i);
 const nameCache = new Map();
 
 function findByFilename(filename) {

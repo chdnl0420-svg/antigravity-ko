@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { app } = require('electron');
 
-const TUNNEL_REPO = 'chdnl0420-svg/AntigravityApp';
+const DEFAULT_TUNNEL_REPO = 'chdnl0420-svg/AntigravityApp';
 const TUNNEL_TAG = 'media-tunnel';
 const MEDIA_PORT = 47821;
 
@@ -16,12 +16,14 @@ function getStatePath() {
 }
 
 function findMediaServerDir() {
-  const dirs = [
-    'D:\\Project\\AntiGravityApp\\media-server',
-    path.join(os.homedir(), 'AntiGravityApp', 'media-server'),
-  ];
+  const dirs = [];
+  if (process.env.AG_MEDIA_SERVER_DIR) dirs.push(process.env.AG_MEDIA_SERVER_DIR);
+  dirs.push(path.join(os.homedir(), 'AntiGravityApp', 'media-server'));
+  if (process.platform === 'win32') dirs.push('D:\\Project\\AntiGravityApp\\media-server');
   for (const d of dirs) {
-    if (fs.existsSync(path.join(d, 'server.js')) || fs.existsSync(path.join(d, 'config.json'))) return d;
+    try {
+      if (fs.existsSync(path.join(d, 'server.js')) || fs.existsSync(path.join(d, 'config.json'))) return d;
+    } catch {}
   }
   try {
     const fallback = path.join(app.getPath('userData'), 'ko-media-server');
@@ -169,7 +171,7 @@ function saveHostsCache(hosts) {
 }
 
 function readLocalMediaConfig(mediaDir) {
-  const res = { token: '', machineName: '', aliases: [] };
+  const res = { token: '', machineName: '', aliases: [], tunnelRepo: '' };
   if (!mediaDir) return res;
   try {
     const p = path.join(mediaDir, 'config.json');
@@ -177,10 +179,22 @@ function readLocalMediaConfig(mediaDir) {
       const c = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (typeof c?.token === 'string') res.token = c.token.trim();
       if (typeof c?.machineName === 'string') res.machineName = c.machineName.trim();
+      if (typeof c?.tunnelRepo === 'string') res.tunnelRepo = c.tunnelRepo.trim();
       if (Array.isArray(c?.aliases)) res.aliases = c.aliases.map(a => String(a || '').trim()).filter(Boolean);
     }
   } catch {}
   return res;
+}
+
+function resolveTunnelRepo(mediaDir) {
+  if (process.env.AG_TUNNEL_REPO) return process.env.AG_TUNNEL_REPO.trim();
+  const cfg = readLocalMediaConfig(mediaDir);
+  if (cfg.tunnelRepo) return cfg.tunnelRepo;
+  // 기존 AntiGravityApp 로컬 설치 환경에서는 기본 저장소 유지, 불특정 일반 사용자는 config.json의 tunnelRepo 설정 시에만 원격 동기화
+  if (mediaDir && fs.existsSync(path.join(path.dirname(mediaDir), 'local.properties'))) {
+    return DEFAULT_TUNNEL_REPO;
+  }
+  return '';
 }
 
 function buildHostEntry(url, mediaDir) {
@@ -204,11 +218,12 @@ function buildHostEntry(url, mediaDir) {
   };
 }
 
-function readExistingViaGhCli() {
+function readExistingViaGhCli(tunnelRepo) {
+  if (!tunnelRepo) return Promise.resolve({});
   return new Promise(resolve => {
     execFile(
       'gh',
-      ['release', 'view', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--json', 'body', '-q', '.body'],
+      ['release', 'view', TUNNEL_TAG, '--repo', tunnelRepo, '--json', 'body', '-q', '.body'],
       { windowsHide: true, timeout: 10000 },
       (err, stdout) => {
         if (err || !stdout) return resolve({});
@@ -223,20 +238,21 @@ function readExistingViaGhCli() {
   });
 }
 
-function publishViaGhCli(bodyPayload) {
+function publishViaGhCli(tunnelRepo, bodyPayload) {
+  if (!tunnelRepo) return Promise.resolve(false);
   return new Promise(resolve => {
     const tmpFile = path.join(os.tmpdir(), `ag-ko-tunnel-notes-${Date.now()}.json`);
     try { fs.writeFileSync(tmpFile, bodyPayload, 'utf8'); } catch { return resolve(false); }
     const cleanup = () => { try { fs.unlinkSync(tmpFile); } catch {} };
     execFile(
       'gh',
-      ['release', 'edit', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--notes-file', tmpFile, '--prerelease'],
+      ['release', 'edit', TUNNEL_TAG, '--repo', tunnelRepo, '--notes-file', tmpFile, '--prerelease'],
       { windowsHide: true, timeout: 12000 },
       err => {
         if (!err) { cleanup(); return resolve(true); }
         execFile(
           'gh',
-          ['release', 'create', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--title', 'Media Tunnel Endpoint', '--notes-file', tmpFile, '--prerelease'],
+          ['release', 'create', TUNNEL_TAG, '--repo', tunnelRepo, '--title', 'Media Tunnel Endpoint', '--notes-file', tmpFile, '--prerelease'],
           { windowsHide: true, timeout: 12000 },
           err2 => { cleanup(); resolve(!err2); }
         );
@@ -247,7 +263,13 @@ function publishViaGhCli(bodyPayload) {
 
 async function publishTunnelUrlToGithub(url, token, mediaDir) {
   if (!url) return false;
+  const tunnelRepo = resolveTunnelRepo(mediaDir);
   const { hostKey, entry } = buildHostEntry(url, mediaDir);
+  if (!tunnelRepo) {
+    // tunnelRepo 미설정 일반 사용자: 외부 GitHub에 토큰/URL을 올리지 않고 로컬 호스트 캐시만 안전하게 저장
+    saveHostsCache({ [hostKey]: entry });
+    return false;
+  }
   const mergeBody = (prevObj) => {
     const prev = (prevObj && typeof prevObj === 'object') ? prevObj : {};
     const hosts = (prev.hosts && typeof prev.hosts === 'object' && !Array.isArray(prev.hosts)) ? { ...prev.hosts } : {};
@@ -268,7 +290,7 @@ async function publishTunnelUrlToGithub(url, token, mediaDir) {
       'Content-Type': 'application/json',
     };
     try {
-      const getRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/tags/${TUNNEL_TAG}`, {
+      const getRes = await fetch(`https://api.github.com/repos/${tunnelRepo}/releases/tags/${TUNNEL_TAG}`, {
         headers,
         signal: AbortSignal.timeout(8000),
       });
@@ -287,7 +309,7 @@ async function publishTunnelUrlToGithub(url, token, mediaDir) {
         ) {
           return true;
         }
-        const patchRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/${existing.id}`, {
+        const patchRes = await fetch(`https://api.github.com/repos/${tunnelRepo}/releases/${existing.id}`, {
           method: 'PATCH',
           headers,
           body: JSON.stringify({ body: JSON.stringify(merged), prerelease: true }),
@@ -296,7 +318,7 @@ async function publishTunnelUrlToGithub(url, token, mediaDir) {
         if (patchRes.ok) return true;
       } else if (getRes.status === 404) {
         const merged = mergeBody({});
-        const createRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases`, {
+        const createRes = await fetch(`https://api.github.com/repos/${tunnelRepo}/releases`, {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -311,9 +333,9 @@ async function publishTunnelUrlToGithub(url, token, mediaDir) {
       }
     } catch {}
   }
-  const prevCli = await readExistingViaGhCli();
+  const prevCli = await readExistingViaGhCli(tunnelRepo);
   const mergedCli = mergeBody(prevCli);
-  return publishViaGhCli(JSON.stringify(mergedCli));
+  return publishViaGhCli(tunnelRepo, JSON.stringify(mergedCli));
 }
 
 async function startDetachedTunnel(mediaDir) {

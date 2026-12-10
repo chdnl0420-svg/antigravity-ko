@@ -51,7 +51,7 @@
         if (hasHosts) {
           for (let i = 0; i < btns.length; i++) {
             const b = btns[i];
-            const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').trim();
+            const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v▾▼▽❯›]+$/, '').trim();
             if (!t || t.length > 60 || NON_HOST_BTN_RE.test(t)) continue;
             const r = b.getBoundingClientRect();
             if ((r.bottom > window.innerHeight - 96 && r.left < 340) || (r.top < 88 && r.left < 280)) {

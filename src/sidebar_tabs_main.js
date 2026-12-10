@@ -11,10 +11,11 @@ function getRemoteMediaCfgPath() {
 }
 
 function readLocalMediaServerCfg() {
-  const candidates = [
-    'D:\\Project\\AntiGravityApp\\media-server\\config.json',
-    path.join(os.homedir(), 'AntiGravityApp', 'media-server', 'config.json'),
-  ];
+  const candidates = [];
+  if (process.env.AG_MEDIA_SERVER_DIR) candidates.push(path.join(process.env.AG_MEDIA_SERVER_DIR, 'config.json'));
+  try { candidates.push(path.join(app.getPath('userData'), 'ko-media-server', 'config.json')); } catch {}
+  candidates.push(path.join(os.homedir(), 'AntiGravityApp', 'media-server', 'config.json'));
+  if (process.platform === 'win32') candidates.push('D:\\Project\\AntiGravityApp\\media-server\\config.json');
   for (const cp of candidates) {
     try {
       if (!fs.existsSync(cp)) continue;

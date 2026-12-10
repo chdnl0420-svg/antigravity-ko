@@ -54,13 +54,41 @@
 
     function openLocalConv(convId) {
       if (!convId) return;
-      const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"] a, [data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"]`);
-      if (row) {
-        row.click();
+      const isAlreadyOpen = () => Boolean(
+        getCurrentConvId() === convId &&
+        document.querySelector(`[data-testid="conversation-view"][data-cascade-id="${convId}"]`)
+      );
+      if (isAlreadyOpen()) {
+        checkActiveConversation(false);
         return;
       }
-      history.pushState({}, '', `/c/${convId}`);
-      window.dispatchEvent(new PopStateEvent('popstate'));
+
+      const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"]`);
+      if (row) {
+        const wasHidden = row.classList.contains('ag-proj-hidden-child');
+        if (wasHidden) row.classList.remove('ag-proj-hidden-child');
+        const clickable = row.querySelector('a, button, [role="button"]') || row;
+        try { clickable.click(); } catch {}
+        if (wasHidden) row.classList.add('ag-proj-hidden-child');
+      }
+
+      setTimeout(() => {
+        if (isAlreadyOpen()) {
+          checkActiveConversation(false);
+          return;
+        }
+        try {
+          history.pushState({}, '', `/c/${convId}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } catch {}
+        setTimeout(() => {
+          if (isAlreadyOpen()) {
+            checkActiveConversation(false);
+            return;
+          }
+          location.assign(`/c/${convId}`);
+        }, 180);
+      }, 120);
     }
 
     function injectStyles() {

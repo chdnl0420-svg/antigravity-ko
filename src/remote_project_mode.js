@@ -112,18 +112,42 @@
       } catch {}
     }
 
+    function detectAppLang() {
+      try {
+        const docLang = String(document.documentElement?.lang || '').trim().toLowerCase();
+        if (docLang.startsWith('en')) return 'en';
+        if (docLang.startsWith('ko')) return 'ko';
+      } catch {}
+      try {
+        if (window.__agKoApplied) return 'ko';
+      } catch {}
+      try {
+        const nav = String(navigator.language || '').toLowerCase();
+        return nav.startsWith('ko') ? 'ko' : 'en';
+      } catch {}
+      return 'ko';
+    }
+
     function sendContextToActiveChat(ctxText) {
       try {
         const editor = document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] textarea, [contenteditable="true"]');
         if (!editor) return false;
-        const msg = [
+        const l = detectAppLang();
+        const msg = (l === 'en' ? [
+          '[Control Tower & Thread Shared Instructions Update]',
+          'From now on, apply these updated instructions with top priority to this Control Tower and all child threads (forward to active threads via send_message and include in new thread Prompts):',
+          '',
+          ctxText.trim(),
+          '',
+          'Briefly confirm applied in one line and wait for the next instruction.',
+        ] : [
           '[컨트롤 타워 & 스레드 공통 지침 업데이트]',
           '지금부터 이 컨트롤 타워와 모든 자식 스레드(진행 중인 스레드에는 send_message로 전달하고, 새로 생성할 스레드에는 Prompt에 포함)에 아래 수정된 지침을 최우선으로 적용하세요:',
           '',
           ctxText.trim(),
           '',
           '확인 후 짧게 반영 완료만 답하고 다음 지시를 기다리세요.',
-        ].join('\n');
+        ]).join('\n');
         editor.focus();
         const dt = new DataTransfer();
         dt.setData('text/plain', msg);
@@ -531,7 +555,7 @@
         const title = tIn.value.trim();
         if (!title) { err.textContent = '이름을 입력하세요.'; return; }
         sb.disabled = true; sb.textContent = '생성 중...'; err.textContent = '';
-        const res = await apiCall('/api/projects/create', 'POST', { title, context: cTa.value.trim() });
+        const res = await apiCall('/api/projects/create', 'POST', { title, context: cTa.value.trim(), lang: detectAppLang() });
         if (res?.ok && res.project) {
           projectsMap[res.project.id] = res.project;
           paneCollapsed = false;
@@ -552,7 +576,7 @@
       setTimeout(() => tIn.focus(), 40);
     }
 
-    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]/;
+    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]|Control Tower \(orchestrator\) session\.|^\[Control Tower & Thread Shared Instructions Update\]/;
     function hideControlTowerSystemBubbles() {
       const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
       for (let i = 0; i < bubbles.length; i++) {

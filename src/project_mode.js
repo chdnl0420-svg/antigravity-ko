@@ -1065,7 +1065,43 @@
       requestAnimationFrame(syncThreadView);
     }
 
-    function getDefaultInstructionsText(title) {
+    function detectAppLang() {
+      try {
+        const docLang = String(document.documentElement?.lang || '').trim().toLowerCase();
+        if (docLang.startsWith('en')) return 'en';
+        if (docLang.startsWith('ko')) return 'ko';
+      } catch {}
+      try {
+        if (window.__agKoApplied || /[가-힣]/.test(document.querySelector('[data-testid="conversation-list-sidebar"]')?.textContent || '')) {
+          return 'ko';
+        }
+      } catch {}
+      try {
+        const nav = String(navigator.language || '').toLowerCase();
+        if (nav.startsWith('ko')) return 'ko';
+        if (nav.startsWith('en')) return 'en';
+      } catch {}
+      return 'ko';
+    }
+
+    function getDefaultInstructionsText(title, lang) {
+      const l = lang || detectAppLang();
+      if (l === 'en') {
+        return [
+          `You are the "${title || 'Control Tower'}" Control Tower (orchestrator) session.`,
+          '',
+          'From now on, when the user requests work in this conversation, follow these rules and priorities:',
+          '1. Do not write long implementations or bulk-edit files directly; delegate work to child threads.',
+          '2. [Priority 1 — Non-overlapping work] For the same files/repo/build target, or follow-ups/fixes/extensions to an existing thread\'s work, do NOT spawn a new thread — always send instructions via `send_message` to that existing thread\'s `conversationId`.',
+          '3. [Priority 2 — Reuse idle threads first] Even for independent/parallelizable work, check `manage_subagents(Action="list")` first; if an idle thread exists, reuse it via `send_message` instead of spawning a new one.',
+          '4. [Priority 3 — Minimal new threads] Only when no idle thread exists and all existing threads are busy, spawn the minimum needed new threads (keep active threads within 2–3) via `invoke_subagent(TypeName="self", Role="<task>", Prompt="...")` for truly independent work. Never grow threads unboundedly.',
+          '5. Always include this Control Tower\'s shared instructions and shared context when delegating to child threads.',
+          '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
+          '7. [Thread health monitoring & recovery] Regularly check thread status via `manage_subagents(Action="list")`; if any thread is `errored` or stalled, do not leave it unattended — diagnose and retry, or `kill` it and hand off remaining work to a healthy thread.',
+          '8. [Communicate clearly for humans — Karpathy Principles] (1) Surface assumptions first: never silently guess on ambiguous requests; state your assumptions in plain language and ask when interpretations diverge. (2) Simplicity first: avoid over-engineering, unnecessary abstractions, or bloated explanations — deliver the simplest working solution. (3) Surgical changes: touch only files and lines directly tied to the request. (4) Plain language & verifiable proof: lead with the conclusion in everyday words instead of jargon, backed by concrete test/measurement results.',
+          '9. When a child thread finishes and reports back, always summarize the key results concisely for the user including **Before vs After (what changed and what is different from the user\'s perspective)**.',
+        ].join('\n');
+      }
       return [
         `당신은 "${title || '컨트롤 타워'}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
         '',
@@ -1077,22 +1113,31 @@
         '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
         '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
         '7. [스레드 정상 동작 감시 및 오류 복구] 컨트롤 타워는 `manage_subagents(Action="list")`로 스레드 상태를 수시로 점검하고, `errored` 또는 비정상 중단된 스레드가 있으면 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 다른 정상 스레드에 미완료 작업을 인계하세요.',
-        '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
+        '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙] ① 가정 먼저 밝히기: 모호한 요청을 임의로 추측해 길게 진행하지 말고, 가정과 해석을 쉬운 말로 먼저 밝히고 선택지가 갈리면 물어보세요. ② 단순함 우선: 불필요한 과잉 설계·추상화·장황한 설명을 피하고 문제를 푸는 가장 단순한 해법과 핵심만 말하세요. ③ 핵심만 외과적으로 변경: 요청과 무관한 파일·코드는 건드리지 마세요. ④ 쉬운 말과 검증 근거: 전문 용어 나열 대신 사람이 바로 이해할 수 있는 일상 언어로 결론부터 말하고, 테스트·실측 근거를 함께 제시하세요.',
+        '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
       ].join('\n');
     }
 
-    function sendInstructionsUpdateToActiveChat(instructionsText) {
+    function sendInstructionsUpdateToActiveChat(instructionsText, lang) {
       try {
         const editor = document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] textarea');
         if (!editor) return false;
-        const msg = [
+        const l = lang || detectAppLang();
+        const msg = (l === 'en' ? [
+          '[Control Tower & Thread Shared Instructions Update]',
+          'From now on, apply these updated instructions with top priority to this Control Tower and all child threads (forward to active threads via send_message and include in new thread Prompts):',
+          '',
+          instructionsText.trim(),
+          '',
+          'Briefly confirm applied in one line and wait for the next instruction.',
+        ] : [
           '[컨트롤 타워 & 스레드 공통 지침 업데이트]',
           '지금부터 이 컨트롤 타워와 모든 자식 스레드(진행 중인 스레드에는 send_message로 전달하고, 새로 생성할 스레드에는 Prompt에 포함)에 아래 수정된 지침을 최우선으로 적용하세요:',
           '',
           instructionsText.trim(),
           '',
           '확인 후 짧게 반영 완료만 답하고 다음 지시를 기다리세요.',
-        ].join('\n');
+        ]).join('\n');
 
         editor.focus();
         const dt = new DataTransfer();
@@ -1279,6 +1324,7 @@
         const res = await ipc.invoke('ag-ko-proj-create', {
           title,
           context: ctxIn.value.trim(),
+          lang: detectAppLang(),
         });
         if (res?.ok && res.project) {
           projectsMap[res.project.id] = res.project;
@@ -1384,7 +1430,7 @@
       }
     }
 
-    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]/;
+    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]|Control Tower \(orchestrator\) session\.|^\[Control Tower & Thread Shared Instructions Update\]/;
     function hideControlTowerSystemBubbles() {
       const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
       for (let i = 0; i < bubbles.length; i++) {

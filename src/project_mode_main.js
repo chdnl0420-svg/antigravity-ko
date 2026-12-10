@@ -123,9 +123,42 @@ function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
   });
 }
 
-function defaultControlTowerInstructions(title) {
+function normalizeAppLang(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'en' || s.startsWith('en-')) return 'en';
+  if (s === 'ko' || s.startsWith('ko-')) return 'ko';
+  try {
+    const loc = (app && typeof app.getLocale === 'function') ? String(app.getLocale() || '') : '';
+    if (/^ko/i.test(loc)) return 'ko';
+    if (loc) return 'en';
+  } catch {}
+  try {
+    const intlLoc = Intl.DateTimeFormat().resolvedOptions().locale || '';
+    return /^ko/i.test(intlLoc) ? 'ko' : 'en';
+  } catch {}
+  return 'en';
+}
+
+function defaultControlTowerInstructions(title, lang) {
+  const l = normalizeAppLang(lang);
+  if (l === 'en') {
+    return [
+      `You are the "${title || 'Control Tower'}" Control Tower (orchestrator) session.`,
+      '',
+      'From now on, when the user requests work in this conversation, follow these rules and priorities:',
+      '1. Do not write long implementations or bulk-edit files directly; delegate work to child threads.',
+      '2. [Priority 1 — Non-overlapping work] For the same files/repo/build target, or follow-ups/fixes/extensions to an existing thread\'s work, do NOT spawn a new thread — always send instructions via `send_message` to that existing thread\'s `conversationId`.',
+      '3. [Priority 2 — Reuse idle threads first] Even for independent/parallelizable work, check `manage_subagents(Action="list")` first; if an idle thread exists, reuse it via `send_message` instead of spawning a new one.',
+      '4. [Priority 3 — Minimal new threads] Only when no idle thread exists and all existing threads are busy, spawn the minimum needed new threads (keep active threads within 2–3) via `invoke_subagent(TypeName="self", Role="<task>", Prompt="...")` for truly independent work. Never grow threads unboundedly.',
+      '5. Always include this Control Tower\'s shared instructions and shared context when delegating to child threads.',
+      '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
+      '7. [Thread health monitoring & recovery] Regularly check thread status via `manage_subagents(Action="list")`; if any thread is `errored` or stalled, do not leave it unattended — diagnose and retry, or `kill` it and hand off remaining work to a healthy thread.',
+      '8. [Communicate clearly for humans — Karpathy Principles] (1) Surface assumptions first: never silently guess on ambiguous requests; state your assumptions in plain language and ask when interpretations diverge. (2) Simplicity first: avoid over-engineering, unnecessary abstractions, or bloated explanations — deliver the simplest working solution. (3) Surgical changes: touch only files and lines directly tied to the request. (4) Plain language & verifiable proof: lead with the conclusion in everyday words instead of jargon, backed by concrete test/measurement results.',
+      '9. When a child thread finishes and reports back, always summarize the key results concisely for the user including **Before vs After (what changed and what is different from the user\'s perspective)**.',
+    ].join('\n');
+  }
   return [
-    `당신은 "${title}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
+    `당신은 "${title || '컨트롤 타워'}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
     '',
     '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙과 우선순위로 동작하세요:',
     '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 자식 스레드에 작업을 위임하세요.',
@@ -135,16 +168,22 @@ function defaultControlTowerInstructions(title) {
     '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
     '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
     '7. [스레드 정상 동작 감시 및 오류 복구] 컨트롤 타워는 `manage_subagents(Action="list")`로 스레드 상태를 수시로 점검하고, `errored` 또는 비정상 중단된 스레드가 있으면 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 다른 정상 스레드에 미완료 작업을 인계하세요.',
-    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
+    '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙] ① 가정 먼저 밝히기: 모호한 요청을 임의로 추측해 길게 진행하지 말고, 가정과 해석을 쉬운 말로 먼저 밝히고 선택지가 갈리면 물어보세요. ② 단순함 우선: 불필요한 과잉 설계·추상화·장황한 설명을 피하고 문제를 푸는 가장 단순한 해법과 핵심만 말하세요. ③ 핵심만 외과적으로 변경: 요청과 무관한 파일·코드는 건드리지 마세요. ④ 쉬운 말과 검증 근거: 전문 용어 나열 대신 사람이 바로 이해할 수 있는 일상 언어로 결론부터 말하고, 테스트·실측 근거를 함께 제시하세요.',
+    '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
   ].join('\n');
 }
 
-function buildControlTowerPrompt(title, context, instructions) {
-  const baseInst = (instructions && instructions.trim()) ? instructions.trim() : defaultControlTowerInstructions(title);
+function buildControlTowerPrompt(title, context, instructions, lang) {
+  const l = normalizeAppLang(lang);
+  const baseInst = (instructions && instructions.trim()) ? instructions.trim() : defaultControlTowerInstructions(title, l);
+  const ctxHeader = l === 'en' ? '[Shared Context]' : '[공유 컨텍스트]';
   const ctxBlock = context && context.trim()
-    ? `\n\n[공유 컨텍스트]\n${context.trim()}`
+    ? `\n\n${ctxHeader}\n${context.trim()}`
     : '';
-  return baseInst + ctxBlock + '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
+  const footer = l === 'en'
+    ? '\n\nThis Control Tower has just been created. Briefly confirm in one line that you are ready, and wait for the user\'s first instruction.'
+    : '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
+  return baseInst + ctxBlock + footer;
 }
 
 function extractSubagentIdsFromTranscript(convId) {
@@ -310,15 +349,16 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
   if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
   const title = String(payload?.title || '').trim();
   const context = String(payload?.context || '').trim();
-  const instructions = String(payload?.instructions || '').trim() || defaultControlTowerInstructions(title || '컨트롤 타워');
+  const lang = normalizeAppLang(payload?.lang);
+  const instructions = String(payload?.instructions || '').trim() || defaultControlTowerInstructions(title || (lang === 'en' ? 'Control Tower' : '컨트롤 타워'), lang);
   const workspaceProjectId = String(payload?.projectId || '').trim();
-  if (!title) return { ok: false, error: '컨트롤 타워 이름을 입력하세요.' };
+  if (!title) return { ok: false, error: lang === 'en' ? 'Please enter a Control Tower name.' : '컨트롤 타워 이름을 입력하세요.' };
 
   try {
     const reqBody = {
       title,
       tags: ['ag-project'],
-      prompt: [{ text: buildControlTowerPrompt(title, context, instructions) }],
+      prompt: [{ text: buildControlTowerPrompt(title, context, instructions, lang) }],
     };
     if (workspaceProjectId) reqBody.projectId = workspaceProjectId;
 
@@ -335,6 +375,7 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
       title,
       context,
       instructions,
+      lang,
       createdAt: new Date().toISOString(),
       manualThreads: [],
       lastSelectedThreadId: '',
@@ -367,6 +408,9 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
   }
   if (typeof payload.instructions === 'string') {
     proj.instructions = payload.instructions;
+  }
+  if (typeof payload.lang === 'string' && payload.lang.trim()) {
+    proj.lang = normalizeAppLang(payload.lang);
   }
   if (typeof payload.lastSelectedThreadId === 'string') {
     proj.lastSelectedThreadId = payload.lastSelectedThreadId;

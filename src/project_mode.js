@@ -278,6 +278,52 @@
           background: rgba(255, 255, 255, 0.08) !important;
           color: #f8fafc !important;
         }
+        .ag-proj-inst-btn {
+          display: inline-flex !important;
+          align-items: center !important;
+          gap: 4px !important;
+          height: 24px !important;
+          padding: 0 9px !important;
+          border-radius: 6px !important;
+          border: 1px solid rgba(129, 140, 248, 0.42) !important;
+          background: rgba(99, 102, 241, 0.2) !important;
+          color: #e0e7ff !important;
+          font-size: 11.5px !important;
+          font-weight: 600 !important;
+          cursor: pointer !important;
+          flex-shrink: 0 !important;
+        }
+        .ag-proj-inst-btn:hover {
+          background: rgba(99, 102, 241, 0.36) !important;
+          border-color: rgba(165, 180, 252, 0.7) !important;
+        }
+        /* 우측 상단(패널 접힘 시에도 바로 누를 수 있는) 지침 버튼 */
+        #ag-ko-proj-inst-top-btn {
+          position: fixed !important;
+          top: 6px !important;
+          right: 118px !important;
+          z-index: 99998 !important;
+          -webkit-app-region: no-drag !important;
+          display: none !important;
+          align-items: center !important;
+          gap: 4px !important;
+          height: 25px !important;
+          padding: 0 10px !important;
+          border-radius: 7px !important;
+          border: 1px solid rgba(129, 140, 248, 0.45) !important;
+          background: rgba(30, 34, 52, 0.92) !important;
+          color: #e0e7ff !important;
+          font-size: 11.5px !important;
+          font-weight: 600 !important;
+          cursor: pointer !important;
+          backdrop-filter: blur(8px) !important;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+        }
+        #ag-ko-proj-inst-top-btn.visible { display: inline-flex !important; }
+        #ag-ko-proj-inst-top-btn:hover {
+          background: rgba(79, 70, 229, 0.42) !important;
+          border-color: rgba(165, 180, 252, 0.75) !important;
+        }
 
         /* 스레드 선택 헤더 */
         .ag-proj-thread-bar {
@@ -489,6 +535,7 @@
     // ---- 우측 패널 DOM 생성 ----
     let paneEl = null;
     let expandBtnEl = null;
+    let instTopBtnEl = null;
     let tabThreadsBtn = null;
     let tabThreadsCount = null;
     let tabContextBtn = null;
@@ -521,6 +568,7 @@
           const next = Math.max(320, Math.min(820, startW + (startX - mv.clientX)));
           paneWidth = next;
           paneEl.style.width = paneWidth + 'px';
+          if (instTopBtnEl && !paneCollapsed) instTopBtnEl.style.right = (paneWidth + 118) + 'px';
           applyMainPadding();
         };
         const onUp = () => {
@@ -578,6 +626,13 @@
       const spacer = document.createElement('div');
       spacer.className = 'ag-proj-spacer';
 
+      const instBtn = document.createElement('button');
+      instBtn.type = 'button';
+      instBtn.className = 'ag-proj-inst-btn';
+      instBtn.textContent = '지침';
+      instBtn.title = '컨트롤 타워 및 스레드 공통 지침 수정';
+      instBtn.addEventListener('click', () => { openInstructionsModal(); });
+
       const refreshBtn = document.createElement('button');
       refreshBtn.type = 'button';
       refreshBtn.className = 'ag-proj-icon-btn';
@@ -596,7 +651,7 @@
         renderPane();
       });
 
-      tabsBar.append(tabThreadsBtn, tabContextBtn, tabNewThreadBtn, spacer, refreshBtn, collapseBtn);
+      tabsBar.append(tabThreadsBtn, tabContextBtn, tabNewThreadBtn, spacer, instBtn, refreshBtn, collapseBtn);
 
       threadBarEl = document.createElement('div');
       threadBarEl.className = 'ag-proj-thread-bar';
@@ -642,6 +697,19 @@
         renderPane();
       });
       document.body.appendChild(expandBtnEl);
+
+      instTopBtnEl = document.createElement('button');
+      instTopBtnEl.id = 'ag-ko-proj-inst-top-btn';
+      instTopBtnEl.type = 'button';
+      instTopBtnEl.setAttribute('data-ag-ko-skip', '1');
+      instTopBtnEl.textContent = '지침';
+      instTopBtnEl.title = '컨트롤 타워 및 스레드 공통 지침 보기/수정';
+      instTopBtnEl.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openInstructionsModal();
+      });
+      document.body.appendChild(instTopBtnEl);
     }
 
     function applyMainPadding() {
@@ -726,9 +794,15 @@
       if (!isProject || remoteOn) {
         paneEl.classList.remove('open');
         expandBtnEl.classList.remove('visible');
+        if (instTopBtnEl) instTopBtnEl.classList.remove('visible');
         applyMainPadding();
         syncThreadView();
         return;
+      }
+
+      if (instTopBtnEl) {
+        instTopBtnEl.classList.add('visible');
+        instTopBtnEl.style.right = paneCollapsed ? '118px' : (paneWidth + 118) + 'px';
       }
 
       if (paneCollapsed) {
@@ -874,6 +948,156 @@
       }
 
       requestAnimationFrame(syncThreadView);
+    }
+
+    function getDefaultInstructionsText(title) {
+      return [
+        `당신은 "${title || '컨트롤 타워'}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
+        '',
+        '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙으로 동작하세요:',
+        '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 작업을 독립적인 단위로 나누어 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 자식 스레드 세션을 생성해 위임하세요.',
+        '2. 자식 스레드를 생성할 때 이 컨트롤 타워의 공통 지침과 컨텍스트를 반드시 Prompt에 포함하세요.',
+        '3. 사용자가 진행 중인 작업에 대해 방향 수정이나 추가 지시를 하면, 해당 스레드의 `conversationId`로 `send_message`를 보내 지시를 전달하세요.',
+        '4. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+      ].join('\n');
+    }
+
+    function sendInstructionsUpdateToActiveChat(instructionsText) {
+      try {
+        const editor = document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] textarea');
+        if (!editor) return false;
+        const msg = [
+          '[컨트롤 타워 & 스레드 공통 지침 업데이트]',
+          '지금부터 이 컨트롤 타워와 모든 자식 스레드(진행 중인 스레드에는 send_message로 전달하고, 새로 생성할 스레드에는 Prompt에 포함)에 아래 수정된 지침을 최우선으로 적용하세요:',
+          '',
+          instructionsText.trim(),
+          '',
+          '확인 후 짧게 반영 완료만 답하고 다음 지시를 기다리세요.',
+        ].join('\n');
+
+        editor.focus();
+        const dt = new DataTransfer();
+        dt.setData('text/plain', msg);
+        const pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+        editor.dispatchEvent(pasteEv);
+
+        setTimeout(() => {
+          const sendBtn = document.querySelector('[data-testid="agent-input-box"] button[type="submit"], [data-testid="agent-input-box"] button[aria-label*="Send" i], [data-testid="agent-input-box"] button[aria-label*="전송"]');
+          if (sendBtn && !sendBtn.disabled) {
+            sendBtn.click();
+          } else {
+            editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          }
+        }, 120);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function openInstructionsModal() {
+      const proj = activeProjectId ? projectsMap[activeProjectId] : null;
+      if (!proj) return;
+      modalOpen = true;
+      syncThreadView();
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'ag-proj-modal-backdrop';
+      backdrop.setAttribute('data-ag-ko-skip', '1');
+
+      const modal = document.createElement('div');
+      modal.className = 'ag-proj-modal';
+      modal.style.width = 'min(580px, 92vw)';
+
+      const heading = document.createElement('div');
+      heading.className = 'ag-proj-modal-title';
+      heading.textContent = `지침 설정 — ${proj.title || '컨트롤 타워'}`;
+
+      const desc = document.createElement('div');
+      desc.style.cssText = 'font-size:12px;color:#94a3b8;line-height:1.5;';
+      desc.textContent = '저장하면 이 컨트롤 타워와 모든 자식 스레드(신규 및 진행 중 스레드)에 공통 지침으로 적용됩니다.';
+
+      const instArea = document.createElement('textarea');
+      instArea.className = 'ag-proj-textarea';
+      instArea.style.minHeight = '220px';
+      instArea.value = (proj.instructions && proj.instructions.trim())
+        ? proj.instructions
+        : getDefaultInstructionsText(proj.title);
+
+      const applyNowWrap = document.createElement('label');
+      applyNowWrap.style.cssText = 'display:flex;align-items:center;gap:7px;font-size:12px;color:#cbd5e1;cursor:pointer;user-select:none;';
+      const applyNowChk = document.createElement('input');
+      applyNowChk.type = 'checkbox';
+      applyNowChk.checked = true;
+      const applyNowTxt = document.createElement('span');
+      applyNowTxt.textContent = '현재 열려 있는 컨트롤 타워 & 스레드에 변경된 지침 즉시 전달';
+      applyNowWrap.append(applyNowChk, applyNowTxt);
+
+      const errEl = document.createElement('div');
+      errEl.style.cssText = 'font-size:11.5px;color:#f87171;';
+
+      const actions = document.createElement('div');
+      actions.className = 'ag-proj-modal-actions';
+      actions.style.justifyContent = 'space-between';
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'ag-proj-secondary-btn';
+      resetBtn.textContent = '기본값 복원';
+      resetBtn.addEventListener('click', () => {
+        instArea.value = getDefaultInstructionsText(proj.title);
+      });
+
+      const rightBtns = document.createElement('div');
+      rightBtns.style.cssText = 'display:flex;gap:8px;';
+
+      const closeModal = () => {
+        modalOpen = false;
+        backdrop.remove();
+        syncThreadView();
+      };
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'ag-proj-secondary-btn';
+      cancelBtn.textContent = '취소';
+      cancelBtn.addEventListener('click', closeModal);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'ag-proj-primary-btn';
+      saveBtn.textContent = '저장 및 적용';
+      saveBtn.addEventListener('click', async () => {
+        const nextInst = instArea.value.trim();
+        if (!nextInst) { errEl.textContent = '지침 내용을 입력하세요.'; return; }
+        saveBtn.disabled = true;
+        saveBtn.textContent = '저장 중...';
+        errEl.textContent = '';
+        const res = await ipc.invoke('ag-ko-proj-update', {
+          id: proj.id,
+          instructions: nextInst,
+        });
+        if (res?.ok && res.project) {
+          projectsMap[proj.id] = res.project;
+          const shouldSend = applyNowChk.checked;
+          closeModal();
+          if (shouldSend) {
+            setTimeout(() => sendInstructionsUpdateToActiveChat(nextInst), 80);
+          }
+        } else {
+          errEl.textContent = '지침 저장에 실패했습니다.';
+          saveBtn.disabled = false;
+          saveBtn.textContent = '저장 및 적용';
+        }
+      });
+
+      rightBtns.append(cancelBtn, saveBtn);
+      actions.append(resetBtn, rightBtns);
+      backdrop.addEventListener('click', ev => { if (ev.target === backdrop) closeModal(); });
+      modal.append(heading, desc, instArea, applyNowWrap, errEl, actions);
+      backdrop.appendChild(modal);
+      document.body.appendChild(backdrop);
+      setTimeout(() => instArea.focus(), 40);
     }
 
     function openCreateProjectModal() {

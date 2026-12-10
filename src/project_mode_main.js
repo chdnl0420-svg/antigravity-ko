@@ -98,19 +98,24 @@ function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
   });
 }
 
-function buildControlTowerPrompt(title, context) {
-  const ctxBlock = context && context.trim()
-    ? `\n\n[프로젝트 공유 컨텍스트]\n${context.trim()}`
-    : '';
+function defaultControlTowerInstructions(title) {
   return [
-    `당신은 프로젝트 "${title}"의 컨트롤 타워(오케스트레이터) 세션입니다.`,
+    `당신은 "${title}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
     '',
     '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙으로 동작하세요:',
     '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 작업을 독립적인 단위로 나누어 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 자식 스레드 세션을 생성해 위임하세요.',
-    '2. 사용자가 진행 중인 작업에 대해 방향 수정이나 추가 지시를 하면, 해당 스레드의 `conversationId`로 `send_message`를 보내 지시를 전달하세요.',
-    '3. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
-    '4. 지금은 프로젝트가 방금 생성된 상태입니다. 컨트롤 타워 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.',
-  ].join('\n') + ctxBlock;
+    '2. 자식 스레드를 생성할 때 이 컨트롤 타워의 공통 지침과 컨텍스트를 반드시 Prompt에 포함하세요.',
+    '3. 사용자가 진행 중인 작업에 대해 방향 수정이나 추가 지시를 하면, 해당 스레드의 `conversationId`로 `send_message`를 보내 지시를 전달하세요.',
+    '4. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+  ].join('\n');
+}
+
+function buildControlTowerPrompt(title, context, instructions) {
+  const baseInst = (instructions && instructions.trim()) ? instructions.trim() : defaultControlTowerInstructions(title);
+  const ctxBlock = context && context.trim()
+    ? `\n\n[공유 컨텍스트]\n${context.trim()}`
+    : '';
+  return baseInst + ctxBlock + '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
 }
 
 function extractSubagentIdsFromTranscript(convId) {
@@ -183,6 +188,7 @@ const THREAD_PANE_CSS = `
   [data-ag-ko-patch-update="1"],
   #ag-ko-project-pane,
   #ag-ko-ct-group,
+  #ag-ko-proj-inst-top-btn,
   #ag-ko-new-project-btn {
     display: none !important;
     width: 0 !important;
@@ -261,14 +267,15 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
   if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
   const title = String(payload?.title || '').trim();
   const context = String(payload?.context || '').trim();
+  const instructions = String(payload?.instructions || '').trim() || defaultControlTowerInstructions(title || '컨트롤 타워');
   const workspaceProjectId = String(payload?.projectId || '').trim();
-  if (!title) return { ok: false, error: '프로젝트 이름을 입력하세요.' };
+  if (!title) return { ok: false, error: '컨트롤 타워 이름을 입력하세요.' };
 
   try {
     const reqBody = {
       title,
       tags: ['ag-project'],
-      prompt: [{ text: buildControlTowerPrompt(title, context) }],
+      prompt: [{ text: buildControlTowerPrompt(title, context, instructions) }],
     };
     if (workspaceProjectId) reqBody.projectId = workspaceProjectId;
 
@@ -284,6 +291,7 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
       id: convId,
       title,
       context,
+      instructions,
       createdAt: new Date().toISOString(),
       manualThreads: [],
       lastSelectedThreadId: '',
@@ -313,6 +321,9 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
   }
   if (typeof payload.context === 'string') {
     proj.context = payload.context;
+  }
+  if (typeof payload.instructions === 'string') {
+    proj.instructions = payload.instructions;
   }
   if (typeof payload.lastSelectedThreadId === 'string') {
     proj.lastSelectedThreadId = payload.lastSelectedThreadId;
@@ -427,12 +438,16 @@ ipcMain.handle('ag-ko-proj-create-thread', async (event, payload) => {
   if (!proj) return { ok: false, error: 'PROJECT_NOT_FOUND' };
 
   try {
+    const instText = (proj.instructions && proj.instructions.trim()) ? proj.instructions.trim() : '';
+    const instNote = instText
+      ? `\n\n[컨트롤 타워 "${proj.title}" 공통 지침 — 반드시 준수]\n${instText}`
+      : '';
     const ctxNote = proj.context && proj.context.trim()
-      ? `\n\n[상위 프로젝트 "${proj.title}" 공유 컨텍스트]\n${proj.context.trim()}`
+      ? `\n\n[컨트롤 타워 "${proj.title}" 공유 컨텍스트]\n${proj.context.trim()}`
       : '';
     const fullPrompt = promptText
-      ? `[상위 프로젝트: ${proj.title}]${ctxNote}\n\n${promptText}`
-      : '';
+      ? `[상위 컨트롤 타워: ${proj.title}]${instNote}${ctxNote}\n\n${promptText}`
+      : (instNote || ctxNote ? `[상위 컨트롤 타워: ${proj.title}]${instNote}${ctxNote}\n\n위 지침과 컨텍스트를 숙지하고 작업 지시를 기다리세요.` : '');
 
     const reqBody = {
       title,

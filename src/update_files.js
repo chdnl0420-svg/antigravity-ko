@@ -12,7 +12,7 @@ const PATCH_FILES = [
   'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js',
   'src/turbo_approve.js', 'src/turbo_approve_main.js', 'src/prompt_prediction.js', 'src/prompt_prediction_main.js',
   'src/sidebar_tabs.js', 'src/sidebar_tabs_main.js', 'src/project_mode.js', 'src/project_mode_main.js',
-  'src/remote_project_mode.js', 'src/media_server_main.js', 'src/remote_media.js',
+  'src/remote_project_mode.js', 'src/media_server_main.js', 'src/media_server_worker.js', 'src/remote_media.js',
   'src/patch_self_update.js', 'src/patch_self_update_main.js', 'src/self_update_worker.ps1',
   'src/ko_main.js',
   'src/update_files.js', 'src/update_patch_main.js', 'src/update_patch_worker.ps1',

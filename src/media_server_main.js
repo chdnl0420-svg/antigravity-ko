@@ -21,9 +21,44 @@ function findMediaServerDir() {
     path.join(os.homedir(), 'AntiGravityApp', 'media-server'),
   ];
   for (const d of dirs) {
-    if (fs.existsSync(path.join(d, 'server.js'))) return d;
+    if (fs.existsSync(path.join(d, 'server.js')) || fs.existsSync(path.join(d, 'config.json'))) return d;
   }
-  return null;
+  try {
+    const fallback = path.join(app.getPath('userData'), 'ko-media-server');
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  } catch {
+    return null;
+  }
+}
+
+function syncBundledServerJs(mediaDir) {
+  try {
+    const bundledPath = path.join(__dirname, 'media_server_worker.js');
+    if (!fs.existsSync(bundledPath)) return false;
+    const bundledSrc = fs.readFileSync(bundledPath, 'utf8');
+    const targetPath = path.join(mediaDir, 'server.js');
+    if (fs.existsSync(targetPath)) {
+      const existingSrc = fs.readFileSync(targetPath, 'utf8');
+      if (existingSrc === bundledSrc) return false;
+    }
+    fs.mkdirSync(mediaDir, { recursive: true });
+    fs.writeFileSync(targetPath, bundledSrc, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function killProcessListeningOnPort(port) {
+  return new Promise(resolve => {
+    if (process.platform === 'win32') {
+      const cmd = `Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }`;
+      execFile('powershell.exe', ['-NoProfile', '-Command', cmd], { windowsHide: true, timeout: 5000 }, () => resolve());
+    } else {
+      execFile('sh', ['-c', `lsof -ti tcp:${Number(port)} | xargs -r kill -9`], { timeout: 5000 }, () => resolve());
+    }
+  });
 }
 
 function readGithubToken(mediaDir) {
@@ -62,6 +97,7 @@ async function checkHealth(baseUrl, timeoutMs = 3500) {
 
 async function ensureLocalServer(mediaDir) {
   const localUrl = `http://127.0.0.1:${MEDIA_PORT}`;
+  const updatedOnDisk = syncBundledServerJs(mediaDir);
   const serverJs = path.join(mediaDir, 'server.js');
   if (!fs.existsSync(serverJs)) return false;
 
@@ -69,13 +105,15 @@ async function ensureLocalServer(mediaDir) {
   const health = await fetchHealthJson(localUrl, 1500);
   if (health) {
     const hasProjects = Array.isArray(health.features) && health.features.includes('projects');
-    const upToDate = hasProjects && (!diskMtime || Number(health.mtimeMs || 0) >= diskMtime);
+    const upToDate = !updatedOnDisk && hasProjects && (!diskMtime || Number(health.mtimeMs || 0) >= diskMtime);
     if (upToDate) return true;
     // 구버전 detached media-server 프로세스가 살아있으면 종료 후 최신 server.js로 재기동
     if (Number(health.pid) > 0) {
       try { process.kill(Number(health.pid)); } catch {}
-      await new Promise(r => setTimeout(r, 500));
+    } else {
+      await killProcessListeningOnPort(MEDIA_PORT);
     }
+    await new Promise(r => setTimeout(r, 600));
   }
 
   try {

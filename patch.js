@@ -232,6 +232,7 @@ function apply() {
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));
   addFile('media_server_main.js', fs.readFileSync(path.join(HERE, 'src', 'media_server_main.js')));
+  addFile('media_server_worker.js', fs.readFileSync(path.join(HERE, 'src', 'media_server_worker.js')));
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase + '\n' +

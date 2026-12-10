@@ -7,8 +7,11 @@
     if (window.__agKoRemoteProjectModeInstalled) return;
     window.__agKoRemoteProjectModeInstalled = true;
 
-    const IS_EMBEDDED_THREAD = window.name === 'ag-ct-thread-embed' || /[?&]ag_ct_embed=1(?:&|$)/.test(location.search);
+    const EMBED_NAME_M = /^ag-ct-thread-embed(?::([a-f0-9-]{36}))?$/i.exec(String(window.name || ''));
+    const EMBED_HASH_M = /ag_ct_embed=([a-f0-9-]{36})/i.exec(String(location.hash || ''));
+    const IS_EMBEDDED_THREAD = Boolean(EMBED_NAME_M || EMBED_HASH_M) || /[?&]ag_ct_embed=1(?:&|$)/.test(location.search);
     if (IS_EMBEDDED_THREAD) {
+      const targetConvId = (EMBED_NAME_M && EMBED_NAME_M[1]) || (EMBED_HASH_M && EMBED_HASH_M[1]) || '';
       const injectEmbedClean = () => {
         if (document.getElementById('ag-rct-embed-clean')) return;
         const st = document.createElement('style');
@@ -24,6 +27,35 @@
       };
       if (document.head || document.documentElement) injectEmbedClean();
       else document.addEventListener('DOMContentLoaded', injectEmbedClean, { once: true });
+
+      if (targetConvId) {
+        let tries = 0;
+        let pushedOnce = false;
+        const navTimer = setInterval(() => {
+          tries++;
+          const view = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+          const curId = view ? (view.getAttribute('data-cascade-id') || '') : '';
+          if (curId && curId.toLowerCase() === targetConvId.toLowerCase()) {
+            clearInterval(navTimer);
+            return;
+          }
+          const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${targetConvId}"]`);
+          if (row) {
+            const clickable = row.querySelector('a, button, [role="button"]') || row;
+            try { clickable.click(); } catch {}
+            clearInterval(navTimer);
+            return;
+          }
+          if (!pushedOnce && tries >= 4) {
+            pushedOnce = true;
+            try {
+              history.pushState({}, '', `/c/${targetConvId}`);
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            } catch {}
+          }
+          if (tries >= 40) clearInterval(navTimer);
+        }, 200);
+      }
       return;
     }
 
@@ -308,19 +340,32 @@
 
     function buildThreadEmbedUrl(convId) {
       try {
-        const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"] a[href]`);
-        if (row && row.getAttribute('href')) {
-          const u = new URL(row.getAttribute('href'), location.href);
-          u.searchParams.set('ag_ct_embed', '1');
-          return u.toString();
+        const u = new URL(location.href);
+        if (/^\/c\/[a-f0-9-]{36}/i.test(u.pathname)) {
+          u.pathname = '/';
         }
-      } catch {}
-      try {
-        const u = new URL(`/c/${convId}`, location.origin);
-        u.searchParams.set('ag_ct_embed', '1');
+        u.searchParams.delete('ag_ct_embed');
+        u.hash = `ag_ct_embed=${encodeURIComponent(convId)}`;
         return u.toString();
       } catch {
-        return `/c/${convId}?ag_ct_embed=1`;
+        return `/#ag_ct_embed=${encodeURIComponent(convId)}`;
+      }
+    }
+
+    function isFrameErrorPage(fr) {
+      try {
+        const href = String(fr.contentWindow?.location?.href || '');
+        if (!href || href === 'about:blank' || href.startsWith('chrome-error://')) return true;
+        const doc = fr.contentDocument;
+        if (!doc) return true;
+        const title = String(doc.title || '');
+        const bodyTxt = String(doc.body?.textContent || '').trim();
+        if (/\b404\b|Error\s*404/i.test(title)) return true;
+        if (/That['’]s an error|was not found on this server/i.test(bodyTxt.slice(0, 600))) return true;
+        if (doc.body && doc.body.childElementCount === 0 && !bodyTxt) return true;
+        return false;
+      } catch {
+        return true;
       }
     }
 
@@ -529,35 +574,23 @@
               while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
               const fr = document.createElement('iframe');
               fr.className = 'ag-rct-frame';
-              fr.name = 'ag-ct-thread-embed';
+              fr.name = `ag-ct-thread-embed:${cur.id}`;
               fr.setAttribute('data-ag-ko-skip', '1');
               const targetConvId = cur.id;
-              fr.addEventListener('error', () => {
-                if (selectedThreadId === targetConvId) {
+              const triggerFallback = () => {
+                if (selectedThreadId === targetConvId && fr === threadFrameEl) {
                   threadFrameFallback = true;
                   threadFrameEl = null;
                   threadFrameConvId = '';
                   renderPane();
                 }
-              });
+              };
+              fr.addEventListener('error', triggerFallback);
               fr.addEventListener('load', () => {
+                if (isFrameErrorPage(fr)) { triggerFallback(); return; }
                 setTimeout(() => {
                   if (selectedThreadId !== targetConvId || fr !== threadFrameEl) return;
-                  try {
-                    const href = String(fr.contentWindow?.location?.href || '');
-                    const docBody = fr.contentDocument?.body;
-                    if (!href || href === 'about:blank' || href.startsWith('chrome-error://') || (docBody && docBody.childElementCount === 0 && !docBody.textContent.trim())) {
-                      threadFrameFallback = true;
-                      threadFrameEl = null;
-                      threadFrameConvId = '';
-                      renderPane();
-                    }
-                  } catch {
-                    threadFrameFallback = true;
-                    threadFrameEl = null;
-                    threadFrameConvId = '';
-                    renderPane();
-                  }
+                  if (isFrameErrorPage(fr)) triggerFallback();
                 }, 700);
               });
               fr.src = buildThreadEmbedUrl(cur.id);

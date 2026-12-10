@@ -464,10 +464,46 @@
       return null;
     }
 
+    function clearUnmatchedSidebar() {
+      projectsMap = {};
+      childIdsSet = new Set();
+      activeProjectId = '';
+      lastGroupSig = '';
+      const g = document.getElementById('ag-rct-group');
+      if (g) g.remove();
+      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"].ag-rct-hidden');
+      for (let i = 0; i < rows.length; i++) rows[i].classList.remove('ag-rct-hidden');
+      renderPane();
+    }
+
+    function hasForeignProjectsMismatch() {
+      const projIds = Object.keys(projectsMap || {});
+      if (!projIds.length) return false;
+      const curCid = getCurrentConvId();
+      if (curCid && (projectsMap[curCid] || childIdsSet.has(curCid))) return false;
+      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+      if (rows.length < 3) return false;
+      for (let i = 0; i < rows.length; i++) {
+        const cid = rows[i].getAttribute('data-cascade-id') || '';
+        if (cid && (projectsMap[cid] || childIdsSet.has(cid))) return false;
+      }
+      return true;
+    }
+
     function styleSidebar() {
-      if (!getMediaCfg()) return;
+      if (!getMediaCfg()) {
+        if (document.getElementById('ag-rct-group')) clearUnmatchedSidebar();
+        return;
+      }
       injectStyles();
       hideControlTowerSystemBubbles();
+      if (hasForeignProjectsMismatch()) {
+        const g = document.getElementById('ag-rct-group');
+        if (g) g.remove();
+        const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"].ag-rct-hidden');
+        for (let i = 0; i < rows.length; i++) rows[i].classList.remove('ag-rct-hidden');
+        return;
+      }
       const sidebar = findSidebarContainer();
       if (sidebar) {
         let group = document.getElementById('ag-rct-group');
@@ -546,9 +582,26 @@
       }
     }
 
+    let lastResolvedUrl = '';
     async function refreshProjects() {
+      const cfg = getMediaCfg();
+      const nextUrl = cfg?.url || '';
+      if (!nextUrl) {
+        if (lastResolvedUrl || Object.keys(projectsMap).length || document.getElementById('ag-rct-group')) {
+          clearUnmatchedSidebar();
+        }
+        lastResolvedUrl = '';
+        return;
+      }
+      if (nextUrl !== lastResolvedUrl) {
+        clearUnmatchedSidebar();
+      }
+      lastResolvedUrl = nextUrl;
       const res = await apiCall('/api/projects', 'GET');
-      if (!res) return;
+      if (!res) {
+        clearUnmatchedSidebar();
+        return;
+      }
       projectsMap = res.projects || {};
       childIdsSet = new Set(res.childIds || []);
       styleSidebar();

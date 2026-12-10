@@ -44,22 +44,39 @@ function readGithubToken(mediaDir) {
   return '';
 }
 
-async function checkHealth(baseUrl, timeoutMs = 3500) {
+async function fetchHealthJson(baseUrl, timeoutMs = 3500) {
   try {
     const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/health`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return res.ok;
+    if (!res.ok) return null;
+    try { return await res.json(); } catch { return { ok: true }; }
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function checkHealth(baseUrl, timeoutMs = 3500) {
+  return Boolean(await fetchHealthJson(baseUrl, timeoutMs));
 }
 
 async function ensureLocalServer(mediaDir) {
   const localUrl = `http://127.0.0.1:${MEDIA_PORT}`;
-  if (await checkHealth(localUrl, 1500)) return true;
   const serverJs = path.join(mediaDir, 'server.js');
   if (!fs.existsSync(serverJs)) return false;
+
+  const diskMtime = (() => { try { return Math.floor(fs.statSync(serverJs).mtimeMs); } catch { return 0; } })();
+  const health = await fetchHealthJson(localUrl, 1500);
+  if (health) {
+    const hasProjects = Array.isArray(health.features) && health.features.includes('projects');
+    const upToDate = hasProjects && (!diskMtime || Number(health.mtimeMs || 0) >= diskMtime);
+    if (upToDate) return true;
+    // 구버전 detached media-server 프로세스가 살아있으면 종료 후 최신 server.js로 재기동
+    if (Number(health.pid) > 0) {
+      try { process.kill(Number(health.pid)); } catch {}
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
 
   try {
     const child = spawn('node', [serverJs], {

@@ -37,22 +37,42 @@
       }
     }
 
-    function detectSelectedHostLabel() {
-      try {
-        const saved = (localStorage.getItem('ag_ko_last_remote_instance') || localStorage.getItem('ag_mobile_last_remote_instance') || '').trim();
-        if (saved) return saved;
-      } catch {}
+    const NON_HOST_BTN_RE = /^(?:원격 대화|Remote Conversations|플러그인|Plugins|새 대화|New Chat|대화|Chats?|설정|Settings|열기|닫기|메뉴|Menu|Inbox|컨트롤 타워|새로 만들기|\+\s*새로 만들기|＋\s*새로 만들기)$/i;
+    let syncedTopHostLabel = '';
+
+    function detectSelectedHostLabel(hosts) {
+      // 서브프레임(iframe)에서는 내부 버튼을 PC 이름으로 오인하지 않도록 최상위 프레임 동기화 값만 사용
+      if (window !== window.top) return syncedTopHostLabel || '';
+      const hostMap = (hosts && typeof hosts === 'object') ? hosts : (cachedCfg?.hosts || {});
+      const hasHosts = Object.keys(hostMap).length > 0;
       try {
         const btns = document.querySelectorAll('button, [role="button"]');
+        // 1) 등록된 hosts 맵의 이름/별칭과 일치하는 상·하단 PC 선택 버튼 최우선 매칭
+        if (hasHosts) {
+          for (let i = 0; i < btns.length; i++) {
+            const b = btns[i];
+            const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').trim();
+            if (!t || t.length > 60 || NON_HOST_BTN_RE.test(t)) continue;
+            const r = b.getBoundingClientRect();
+            if ((r.bottom > window.innerHeight - 96 && r.left < 340) || (r.top < 88 && r.left < 280)) {
+              if (matchHostInMap(hostMap, t)) return t;
+            }
+          }
+        }
+        // 2) 미등록 PC 이름 패턴 휴리스틱
         for (let i = 0; i < btns.length; i++) {
           const b = btns[i];
           const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').trim();
-          if (!t || t.length > 60) continue;
+          if (!t || t.length > 50 || NON_HOST_BTN_RE.test(t)) continue;
           const r = b.getBoundingClientRect();
-          if ((r.bottom > window.innerHeight - 90 && r.left < 320) || (r.top < 72 && r.left < 240)) {
-            if (b.querySelector('svg, [class*="green"], [class*="emerald"]') || /book-|desktop|pc|회사|집/i.test(t)) return t;
+          if ((r.bottom > window.innerHeight - 90 && r.left < 320) || (r.top < 72 && r.left > 24 && r.left < 240)) {
+            if (/book-|desktop|laptop|workstation|pc|회사|집/i.test(t)) return t;
           }
         }
+      } catch {}
+      try {
+        const saved = (localStorage.getItem('ag_ko_last_remote_instance') || localStorage.getItem('ag_mobile_last_remote_instance') || '').trim();
+        if (saved) return saved;
       } catch {}
       return '';
     }
@@ -85,7 +105,7 @@
       const cfg = normalizeCfg(baseCfg);
       if (!cfg) return null;
       const entries = Object.values(cfg.hosts || {}).filter(h => h && h.url);
-      const label = detectSelectedHostLabel();
+      const label = detectSelectedHostLabel(cfg.hosts);
       if (entries.length && label) {
         const matched = matchHostInMap(cfg.hosts, label);
         if (matched && matched.url) {
@@ -148,6 +168,11 @@
             }
           }).catch(() => {});
         }
+      } else if (ev.data.type === 'AG_KO_REMOTE_HOST_REQ' && window === window.top && ev.source) {
+        const label = detectSelectedHostLabel(cachedCfg?.hosts);
+        try { ev.source.postMessage({ type: 'AG_KO_REMOTE_HOST_CHANGED', name: label }, '*'); } catch {}
+      } else if (ev.data.type === 'AG_KO_REMOTE_HOST_CHANGED' && window !== window.top) {
+        syncedTopHostLabel = String(ev.data.name || '').trim();
       } else if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
         const norm = normalizeCfg(ev.data.cfg);
         if (norm) {
@@ -156,11 +181,27 @@
         }
       }
     });
+    if (window === window.top && isRemoteWeb) {
+      let lastTopHost = '';
+      setInterval(() => {
+        if (document.visibilityState !== 'visible') return;
+        const cur = detectSelectedHostLabel(cachedCfg?.hosts);
+        if (cur !== lastTopHost) {
+          lastTopHost = cur;
+          const msg = { type: 'AG_KO_REMOTE_HOST_CHANGED', name: cur };
+          try { window.postMessage(msg, '*'); } catch {}
+          try { document.querySelectorAll('iframe').forEach(f => { try { f.contentWindow.postMessage(msg, '*'); } catch {} }); } catch {}
+        }
+      }, 1500);
+    }
     if (window !== window.top) {
-      const reqCfg = () => { try { window.top.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG_REQ' }, '*'); } catch {} };
+      const reqCfg = () => {
+        try { window.top.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG_REQ' }, '*'); } catch {}
+        try { window.top.postMessage({ type: 'AG_KO_REMOTE_HOST_REQ' }, '*'); } catch {}
+      };
       reqCfg();
-      setTimeout(() => { if (!getMediaConfig()) reqCfg(); }, 800);
-      setTimeout(() => { if (!getMediaConfig()) reqCfg(); }, 2500);
+      setTimeout(() => { if (!getMediaConfig() || !syncedTopHostLabel) reqCfg(); }, 800);
+      setTimeout(() => { if (!getMediaConfig() || !syncedTopHostLabel) reqCfg(); }, 2500);
     }
 
     function buildStreamUrl(pathOrName, isFilenameOnly) {

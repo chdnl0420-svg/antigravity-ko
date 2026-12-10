@@ -65,6 +65,8 @@
         cachedCfg = ev.data.cfg;
         try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
         void refreshProjects();
+      } else if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_HOST_CHANGED') {
+        void refreshProjects();
       }
     });
 
@@ -171,6 +173,7 @@
         }
         .ag-rct-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
         .ag-rct-hidden { display: none !important; }
         .ag-ct-hidden-sysmsg { display: none !important; }
 
@@ -529,19 +532,26 @@
         const items = Object.values(projectsMap || {}).sort((a, b) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
         const sig = `${activeProjectId}|` + items.map(p => `${p.id}:${p.title}`).join('|');
         const ls = group.querySelector('.ag-rct-list');
-        if (recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0 && items.length > 0)) {
+        if (recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0)) {
           lastGroupSig = sig;
           if (ls) {
             while (ls.firstChild) ls.removeChild(ls.firstChild);
-            for (const proj of items) {
-              const btn = document.createElement('button');
-              btn.type = 'button';
-              btn.className = 'ag-rct-item' + (proj.id === activeProjectId ? ' active' : '');
-              const d = document.createElement('span'); d.className = 'ag-rct-dot';
-              const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title || '컨트롤 타워';
-              btn.append(d, n);
-              btn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openRemoteConv(proj.id); setTimeout(() => checkActive(false), 120); });
-              ls.appendChild(btn);
+            if (!items.length) {
+              const empty = document.createElement('div');
+              empty.className = 'ag-rct-empty';
+              empty.textContent = '생성된 컨트롤 타워가 없습니다';
+              ls.appendChild(empty);
+            } else {
+              for (const proj of items) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'ag-rct-item' + (proj.id === activeProjectId ? ' active' : '');
+                const d = document.createElement('span'); d.className = 'ag-rct-dot';
+                const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title || '컨트롤 타워';
+                btn.append(d, n);
+                btn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openRemoteConv(proj.id); setTimeout(() => checkActive(false), 120); });
+                ls.appendChild(btn);
+              }
             }
           }
         }

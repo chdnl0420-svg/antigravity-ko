@@ -391,6 +391,36 @@
         .ag-proj-dropdown-item:hover { background: rgba(255, 255, 255, 0.07) !important; }
         .ag-proj-dropdown-item.selected { background: rgba(99, 102, 241, 0.22) !important; color: #e0e7ff !important; font-weight: 600 !important; }
         .ag-proj-dropdown-status { font-size: 10.5px !important; color: #94a3b8 !important; flex-shrink: 0 !important; }
+        .ag-steps-mini-badge { font-size: 10px !important; font-weight: 600 !important; padding: 1px 5px !important; border-radius: 999px !important; background: rgba(99, 102, 241, 0.22) !important; color: #c7d2fe !important; font-variant-numeric: tabular-nums !important; flex-shrink: 0 !important; }
+        @keyframes ag-steps-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .ag-steps-card { display: none !important; flex-direction: column !important; gap: 6px !important; padding: 8px 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: rgba(15, 23, 42, 0.62) !important; flex-shrink: 0 !important; box-sizing: border-box !important; }
+        .ag-steps-card.visible { display: flex !important; }
+        .ag-steps-hdr { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 6px !important; cursor: pointer !important; user-select: none !important; }
+        .ag-steps-hdr-left { display: inline-flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; font-weight: 700 !important; color: #cbd5e1 !important; }
+        .ag-steps-badge { font-size: 10.5px !important; font-weight: 600 !important; padding: 1px 6px !important; border-radius: 999px !important; background: rgba(99, 102, 241, 0.24) !important; color: #c7d2fe !important; font-variant-numeric: tabular-nums !important; }
+        .ag-steps-toggle { font-size: 11px !important; color: #94a3b8 !important; }
+        .ag-steps-list { display: flex !important; flex-direction: column !important; gap: 4px !important; max-height: 175px !important; overflow-y: auto !important; }
+        .ag-steps-row { display: flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; line-height: 1.35 !important; color: #e2e8f0 !important; }
+        .ag-steps-row.done { color: #64748b !important; }
+        .ag-steps-row.done .ag-steps-txt { text-decoration: line-through !important; }
+        .ag-steps-row.in_progress { color: #f8fafc !important; font-weight: 600 !important; }
+        .ag-steps-row.failed { color: #fca5a5 !important; }
+        .ag-steps-row.skipped { color: #64748b !important; }
+        .ag-steps-ico { width: 14px !important; height: 14px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; flex-shrink: 0 !important; font-size: 11px !important; }
+        .ag-steps-ico.done { color: #4ade80 !important; }
+        .ag-steps-ico.pending { color: #64748b !important; }
+        .ag-steps-ico.failed { color: #f87171 !important; }
+        .ag-steps-ico.skipped { color: #64748b !important; }
+        .ag-steps-spinner { width: 11px !important; height: 11px !important; border-radius: 50% !important; border: 2px solid rgba(96, 165, 250, 0.28) !important; border-top-color: #60a5fa !important; animation: ag-steps-spin 0.9s linear infinite !important; box-sizing: border-box !important; flex-shrink: 0 !important; }
+        .ag-steps-num { font-size: 10.5px !important; color: #64748b !important; font-variant-numeric: tabular-nums !important; flex-shrink: 0 !important; }
+        .ag-steps-txt { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        .ag-steps-tag { font-size: 10px !important; padding: 1px 5px !important; border-radius: 4px !important; flex-shrink: 0 !important; }
+        .ag-steps-tag.in_progress { background: rgba(59, 130, 246, 0.22) !important; color: #93c5fd !important; }
+        .ag-steps-tag.pending { background: rgba(148, 163, 184, 0.14) !important; color: #94a3b8 !important; }
+        .ag-steps-tag.failed { background: rgba(239, 68, 68, 0.2) !important; color: #fca5a5 !important; }
+        .ag-steps-tag.skipped { background: rgba(148, 163, 184, 0.12) !important; color: #64748b !important; }
+        .ag-steps-more { align-self: flex-start !important; background: transparent !important; border: none !important; color: #818cf8 !important; font-size: 11px !important; font-weight: 600 !important; padding: 2px 0 !important; cursor: pointer !important; }
+        .ag-steps-focus { font-size: 11.5px !important; color: #cbd5e1 !important; display: flex !important; align-items: center !important; gap: 6px !important; }
 
         /* 패널 본문 */
         .ag-proj-pane-body {
@@ -657,10 +687,13 @@
       dropdownEl.style.display = 'none';
       threadBarEl.append(threadSelectBtn, dropdownEl);
 
+      stepsCardEl = document.createElement('div');
+      stepsCardEl.className = 'ag-steps-card';
+
       bodyEl = document.createElement('div');
       bodyEl.className = 'ag-proj-pane-body';
 
-      paneEl.append(resizeHandle, tabsBar, threadBarEl, bodyEl);
+      paneEl.append(resizeHandle, tabsBar, threadBarEl, stepsCardEl, bodyEl);
       document.body.appendChild(paneEl);
 
       expandBtnEl = document.createElement('button');
@@ -704,10 +737,19 @@
         const lbl = document.createElement('span');
         lbl.className = 'ag-proj-thread-title';
         lbl.textContent = th.title || '스레드';
+        if (Array.isArray(th.steps) && th.steps.length > 0) {
+          const doneCnt = th.steps.filter(s => s.status === 'done' || s.status === 'completed').length;
+          const b = document.createElement('span');
+          b.className = 'ag-steps-mini-badge';
+          b.textContent = `${doneCnt}/${th.steps.length}`;
+          item.append(dot, lbl, b);
+        } else {
+          item.append(dot, lbl);
+        }
         const st = document.createElement('span');
         st.className = 'ag-proj-dropdown-status';
         st.textContent = th.runState === 'RUN_STATE_RUNNING' ? '작업 중' : '대기';
-        item.append(dot, lbl, st);
+        item.appendChild(st);
         item.addEventListener('click', ev => {
           ev.stopPropagation();
           selectedThreadId = th.id;
@@ -748,6 +790,113 @@
         conversationId: selectedThreadId,
         bounds: { x: r.left, y: r.top, width: r.width, height: r.height },
       }).catch(() => {});
+    }
+
+    let stepsCardEl = null;
+    let stepsCollapsed = false;
+    let stepsShowAll = false;
+
+    function renderStepsCard(cur) {
+      if (!stepsCardEl) return;
+      while (stepsCardEl.firstChild) stepsCardEl.removeChild(stepsCardEl.firstChild);
+      const steps = Array.isArray(cur?.steps) ? cur.steps : [];
+      const focus = String(cur?.focus || '').trim();
+      if (activeTab !== 'threads' || !cur || (!steps.length && !focus)) {
+        stepsCardEl.classList.remove('visible');
+        return;
+      }
+      stepsCardEl.classList.add('visible');
+
+      if (!steps.length && focus) {
+        const fRow = document.createElement('div');
+        fRow.className = 'ag-steps-focus';
+        const sp = document.createElement('span');
+        sp.className = 'ag-steps-spinner';
+        const ft = document.createElement('span');
+        ft.className = 'ag-steps-txt';
+        ft.textContent = `현재 작업: ${focus}`;
+        ft.title = focus;
+        fRow.append(sp, ft);
+        stepsCardEl.appendChild(fRow);
+        return;
+      }
+
+      const doneCnt = steps.filter(s => s.status === 'done' || s.status === 'completed').length;
+      const hdr = document.createElement('div');
+      hdr.className = 'ag-steps-hdr';
+      const left = document.createElement('span');
+      left.className = 'ag-steps-hdr-left';
+      const ttl = document.createElement('span');
+      ttl.textContent = '작업 목록';
+      const badge = document.createElement('span');
+      badge.className = 'ag-steps-badge';
+      badge.textContent = `${doneCnt}/${steps.length}`;
+      left.append(ttl, badge);
+      const tog = document.createElement('span');
+      tog.className = 'ag-steps-toggle';
+      tog.textContent = stepsCollapsed ? '▸ 펼치기' : '▾ 접기';
+      hdr.append(left, tog);
+      hdr.addEventListener('click', () => {
+        stepsCollapsed = !stepsCollapsed;
+        renderStepsCard(cur);
+        syncThreadView();
+      });
+      stepsCardEl.appendChild(hdr);
+
+      if (stepsCollapsed) return;
+
+      const list = document.createElement('div');
+      list.className = 'ag-steps-list';
+      const limit = stepsShowAll ? steps.length : Math.min(5, steps.length);
+      for (let i = 0; i < limit; i++) {
+        const s = steps[i];
+        const st = (s.status === 'completed') ? 'done' : (s.status || 'pending');
+        const row = document.createElement('div');
+        row.className = 'ag-steps-row ' + st;
+        const ico = document.createElement('span');
+        ico.className = 'ag-steps-ico ' + st;
+        if (st === 'done') ico.textContent = '✓';
+        else if (st === 'in_progress') {
+          const sp = document.createElement('span');
+          sp.className = 'ag-steps-spinner';
+          ico.appendChild(sp);
+        } else if (st === 'failed') ico.textContent = '✕';
+        else if (st === 'skipped') ico.textContent = '−';
+        else ico.textContent = '○';
+
+        const num = document.createElement('span');
+        num.className = 'ag-steps-num';
+        num.textContent = `${i + 1}.`;
+
+        const txt = document.createElement('span');
+        txt.className = 'ag-steps-txt';
+        txt.textContent = s.title;
+        txt.title = s.title;
+
+        row.append(ico, num, txt);
+        if (st === 'in_progress' || st === 'pending' || st === 'failed' || st === 'skipped') {
+          const tag = document.createElement('span');
+          tag.className = 'ag-steps-tag ' + st;
+          tag.textContent = st === 'in_progress' ? '진행 중' : (st === 'pending' ? '예정' : (st === 'failed' ? '실패' : '건너뜀'));
+          row.appendChild(tag);
+        }
+        list.appendChild(row);
+      }
+      stepsCardEl.appendChild(list);
+
+      if (steps.length > 5) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'ag-steps-more';
+        more.textContent = stepsShowAll ? '접기' : `${steps.length - 5}개 더 보기`;
+        more.addEventListener('click', ev => {
+          ev.stopPropagation();
+          stepsShowAll = !stepsShowAll;
+          renderStepsCard(cur);
+          syncThreadView();
+        });
+        stepsCardEl.appendChild(more);
+      }
     }
 
     function renderPane() {
@@ -798,8 +947,10 @@
           empty.style.whiteSpace = 'pre-line';
           bodyEl.appendChild(empty);
         }
+        renderStepsCard(cur);
         renderDropdown();
       } else if (activeTab === 'context') {
+        renderStepsCard(null);
         threadBarEl.style.setProperty('display', 'none', 'important');
         const proj = projectsMap[activeProjectId];
         const wrap = document.createElement('div');
@@ -850,6 +1001,7 @@
         wrap.append(lbl1, titleIn, lbl2, ctxArea, row);
         bodyEl.appendChild(wrap);
       } else if (activeTab === 'new-thread') {
+        renderStepsCard(null);
         threadBarEl.style.setProperty('display', 'none', 'important');
         const wrap = document.createElement('div');
         wrap.className = 'ag-proj-context-wrap';

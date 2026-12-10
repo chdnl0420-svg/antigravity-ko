@@ -176,6 +176,36 @@
         .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
         .ag-rct-hidden { display: none !important; }
         .ag-ct-hidden-sysmsg { display: none !important; }
+        .ag-rsteps-mini-badge { font-size: 10px !important; font-weight: 600 !important; padding: 1px 5px !important; border-radius: 999px !important; background: rgba(99, 102, 241, 0.22) !important; color: #c7d2fe !important; font-variant-numeric: tabular-nums !important; flex-shrink: 0 !important; }
+        @keyframes ag-rsteps-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .ag-rsteps-card { display: none !important; flex-direction: column !important; gap: 6px !important; padding: 8px 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: rgba(15, 23, 42, 0.62) !important; flex-shrink: 0 !important; box-sizing: border-box !important; }
+        .ag-rsteps-card.visible { display: flex !important; }
+        .ag-rsteps-hdr { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 6px !important; cursor: pointer !important; user-select: none !important; }
+        .ag-rsteps-hdr-left { display: inline-flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; font-weight: 700 !important; color: #cbd5e1 !important; }
+        .ag-rsteps-badge { font-size: 10.5px !important; font-weight: 600 !important; padding: 1px 6px !important; border-radius: 999px !important; background: rgba(99, 102, 241, 0.24) !important; color: #c7d2fe !important; font-variant-numeric: tabular-nums !important; }
+        .ag-rsteps-toggle { font-size: 11px !important; color: #94a3b8 !important; }
+        .ag-rsteps-list { display: flex !important; flex-direction: column !important; gap: 4px !important; max-height: 170px !important; overflow-y: auto !important; }
+        .ag-rsteps-row { display: flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; line-height: 1.35 !important; color: #e2e8f0 !important; }
+        .ag-rsteps-row.done { color: #64748b !important; }
+        .ag-rsteps-row.done .ag-rsteps-txt { text-decoration: line-through !important; }
+        .ag-rsteps-row.in_progress { color: #f8fafc !important; font-weight: 600 !important; }
+        .ag-rsteps-row.failed { color: #fca5a5 !important; }
+        .ag-rsteps-row.skipped { color: #64748b !important; }
+        .ag-rsteps-ico { width: 14px !important; height: 14px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; flex-shrink: 0 !important; font-size: 11px !important; }
+        .ag-rsteps-ico.done { color: #4ade80 !important; }
+        .ag-rsteps-ico.pending { color: #64748b !important; }
+        .ag-rsteps-ico.failed { color: #f87171 !important; }
+        .ag-rsteps-ico.skipped { color: #64748b !important; }
+        .ag-rsteps-spinner { width: 11px !important; height: 11px !important; border-radius: 50% !important; border: 2px solid rgba(96, 165, 250, 0.28) !important; border-top-color: #60a5fa !important; animation: ag-rsteps-spin 0.9s linear infinite !important; box-sizing: border-box !important; flex-shrink: 0 !important; }
+        .ag-rsteps-num { font-size: 10.5px !important; color: #64748b !important; font-variant-numeric: tabular-nums !important; flex-shrink: 0 !important; }
+        .ag-rsteps-txt { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        .ag-rsteps-tag { font-size: 10px !important; padding: 1px 5px !important; border-radius: 4px !important; flex-shrink: 0 !important; }
+        .ag-rsteps-tag.in_progress { background: rgba(59, 130, 246, 0.22) !important; color: #93c5fd !important; }
+        .ag-rsteps-tag.pending { background: rgba(148, 163, 184, 0.14) !important; color: #94a3b8 !important; }
+        .ag-rsteps-tag.failed { background: rgba(239, 68, 68, 0.2) !important; color: #fca5a5 !important; }
+        .ag-rsteps-tag.skipped { background: rgba(148, 163, 184, 0.12) !important; color: #64748b !important; }
+        .ag-rsteps-more { align-self: flex-start !important; background: transparent !important; border: none !important; color: #818cf8 !important; font-size: 11px !important; font-weight: 600 !important; padding: 2px 0 !important; cursor: pointer !important; }
+        .ag-rsteps-focus { font-size: 11.5px !important; color: #cbd5e1 !important; display: flex !important; align-items: center !important; gap: 6px !important; }
 
         #ag-rct-pane {
           position: fixed !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: ${PANE_W}px !important; z-index: 9500 !important;
@@ -258,8 +288,9 @@
       ddEl = document.createElement('div'); ddEl.className = 'ag-rct-dd'; ddEl.style.display = 'none';
       tbarEl.append(selBtn, openBtn, ddEl);
 
+      stepsCardEl = document.createElement('div'); stepsCardEl.className = 'ag-rsteps-card';
       bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
-      paneEl.append(tabs, tbarEl, bodyEl);
+      paneEl.append(tabs, tbarEl, stepsCardEl, bodyEl);
       document.body.appendChild(paneEl);
 
       expandEl = document.createElement('button');
@@ -279,17 +310,95 @@
         it.className = 'ag-rct-dd-item' + (th.id === selectedThreadId ? ' selected' : '');
         const d = document.createElement('span'); d.className = 'ag-rct-dot ' + (th.runState === 'RUN_STATE_RUNNING' ? 'running' : 'idle');
         const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = th.title || '스레드';
+        if (Array.isArray(th.steps) && th.steps.length > 0) {
+          const doneCnt = th.steps.filter(x => x.status === 'done' || x.status === 'completed').length;
+          const b = document.createElement('span'); b.className = 'ag-rsteps-mini-badge'; b.textContent = `${doneCnt}/${th.steps.length}`;
+          it.append(d, n, b);
+        } else {
+          it.append(d, n);
+        }
         const s = document.createElement('span'); s.style.cssText = 'font-size:10.5px;color:#94a3b8;'; s.textContent = th.runState === 'RUN_STATE_RUNNING' ? '작업 중' : '대기';
-        it.append(d, n, s);
+        it.appendChild(s);
         it.addEventListener('click', ev => {
           ev.stopPropagation();
           selectedThreadId = th.id;
+          transcriptSteps = []; transcriptFocus = '';
           dropdownOpen = false;
           void apiCall('/api/projects/update', 'POST', { id: activeProjectId, lastSelectedThreadId: selectedThreadId });
           void loadSelectedTranscript();
           renderPane();
         });
         ddEl.appendChild(it);
+      }
+    }
+
+    let stepsCardEl = null;
+    let stepsCollapsed = false;
+    let stepsShowAll = false;
+    let transcriptSteps = [];
+    let transcriptFocus = '';
+
+    function renderStepsCard(cur) {
+      if (!stepsCardEl) return;
+      while (stepsCardEl.firstChild) stepsCardEl.removeChild(stepsCardEl.firstChild);
+      const steps = (Array.isArray(transcriptSteps) && transcriptSteps.length) ? transcriptSteps : (Array.isArray(cur?.steps) ? cur.steps : []);
+      const focus = String(transcriptFocus || cur?.focus || '').trim();
+      if (activeTab !== 'threads' || !cur || (!steps.length && !focus)) {
+        stepsCardEl.classList.remove('visible');
+        return;
+      }
+      stepsCardEl.classList.add('visible');
+
+      if (!steps.length && focus) {
+        const fRow = document.createElement('div'); fRow.className = 'ag-rsteps-focus';
+        const sp = document.createElement('span'); sp.className = 'ag-rsteps-spinner';
+        const ft = document.createElement('span'); ft.className = 'ag-rsteps-txt'; ft.textContent = `현재 작업: ${focus}`; ft.title = focus;
+        fRow.append(sp, ft);
+        stepsCardEl.appendChild(fRow);
+        return;
+      }
+
+      const doneCnt = steps.filter(s => s.status === 'done' || s.status === 'completed').length;
+      const hdr = document.createElement('div'); hdr.className = 'ag-rsteps-hdr';
+      const left = document.createElement('span'); left.className = 'ag-rsteps-hdr-left';
+      const ttl = document.createElement('span'); ttl.textContent = '작업 목록';
+      const badge = document.createElement('span'); badge.className = 'ag-rsteps-badge'; badge.textContent = `${doneCnt}/${steps.length}`;
+      left.append(ttl, badge);
+      const tog = document.createElement('span'); tog.className = 'ag-rsteps-toggle'; tog.textContent = stepsCollapsed ? '▸ 펼치기' : '▾ 접기';
+      hdr.append(left, tog);
+      hdr.addEventListener('click', () => { stepsCollapsed = !stepsCollapsed; renderStepsCard(cur); });
+      stepsCardEl.appendChild(hdr);
+      if (stepsCollapsed) return;
+
+      const list = document.createElement('div'); list.className = 'ag-rsteps-list';
+      const limit = stepsShowAll ? steps.length : Math.min(5, steps.length);
+      for (let i = 0; i < limit; i++) {
+        const s = steps[i];
+        const st = (s.status === 'completed') ? 'done' : (s.status || 'pending');
+        const row = document.createElement('div'); row.className = 'ag-rsteps-row ' + st;
+        const ico = document.createElement('span'); ico.className = 'ag-rsteps-ico ' + st;
+        if (st === 'done') ico.textContent = '✓';
+        else if (st === 'in_progress') { const sp = document.createElement('span'); sp.className = 'ag-rsteps-spinner'; ico.appendChild(sp); }
+        else if (st === 'failed') ico.textContent = '✕';
+        else if (st === 'skipped') ico.textContent = '−';
+        else ico.textContent = '○';
+        const num = document.createElement('span'); num.className = 'ag-rsteps-num'; num.textContent = `${i + 1}.`;
+        const txt = document.createElement('span'); txt.className = 'ag-rsteps-txt'; txt.textContent = s.title; txt.title = s.title;
+        row.append(ico, num, txt);
+        if (st === 'in_progress' || st === 'pending' || st === 'failed' || st === 'skipped') {
+          const tag = document.createElement('span'); tag.className = 'ag-rsteps-tag ' + st;
+          tag.textContent = st === 'in_progress' ? '진행 중' : (st === 'pending' ? '예정' : (st === 'failed' ? '실패' : '건너뜀'));
+          row.appendChild(tag);
+        }
+        list.appendChild(row);
+      }
+      stepsCardEl.appendChild(list);
+
+      if (steps.length > 5) {
+        const more = document.createElement('button'); more.type = 'button'; more.className = 'ag-rsteps-more';
+        more.textContent = stepsShowAll ? '접기' : `${steps.length - 5}개 더 보기`;
+        more.addEventListener('click', ev => { ev.stopPropagation(); stepsShowAll = !stepsShowAll; renderStepsCard(cur); });
+        stepsCardEl.appendChild(more);
       }
     }
 
@@ -349,8 +458,10 @@
           emp.textContent = '가운데 컨트롤 타워에 작업을 지시하거나\n상단 + 버튼으로 스레드를 시작하세요.';
           bodyEl.appendChild(emp);
         }
+        renderStepsCard(cur);
         renderDropdown();
       } else if (activeTab === 'context') {
+        renderStepsCard(null);
         tbarEl.style.setProperty('display', 'none', 'important');
         const proj = projectsMap[activeProjectId];
         const l1 = document.createElement('div'); l1.style.cssText = 'font-size:11.5px;color:#94a3b8;font-weight:600;'; l1.textContent = '컨트롤 타워 이름';
@@ -374,6 +485,7 @@
         row.append(msg, sb);
         bodyEl.append(l1, tIn, l2, cTa, row);
       } else if (activeTab === 'new-thread') {
+        renderStepsCard(null);
         tbarEl.style.setProperty('display', 'none', 'important');
         const l1 = document.createElement('div'); l1.style.cssText = 'font-size:11.5px;color:#94a3b8;font-weight:600;'; l1.textContent = '새 스레드 이름';
         const tIn = document.createElement('input'); tIn.className = 'ag-rct-input'; tIn.placeholder = '예: UI 수정, 버그 해결';
@@ -566,10 +678,12 @@
 
     async function loadSelectedTranscript() {
       const tid = selectedThreadId;
-      if (!tid) { transcriptMsgs = []; return; }
+      if (!tid) { transcriptMsgs = []; transcriptSteps = []; transcriptFocus = ''; return; }
       const res = await apiCall(`/api/projects/transcript?conversationId=${encodeURIComponent(tid)}`, 'GET');
       if (tid !== selectedThreadId) return;
       transcriptMsgs = Array.isArray(res?.messages) ? res.messages : [];
+      transcriptSteps = Array.isArray(res?.steps) ? res.steps : [];
+      transcriptFocus = String(res?.focus || '').trim();
       if (activeTab === 'threads') renderPane();
     }
 

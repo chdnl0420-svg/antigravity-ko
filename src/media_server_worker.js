@@ -404,6 +404,9 @@ async function handleProjectsApi(req, res, reqUrl) {
           if (c.state?.updateTime) item.updateTime = c.state.updateTime;
         }
       } catch {}
+      const stInfo = readThreadStepsFromTranscript(item.id);
+      item.steps = stInfo.steps;
+      item.focus = stInfo.focus;
     }));
     items.sort((a, b) => {
       const ar = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
@@ -441,7 +444,8 @@ async function handleProjectsApi(req, res, reqUrl) {
   }
   if (p === '/api/projects/transcript' && req.method === 'GET') {
     const convId = String(reqUrl.searchParams.get('conversationId') || '').trim();
-    return sendJson(res, 200, { messages: readTranscriptMessages(convId, 30) });
+    const stInfo = readThreadStepsFromTranscript(convId);
+    return sendJson(res, 200, { messages: readTranscriptMessages(convId, 30), steps: stInfo.steps, focus: stInfo.focus });
   }
   if (p === '/api/projects/usage' && req.method === 'GET') {
     const convId = String(reqUrl.searchParams.get('conversationId') || '').trim();
@@ -513,6 +517,55 @@ async function handleProjectsApi(req, res, reqUrl) {
     });
   }
   return sendJson(res, 404, { ok: false, error: 'Not found' });
+}
+
+function readThreadStepsFromTranscript(convId) {
+  const out = { steps: [], focus: '' };
+  if (!PROJ_UUID_RE.test(convId)) return out;
+  const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
+  try {
+    if (!fs.existsSync(logPath)) return out;
+    const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line || (!line.includes('update_steps') && !line.includes('update_focus'))) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      const calls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
+      for (let j = 0; j < calls.length; j++) {
+        const tc = calls[j];
+        if (!tc || !tc.name) continue;
+        if (tc.name === 'update_steps' && tc.args && tc.args.steps != null) {
+          let parsed = tc.args.steps;
+          if (typeof parsed === 'string') {
+            try { parsed = JSON.parse(parsed); } catch { parsed = null; }
+          }
+          if (Array.isArray(parsed)) {
+            const norm = [];
+            for (let k = 0; k < parsed.length; k++) {
+              const s = parsed[k];
+              if (!s || typeof s !== 'object') continue;
+              const title = String(s.title || s.name || s.text || '').trim();
+              if (!title) continue;
+              const st = String(s.status || 'pending').trim().toLowerCase();
+              norm.push({ title, status: st });
+            }
+            out.steps = norm;
+          }
+        } else if (tc.name === 'update_focus' && tc.args && tc.args.focus != null) {
+          let f = tc.args.focus;
+          if (typeof f === 'string') {
+            try {
+              const u = JSON.parse(f);
+              if (typeof u === 'string') f = u;
+            } catch {}
+            out.focus = f.trim();
+          }
+        }
+      }
+    }
+  } catch {}
+  return out;
 }
 
 function readConvTokenUsage(convId, cutoffMs) {

@@ -104,17 +104,42 @@
     function resolveMediaConfig(baseCfg) {
       const cfg = normalizeCfg(baseCfg);
       if (!cfg) return null;
-      const entries = Object.values(cfg.hosts || {}).filter(h => h && h.url);
+      const entries = Object.entries(cfg.hosts || {}).filter(([, h]) => h && h.url);
       const label = detectSelectedHostLabel(cfg.hosts);
-      if (entries.length && label) {
-        const matched = matchHostInMap(cfg.hosts, label);
-        if (matched && matched.url) {
-          return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, matchedHost: matched.machineName || matched.hostname };
+      if (entries.length) {
+        // 1) URL 슬러그 매칭 (iframe URL에 호스트명 포함 시)
+        const hrefLower = String(location.href || '').toLowerCase();
+        if (hrefLower) {
+          for (const [k, h] of entries) {
+            const hn = String(h.hostname || k || '').trim().toLowerCase();
+            if (hn.length >= 5 && hrefLower.includes(hn)) {
+              return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim() || cfg.token, hosts: cfg.hosts, matchedHost: h.machineName || h.hostname || k };
+            }
+          }
         }
-        return null;
+        if (label) {
+          const matched = matchHostInMap(cfg.hosts, label);
+          if (matched && matched.url) {
+            return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, matchedHost: matched.machineName || matched.hostname };
+          }
+          // 2) 스마트 소거 매칭: 별명 지정된 호스트 제외 후 남은 미명명 호스트가 1대면 자동 매칭
+          const unnamed = entries.filter(([k, h]) => {
+            const mn = String(h.machineName || '').trim().toLowerCase();
+            const hn = String(h.hostname || k || '').trim().toLowerCase();
+            return !mn || mn === hn;
+          });
+          if (unnamed.length === 1) {
+            const [uk, uh] = unnamed[0];
+            return { url: String(uh.url).trim().replace(/\/+$/, ''), token: String(uh.token || '').trim() || cfg.token, hosts: cfg.hosts, matchedHost: uh.machineName || uh.hostname || uk };
+          }
+          return null;
+        }
       }
       if (cfg.url) return cfg;
-      if (entries.length === 1) return { url: String(entries[0].url).trim().replace(/\/+$/, ''), token: String(entries[0].token || '').trim() || cfg.token, hosts: cfg.hosts };
+      if (entries.length === 1) {
+        const [, h0] = entries[0];
+        return { url: String(h0.url).trim().replace(/\/+$/, ''), token: String(h0.token || '').trim() || cfg.token, hosts: cfg.hosts };
+      }
       return null;
     }
     window.__agKoResolveMediaCfg = resolveMediaConfig;

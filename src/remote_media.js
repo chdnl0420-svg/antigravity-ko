@@ -40,6 +40,21 @@
     const NON_HOST_BTN_RE = /^(?:원격 대화|Remote Conversations|플러그인|Plugins|새 대화|New Chat|대화|Chats?|설정|Settings|열기|닫기|메뉴|Menu|Inbox|컨트롤 타워|새로 만들기|\+\s*새로 만들기|＋\s*새로 만들기)$/i;
     let syncedTopHostLabel = '';
 
+    function matchSinglePrefixInMap(hosts, label) {
+      if (!hosts || typeof hosts !== 'object') return null;
+      const entries = Object.entries(hosts).filter(([, h]) => h && h.url);
+      const clean1 = String(label || '').toLowerCase().replace(/\.{2,}$|…+$/g, '').trim();
+      if (clean1.length !== 1) return null;
+      const pfx = entries.filter(([k, h]) => {
+        const names = [k, h.machineName, h.hostname, ...(Array.isArray(h.aliases) ? h.aliases : [])]
+          .map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+        return names.some(n => n.startsWith(clean1));
+      });
+      if (pfx.length !== 1) return null;
+      const [hk, h] = pfx[0];
+      return { hostKey: hk, url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim(), hostname: h.hostname || '', machineName: h.machineName || '' };
+    }
+
     function detectSelectedHostLabel(hosts) {
       // 서브프레임(iframe)에서는 내부 버튼을 PC 이름으로 오인하지 않도록 최상위 프레임 동기화 값만 사용
       if (window !== window.top) return syncedTopHostLabel || '';
@@ -51,11 +66,11 @@
         if (hasHosts) {
           for (let i = 0; i < btns.length; i++) {
             const b = btns[i];
-            const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v▾▼▽❯›]+$/, '').trim();
+            const t = (b.textContent || '').replace(/^[\s•●·○◉]+/, '').replace(/[\s✓✔⌄∨v▾▼▽❯›⌵﹀^]+$/, '').trim();
             if (!t || t.length > 60 || NON_HOST_BTN_RE.test(t)) continue;
             const r = b.getBoundingClientRect();
-            if ((r.bottom > window.innerHeight - 96 && r.left < 340) || (r.top < 88 && r.left < 280)) {
-              if (matchHostInMap(hostMap, t)) return t;
+            if ((r.bottom > window.innerHeight - 96 && r.left < 340) || (r.bottom > 0 && r.top < 140 && r.left < 280)) {
+              if (matchHostInMap(hostMap, t) || matchSinglePrefixInMap(hostMap, t)) return t;
             }
           }
         }
@@ -95,6 +110,17 @@
     function resolveMediaConfig(baseCfg) {
       const cfg = normalizeCfg(baseCfg);
       if (!cfg) return null;
+      const manualKey = String(window.__agKoManualSessionHost || '').trim();
+      if (manualKey && cfg.hosts && cfg.hosts[manualKey] && cfg.hosts[manualKey].url) {
+        const mh = cfg.hosts[manualKey];
+        return {
+          url: String(mh.url).trim().replace(/\/+$/, ''),
+          token: String(mh.token || '').trim() || cfg.token,
+          hosts: cfg.hosts,
+          hostKey: manualKey,
+          matchedHost: mh.machineName || mh.hostname || manualKey,
+        };
+      }
       const entries = Object.entries(cfg.hosts || {}).filter(([, h]) => h && h.url);
       const label = detectSelectedHostLabel(cfg.hosts);
       if (entries.length) {
@@ -104,14 +130,14 @@
           for (const [k, h] of entries) {
             const hn = String(h.hostname || k || '').trim().toLowerCase();
             if (hn.length >= 5 && hrefLower.includes(hn)) {
-              return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim() || cfg.token, hosts: cfg.hosts, matchedHost: h.machineName || h.hostname || k };
+              return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim() || cfg.token, hosts: cfg.hosts, hostKey: k, matchedHost: h.machineName || h.hostname || k };
             }
           }
         }
         if (label) {
-          const matched = matchHostInMap(cfg.hosts, label);
+          const matched = matchHostInMap(cfg.hosts, label) || matchSinglePrefixInMap(cfg.hosts, label);
           if (matched && matched.url) {
-            return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, matchedHost: matched.machineName || matched.hostname };
+            return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, hostKey: matched.hostKey || '', matchedHost: matched.machineName || matched.hostname };
           }
           // 2) 스마트 소거 매칭: 별명 지정된 호스트 제외 후 남은 미명명 호스트가 1대면 자동 매칭
           const unnamed = entries.filter(([k, h]) => {
@@ -188,7 +214,11 @@
         const label = detectSelectedHostLabel(cachedCfg?.hosts);
         try { ev.source.postMessage({ type: 'AG_KO_REMOTE_HOST_CHANGED', name: label }, '*'); } catch {}
       } else if (ev.data.type === 'AG_KO_REMOTE_HOST_CHANGED' && window !== window.top) {
-        syncedTopHostLabel = String(ev.data.name || '').trim();
+        const nextName = String(ev.data.name || '').trim();
+        if (nextName !== syncedTopHostLabel) {
+          syncedTopHostLabel = nextName;
+          window.__agKoManualSessionHost = '';
+        }
       } else if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
         const norm = normalizeCfg(ev.data.cfg);
         if (norm) {
@@ -204,6 +234,7 @@
         const cur = detectSelectedHostLabel(cachedCfg?.hosts);
         if (cur !== lastTopHost) {
           lastTopHost = cur;
+          window.__agKoManualSessionHost = '';
           const msg = { type: 'AG_KO_REMOTE_HOST_CHANGED', name: cur };
           try { window.postMessage(msg, '*'); } catch {}
           try { document.querySelectorAll('iframe').forEach(f => { try { f.contentWindow.postMessage(msg, '*'); } catch {} }); } catch {}

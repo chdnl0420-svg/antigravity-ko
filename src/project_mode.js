@@ -210,6 +210,100 @@
           font-size: 11.5px !important;
           color: #64748b !important;
         }
+        .ag-ct-item-wrap {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 3px !important;
+          width: 100% !important;
+        }
+        .ag-ct-item.archived {
+          opacity: 0.76 !important;
+          border-left-color: #64748b !important;
+          background: rgba(148, 163, 184, 0.08) !important;
+        }
+        .ag-ct-item-main {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+          flex: 1 1 auto !important;
+          min-width: 0 !important;
+          background: transparent !important;
+          border: none !important;
+          padding: 0 !important;
+          color: inherit !important;
+          font: inherit !important;
+          text-align: left !important;
+          cursor: pointer !important;
+        }
+        .ag-ct-more {
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 22px !important;
+          height: 22px !important;
+          border-radius: 5px !important;
+          border: none !important;
+          background: transparent !important;
+          color: #94a3b8 !important;
+          font-size: 13px !important;
+          line-height: 1 !important;
+          cursor: pointer !important;
+          flex-shrink: 0 !important;
+        }
+        .ag-ct-more:hover {
+          background: rgba(148, 163, 184, 0.2) !important;
+          color: #f8fafc !important;
+        }
+        .ag-ct-actions {
+          display: flex !important;
+          align-items: center !important;
+          gap: 6px !important;
+          padding: 2px 4px 4px 10px !important;
+        }
+        .ag-ct-act-btn {
+          flex: 1 1 auto !important;
+          height: 24px !important;
+          padding: 0 8px !important;
+          border-radius: 6px !important;
+          border: 1px solid rgba(148, 163, 184, 0.26) !important;
+          background: rgba(30, 41, 59, 0.78) !important;
+          color: #cbd5e1 !important;
+          font-size: 11px !important;
+          font-weight: 600 !important;
+          cursor: pointer !important;
+        }
+        .ag-ct-act-btn:hover {
+          background: rgba(99, 102, 241, 0.24) !important;
+          color: #f8fafc !important;
+        }
+        .ag-ct-act-btn.danger {
+          border-color: rgba(248, 113, 113, 0.35) !important;
+          color: #fca5a5 !important;
+        }
+        .ag-ct-act-btn.danger:hover {
+          background: rgba(239, 68, 68, 0.22) !important;
+          color: #fecaca !important;
+        }
+        .ag-ct-arch-toggle {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          width: 100% !important;
+          padding: 5px 8px !important;
+          margin-top: 2px !important;
+          border-radius: 6px !important;
+          border: 1px dashed rgba(148, 163, 184, 0.22) !important;
+          background: transparent !important;
+          color: #94a3b8 !important;
+          font-size: 11px !important;
+          font-weight: 600 !important;
+          cursor: pointer !important;
+          box-sizing: border-box !important;
+        }
+        .ag-ct-arch-toggle:hover {
+          background: rgba(148, 163, 184, 0.1) !important;
+          color: #cbd5e1 !important;
+        }
         /* 컨트롤 타워 초기 시스템 지침 및 지침 업데이트 말풍선은 채팅 화면에서 숨김 */
         .ag-ct-hidden-sysmsg {
           display: none !important;
@@ -1484,6 +1578,133 @@
     }
 
     let lastSidebarGroupSig = '';
+    let archivedExpanded = false;
+    let openActionProjId = '';
+
+    function getCtLabels() {
+      const isEn = detectAppLang() === 'en';
+      return isEn
+        ? {
+            ct: 'Control Tower',
+            archive: 'Archive',
+            unarchive: 'Unarchive',
+            del: 'Delete',
+            archived: 'Archived',
+            more: 'Manage',
+            emptyAll: 'No Control Towers yet',
+            emptyActive: 'No active Control Towers',
+            confirmDel: name => `Delete Control Tower "${name}"?\n(Only removed from Control Tower list; chat history stays intact)`,
+          }
+        : {
+            ct: '컨트롤 타워',
+            archive: '보관',
+            unarchive: '보관 해제',
+            del: '삭제',
+            archived: '보관됨',
+            more: '관리',
+            emptyAll: '생성된 컨트롤 타워가 없습니다',
+            emptyActive: '활성 컨트롤 타워가 없습니다',
+            confirmDel: name => `"${name}" 컨트롤 타워를 삭제할까요?\n(컨트롤 타워 목록에서만 제거되며 대화 기록은 유지됩니다)`,
+          };
+    }
+
+    async function toggleArchiveProject(proj) {
+      const nextArchived = !proj.archived;
+      const res = await ipc.invoke('ag-ko-proj-archive', { id: proj.id, archived: nextArchived });
+      if (res?.ok && res.project) {
+        projectsMap[proj.id] = res.project;
+        openActionProjId = '';
+        if (nextArchived) archivedExpanded = true;
+        lastSidebarGroupSig = '';
+        styleSidebar();
+      }
+    }
+
+    async function deleteProject(proj) {
+      const lbl = getCtLabels();
+      if (!window.confirm(lbl.confirmDel(proj.title || lbl.ct))) return;
+      const res = await ipc.invoke('ag-ko-proj-delete', { id: proj.id });
+      if (res?.ok) {
+        delete projectsMap[proj.id];
+        openActionProjId = '';
+        if (activeProjectId === proj.id) {
+          activeProjectId = '';
+          threadsList = [];
+          selectedThreadId = '';
+          renderPane();
+        }
+        lastSidebarGroupSig = '';
+        styleSidebar();
+        void refreshProjects();
+      }
+    }
+
+    function buildControlTowerItemEl(proj, lbl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'ag-ct-item-wrap';
+      const row = document.createElement('div');
+      row.className = 'ag-ct-item' + (proj.id === activeProjectId ? ' active' : '') + (proj.archived ? ' archived' : '');
+      row.title = proj.title || lbl.ct;
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'ag-ct-item-main';
+      const dot = document.createElement('span');
+      dot.className = 'ag-ct-group-dot';
+      const name = document.createElement('span');
+      name.className = 'ag-ct-item-name';
+      name.textContent = proj.title || lbl.ct;
+      mainBtn.append(dot, name);
+      mainBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openLocalConv(proj.id);
+        setTimeout(() => checkActiveConversation(false), 60);
+      });
+
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'ag-ct-more';
+      moreBtn.textContent = '⋯';
+      moreBtn.title = lbl.more;
+      moreBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openActionProjId = openActionProjId === proj.id ? '' : proj.id;
+        lastSidebarGroupSig = '';
+        styleSidebar();
+      });
+
+      row.append(mainBtn, moreBtn);
+      wrap.appendChild(row);
+
+      if (openActionProjId === proj.id) {
+        const bar = document.createElement('div');
+        bar.className = 'ag-ct-actions';
+        const archBtn = document.createElement('button');
+        archBtn.type = 'button';
+        archBtn.className = 'ag-ct-act-btn';
+        archBtn.textContent = proj.archived ? lbl.unarchive : lbl.archive;
+        archBtn.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void toggleArchiveProject(proj);
+        });
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'ag-ct-act-btn danger';
+        delBtn.textContent = lbl.del;
+        delBtn.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void deleteProject(proj);
+        });
+        bar.append(archBtn, delBtn);
+        wrap.appendChild(bar);
+      }
+      return wrap;
+    }
+
     function renderControlTowerGroup() {
       const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]');
       if (!sidebar) return;
@@ -1525,10 +1746,13 @@
         sidebar.insertBefore(group, sidebar.firstChild);
       }
 
+      const lbl = getCtLabels();
       const items = Object.values(projectsMap || {}).sort((a, b) =>
         String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
       );
-      const sig = `${activeProjectId}|` + items.map(p => `${p.id}:${p.title}`).join('|');
+      const activeItems = items.filter(p => !p?.archived);
+      const archivedItems = items.filter(p => Boolean(p?.archived));
+      const sig = `${activeProjectId}|${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
       const list = group.querySelector('.ag-ct-list');
       if (!recreated && sig === lastSidebarGroupSig && list && list.childElementCount > 0) return;
       lastSidebarGroupSig = sig;
@@ -1538,29 +1762,40 @@
       if (!items.length) {
         const empty = document.createElement('div');
         empty.className = 'ag-ct-empty';
-        empty.textContent = '생성된 컨트롤 타워가 없습니다';
+        empty.textContent = lbl.emptyAll;
         list.appendChild(empty);
         return;
       }
 
-      for (const proj of items) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'ag-ct-item' + (proj.id === activeProjectId ? ' active' : '');
-        btn.title = proj.title || '컨트롤 타워';
-        const dot = document.createElement('span');
-        dot.className = 'ag-ct-group-dot';
-        const name = document.createElement('span');
-        name.className = 'ag-ct-item-name';
-        name.textContent = proj.title || '컨트롤 타워';
-        btn.append(dot, name);
-        btn.addEventListener('click', ev => {
+      if (!activeItems.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ag-ct-empty';
+        empty.textContent = lbl.emptyActive;
+        list.appendChild(empty);
+      } else {
+        for (const proj of activeItems) {
+          list.appendChild(buildControlTowerItemEl(proj, lbl));
+        }
+      }
+
+      if (archivedItems.length > 0) {
+        const archBtn = document.createElement('button');
+        archBtn.type = 'button';
+        archBtn.className = 'ag-ct-arch-toggle';
+        archBtn.textContent = `${archivedExpanded ? '▾' : '▸'} ${lbl.archived} (${archivedItems.length})`;
+        archBtn.addEventListener('click', ev => {
           ev.preventDefault();
           ev.stopPropagation();
-          openLocalConv(proj.id);
-          setTimeout(() => checkActiveConversation(false), 60);
+          archivedExpanded = !archivedExpanded;
+          lastSidebarGroupSig = '';
+          styleSidebar();
         });
-        list.appendChild(btn);
+        list.appendChild(archBtn);
+        if (archivedExpanded) {
+          for (const proj of archivedItems) {
+            list.appendChild(buildControlTowerItemEl(proj, lbl));
+          }
+        }
       }
     }
 

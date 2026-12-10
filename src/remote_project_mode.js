@@ -7,6 +7,26 @@
     if (window.__agKoRemoteProjectModeInstalled) return;
     window.__agKoRemoteProjectModeInstalled = true;
 
+    const IS_EMBEDDED_THREAD = window.name === 'ag-ct-thread-embed' || /[?&]ag_ct_embed=1(?:&|$)/.test(location.search);
+    if (IS_EMBEDDED_THREAD) {
+      const injectEmbedClean = () => {
+        if (document.getElementById('ag-rct-embed-clean')) return;
+        const st = document.createElement('style');
+        st.id = 'ag-rct-embed-clean';
+        st.textContent = `
+          #ag-rct-pane, #ag-rct-expand, #ag-rct-group,
+          [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], aside, nav[aria-label*="sidebar" i] {
+            display: none !important;
+          }
+          html, body { overflow-x: hidden !important; }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+      };
+      if (document.head || document.documentElement) injectEmbedClean();
+      else document.addEventListener('DOMContentLoaded', injectEmbedClean, { once: true });
+      return;
+    }
+
     const UUID_RE = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i;
     const CFG_KEY = 'ag_ko_remote_media_cfg';
     const COLLAPSED_KEY = 'ag_ko_remote_proj_collapsed';
@@ -22,6 +42,10 @@
     let dropdownOpen = false;
     let paneCollapsed = false;
     let lastGroupSig = '';
+    let archivedExpanded = false;
+    let openActionProjId = '';
+    let probingForeign = false;
+    let lastProbedKey = '';
     const PANE_W = 400;
 
     try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
@@ -66,6 +90,7 @@
         try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
         void refreshProjects();
       } else if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_HOST_CHANGED') {
+        lastProbedKey = '';
         void refreshProjects();
       }
     });
@@ -198,6 +223,18 @@
         .ag-rct-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
         .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
+        .ag-rct-item-wrap { display: flex !important; flex-direction: column !important; gap: 3px !important; width: 100% !important; }
+        .ag-rct-item.archived { opacity: 0.76 !important; border-left-color: #64748b !important; background: rgba(148, 163, 184, 0.08) !important; }
+        .ag-rct-item-main { display: flex !important; align-items: center !important; gap: 8px !important; flex: 1 1 auto !important; min-width: 0 !important; background: transparent !important; border: none !important; padding: 0 !important; color: inherit !important; font: inherit !important; text-align: left !important; cursor: pointer !important; }
+        .ag-rct-more { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 22px !important; height: 22px !important; border-radius: 5px !important; border: none !important; background: transparent !important; color: #94a3b8 !important; font-size: 13px !important; line-height: 1 !important; cursor: pointer !important; flex-shrink: 0 !important; }
+        .ag-rct-more:hover { background: rgba(148, 163, 184, 0.2) !important; color: #f8fafc !important; }
+        .ag-rct-actions { display: flex !important; align-items: center !important; gap: 6px !important; padding: 2px 4px 4px 10px !important; }
+        .ag-rct-act-btn { flex: 1 1 auto !important; height: 24px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.26) !important; background: rgba(30, 41, 59, 0.78) !important; color: #cbd5e1 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; }
+        .ag-rct-act-btn:hover { background: rgba(99, 102, 241, 0.24) !important; color: #f8fafc !important; }
+        .ag-rct-act-btn.danger { border-color: rgba(248, 113, 113, 0.35) !important; color: #fca5a5 !important; }
+        .ag-rct-act-btn.danger:hover { background: rgba(239, 68, 68, 0.22) !important; color: #fecaca !important; }
+        .ag-rct-arch-toggle { display: flex !important; align-items: center !important; justify-content: space-between !important; width: 100% !important; padding: 5px 8px !important; margin-top: 2px !important; border-radius: 6px !important; border: 1px dashed rgba(148, 163, 184, 0.22) !important; background: transparent !important; color: #94a3b8 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; box-sizing: border-box !important; }
+        .ag-rct-arch-toggle:hover { background: rgba(148, 163, 184, 0.1) !important; color: #cbd5e1 !important; }
         .ag-rct-hidden { display: none !important; }
         .ag-ct-hidden-sysmsg { display: none !important; }
         .ag-rsteps-mini-badge { font-size: 10px !important; font-weight: 600 !important; padding: 1px 5px !important; border-radius: 999px !important; background: rgba(99, 102, 241, 0.22) !important; color: #c7d2fe !important; font-variant-numeric: tabular-nums !important; flex-shrink: 0 !important; }
@@ -249,6 +286,8 @@
         .ag-rct-dd-item { display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; padding: 7px 9px !important; border-radius: 7px !important; border: none !important; background: transparent !important; color: #e2e8f0 !important; font-size: 12px !important; cursor: pointer !important; text-align: left !important; }
         .ag-rct-dd-item.selected { background: rgba(99, 102, 241, 0.22) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-body { flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important; padding: 12px !important; display: flex !important; flex-direction: column !important; gap: 10px !important; }
+        .ag-rct-body.embed-mode { padding: 0 !important; overflow: hidden !important; gap: 0 !important; }
+        .ag-rct-frame { width: 100% !important; height: 100% !important; flex: 1 1 auto !important; border: none !important; background: #0d1017 !important; display: block !important; }
         .ag-rct-msg { padding: 9px 11px !important; border-radius: 10px !important; font-size: 12.5px !important; line-height: 1.55 !important; white-space: pre-wrap !important; word-break: break-word !important; }
         .ag-rct-msg.user { background: rgba(99, 102, 241, 0.18) !important; border: 1px solid rgba(129, 140, 248, 0.28) !important; color: #e0e7ff !important; align-self: flex-end !important; max-width: 90% !important; }
         .ag-rct-msg.assistant { background: #141926 !important; border: 1px solid rgba(148, 163, 184, 0.14) !important; color: #e2e8f0 !important; }
@@ -265,6 +304,25 @@
     }
 
     let paneEl = null, expandEl = null, tabTh = null, tabThCnt = null, tabCtx = null, tabUsage = null, usageData = null, usageLoading = false, tbarEl = null, selDot = null, selTitle = null, openBtn = null, ddEl = null, bodyEl = null;
+    let threadFrameEl = null, threadFrameConvId = '', threadFrameFallback = false;
+
+    function buildThreadEmbedUrl(convId) {
+      try {
+        const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"] a[href]`);
+        if (row && row.getAttribute('href')) {
+          const u = new URL(row.getAttribute('href'), location.href);
+          u.searchParams.set('ag_ct_embed', '1');
+          return u.toString();
+        }
+      } catch {}
+      try {
+        const u = new URL(`/c/${convId}`, location.origin);
+        u.searchParams.set('ag_ct_embed', '1');
+        return u.toString();
+      } catch {
+        return `/c/${convId}?ag_ct_embed=1`;
+      }
+    }
 
     function ensurePane() {
       if (paneEl && paneEl.isConnected) return;
@@ -349,7 +407,7 @@
         it.addEventListener('click', ev => {
           ev.stopPropagation();
           selectedThreadId = th.id;
-          transcriptSteps = []; transcriptFocus = '';
+          transcriptSteps = []; transcriptFocus = ''; threadFrameFallback = false;
           dropdownOpen = false;
           void apiCall('/api/projects/update', 'POST', { id: activeProjectId, lastSelectedThreadId: selectedThreadId });
           void loadSelectedTranscript();
@@ -452,32 +510,83 @@
       tabCtx.classList.toggle('active', activeTab === 'context');
       if (tabUsage) tabUsage.classList.toggle('active', activeTab === 'usage');
       tabThCnt.textContent = String(threadsList.length);
-      while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
 
       if (activeTab === 'threads') {
         tbarEl.style.setProperty('display', 'flex', 'important');
         const cur = threadsList.find(t => t.id === selectedThreadId) || threadsList[0] || null;
-        if (cur && cur.id !== selectedThreadId) selectedThreadId = cur.id;
+        if (cur && cur.id !== selectedThreadId) {
+          selectedThreadId = cur.id;
+          threadFrameFallback = false;
+        }
         if (cur) {
           selDot.style.display = 'inline-block';
           selDot.className = 'ag-rct-dot ' + (cur.runState === 'RUN_STATE_RUNNING' ? 'running' : 'idle');
           selTitle.textContent = cur.title || '스레드';
           openBtn.style.display = 'inline-flex';
-          if (transcriptMsgs.length) {
-            for (const m of transcriptMsgs) {
-              const box = document.createElement('div');
-              box.className = 'ag-rct-msg ' + (m.role === 'user' ? 'user' : 'assistant');
-              box.textContent = m.text;
-              bodyEl.appendChild(box);
+          if (!threadFrameFallback) {
+            bodyEl.classList.add('embed-mode');
+            if (!threadFrameEl || threadFrameConvId !== cur.id || threadFrameEl.parentNode !== bodyEl) {
+              while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+              const fr = document.createElement('iframe');
+              fr.className = 'ag-rct-frame';
+              fr.name = 'ag-ct-thread-embed';
+              fr.setAttribute('data-ag-ko-skip', '1');
+              const targetConvId = cur.id;
+              fr.addEventListener('error', () => {
+                if (selectedThreadId === targetConvId) {
+                  threadFrameFallback = true;
+                  threadFrameEl = null;
+                  threadFrameConvId = '';
+                  renderPane();
+                }
+              });
+              fr.addEventListener('load', () => {
+                setTimeout(() => {
+                  if (selectedThreadId !== targetConvId || fr !== threadFrameEl) return;
+                  try {
+                    const href = String(fr.contentWindow?.location?.href || '');
+                    const docBody = fr.contentDocument?.body;
+                    if (!href || href === 'about:blank' || href.startsWith('chrome-error://') || (docBody && docBody.childElementCount === 0 && !docBody.textContent.trim())) {
+                      threadFrameFallback = true;
+                      threadFrameEl = null;
+                      threadFrameConvId = '';
+                      renderPane();
+                    }
+                  } catch {
+                    threadFrameFallback = true;
+                    threadFrameEl = null;
+                    threadFrameConvId = '';
+                    renderPane();
+                  }
+                }, 700);
+              });
+              fr.src = buildThreadEmbedUrl(cur.id);
+              threadFrameEl = fr;
+              threadFrameConvId = cur.id;
+              bodyEl.appendChild(fr);
             }
-            bodyEl.scrollTop = bodyEl.scrollHeight;
           } else {
-            const emp = document.createElement('div');
-            emp.style.cssText = 'margin:auto;text-align:center;color:#94a3b8;font-size:12px;';
-            emp.textContent = cur.runState === 'RUN_STATE_RUNNING' ? '스레드가 작업 중입니다...' : '표시할 대화 기록이 아직 없습니다.';
-            bodyEl.appendChild(emp);
+            bodyEl.classList.remove('embed-mode');
+            while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+            if (transcriptMsgs.length) {
+              for (const m of transcriptMsgs) {
+                const box = document.createElement('div');
+                box.className = 'ag-rct-msg ' + (m.role === 'user' ? 'user' : 'assistant');
+                box.textContent = m.text;
+                bodyEl.appendChild(box);
+              }
+              bodyEl.scrollTop = bodyEl.scrollHeight;
+            } else {
+              const emp = document.createElement('div');
+              emp.style.cssText = 'margin:auto;text-align:center;color:#94a3b8;font-size:12px;';
+              emp.textContent = cur.runState === 'RUN_STATE_RUNNING' ? '스레드가 작업 중입니다...' : '표시할 대화 기록이 아직 없습니다.';
+              bodyEl.appendChild(emp);
+            }
           }
         } else {
+          bodyEl.classList.remove('embed-mode');
+          threadFrameEl = null; threadFrameConvId = '';
+          while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
           selDot.style.display = 'none';
           selTitle.textContent = '생성된 스레드 없음';
           openBtn.style.display = 'none';
@@ -489,6 +598,8 @@
         renderStepsCard(cur);
         renderDropdown();
       } else if (activeTab === 'context') {
+        bodyEl.classList.remove('embed-mode');
+        while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
         renderStepsCard(null);
         tbarEl.style.setProperty('display', 'none', 'important');
         const proj = projectsMap[activeProjectId];
@@ -513,10 +624,14 @@
         row.append(msg, sb);
         bodyEl.append(l1, tIn, l2, cTa, row);
       } else if (activeTab === 'usage') {
+        bodyEl.classList.remove('embed-mode');
+        while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
         renderStepsCard(null);
         tbarEl.style.setProperty('display', 'none', 'important');
         renderUsageTab(bodyEl);
       } else if (activeTab === 'new-thread') {
+        bodyEl.classList.remove('embed-mode');
+        while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
         renderStepsCard(null);
         tbarEl.style.setProperty('display', 'none', 'important');
         const l1 = document.createElement('div'); l1.style.cssText = 'font-size:11.5px;color:#94a3b8;font-weight:600;'; l1.textContent = '새 스레드 이름';
@@ -712,22 +827,101 @@
       renderPane();
     }
 
+    function getSidebarConvIds() {
+      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+      const ids = [];
+      for (let i = 0; i < rows.length; i++) {
+        const cid = rows[i].getAttribute('data-cascade-id') || '';
+        if (cid) ids.push(cid);
+      }
+      return ids;
+    }
+
     function hasForeignProjectsMismatch() {
       const projIds = Object.keys(projectsMap || {});
       if (!projIds.length) return false;
       const curCid = getCurrentConvId();
       if (curCid && (projectsMap[curCid] || childIdsSet.has(curCid))) return false;
-      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
-      if (rows.length < 3) return false;
-      for (let i = 0; i < rows.length; i++) {
-        const cid = rows[i].getAttribute('data-cascade-id') || '';
-        if (cid && (projectsMap[cid] || childIdsSet.has(cid))) return false;
+      const sidebarIds = getSidebarConvIds();
+      if (sidebarIds.length < 3) return false;
+      for (let i = 0; i < sidebarIds.length; i++) {
+        const cid = sidebarIds[i];
+        if (projectsMap[cid] || childIdsSet.has(cid)) return false;
       }
       return true;
     }
 
+    async function probeMatchingHostForSidebar(currentCfg) {
+      if (probingForeign) return false;
+      const hostMap = (currentCfg && currentCfg.hosts && typeof currentCfg.hosts === 'object') ? currentCfg.hosts : {};
+      const availHosts = Object.entries(hostMap).filter(([, h]) => h && h.url);
+      const curUrl = String(currentCfg?.url || '').trim().replace(/\/+$/, '');
+      const curKey = String(currentCfg?.hostKey || '').trim();
+      const candidates = availHosts.filter(([hk, h]) => {
+        const u = String(h.url || '').trim().replace(/\/+$/, '');
+        if (!u) return false;
+        if (curKey && hk === curKey) return false;
+        if (curUrl && u === curUrl) return false;
+        return true;
+      });
+      if (!candidates.length) return false;
+
+      const sidebarIds = getSidebarConvIds();
+      const sidebarSig = sidebarIds.slice(0, 8).join(',');
+      const probeKey = `${curKey || curUrl}|${sidebarSig}`;
+      if (probeKey === lastProbedKey) return false;
+      lastProbedKey = probeKey;
+      probingForeign = true;
+
+      try {
+        const fallbackToken = String(currentCfg?.token || '').trim();
+        const curCid = getCurrentConvId();
+        let bestExact = null;
+        let bestEmpty = null;
+
+        for (const [hk, h] of candidates) {
+          const baseUrl = String(h.url || '').trim().replace(/\/+$/, '');
+          const token = String(h.token || '').trim() || fallbackToken;
+          try {
+            const res = await fetch(`${baseUrl}/api/projects?token=${encodeURIComponent(token)}`, { method: 'GET' });
+            if (!res.ok) continue;
+            const data = await res.json();
+            if (!data || typeof data !== 'object') continue;
+            const pMap = data.projects || {};
+            const cSet = new Set(data.childIds || []);
+            const pIds = Object.keys(pMap);
+            const hasExact = (curCid && (pMap[curCid] || cSet.has(curCid)))
+              || sidebarIds.some(id => pMap[id] || cSet.has(id));
+            if (hasExact) {
+              bestExact = { hk, url: baseUrl, projects: pMap, childIds: cSet };
+              break;
+            }
+            if (pIds.length === 0 && !bestEmpty) {
+              bestEmpty = { hk, url: baseUrl, projects: pMap, childIds: cSet };
+            }
+          } catch {}
+        }
+
+        const chosen = bestExact || bestEmpty;
+        if (!chosen) return false;
+
+        window.__agKoManualSessionHost = chosen.hk;
+        projectsMap = chosen.projects;
+        childIdsSet = chosen.childIds;
+        activeProjectId = '';
+        lastResolvedUrl = chosen.url;
+        lastGroupSig = '';
+        styleSidebar();
+        checkActive(false);
+        return true;
+      } finally {
+        probingForeign = false;
+      }
+    }
+
     function styleSidebar() {
-      if (!getMediaCfg()) {
+      const cfg = getMediaCfg();
+      if (!cfg) {
         if (document.getElementById('ag-rct-group')) clearUnmatchedSidebar();
         return;
       }
@@ -738,6 +932,7 @@
         if (g) g.remove();
         const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"].ag-rct-hidden');
         for (let i = 0; i < rows.length; i++) rows[i].classList.remove('ag-rct-hidden');
+        void probeMatchingHostForSidebar(cfg);
         return;
       }
       const sidebar = findSidebarContainer();
@@ -762,8 +957,112 @@
         }
         if (group.parentNode !== sidebar || sidebar.firstChild !== group) sidebar.insertBefore(group, sidebar.firstChild);
 
+        function getCtLabels() {
+          const isEn = detectAppLang() === 'en';
+          return isEn
+            ? {
+                ct: 'Control Tower',
+                archive: 'Archive',
+                unarchive: 'Unarchive',
+                del: 'Delete',
+                archived: 'Archived',
+                more: 'Manage',
+                emptyAll: 'No Control Towers yet',
+                emptyActive: 'No active Control Towers',
+                confirmDel: name => `Delete Control Tower "${name}"?\n(Only removed from Control Tower list; chat history stays intact)`,
+              }
+            : {
+                ct: '컨트롤 타워',
+                archive: '보관',
+                unarchive: '보관 해제',
+                del: '삭제',
+                archived: '보관됨',
+                more: '관리',
+                emptyAll: '생성된 컨트롤 타워가 없습니다',
+                emptyActive: '활성 컨트롤 타워가 없습니다',
+                confirmDel: name => `"${name}" 컨트롤 타워를 삭제할까요?\n(컨트롤 타워 목록에서만 제거되며 대화 기록은 유지됩니다)`,
+              };
+        }
+
+        const buildItemEl = (proj, lbl) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'ag-rct-item-wrap';
+          const row = document.createElement('div');
+          row.className = 'ag-rct-item' + (proj.id === activeProjectId ? ' active' : '') + (proj.archived ? ' archived' : '');
+          const mainBtn = document.createElement('button');
+          mainBtn.type = 'button';
+          mainBtn.className = 'ag-rct-item-main';
+          const d = document.createElement('span'); d.className = 'ag-rct-dot';
+          const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title || lbl.ct;
+          mainBtn.append(d, n);
+          mainBtn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openRemoteConv(proj.id); setTimeout(() => checkActive(false), 120); });
+
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'ag-rct-more';
+          moreBtn.textContent = '⋯';
+          moreBtn.title = lbl.more;
+          moreBtn.addEventListener('click', ev => {
+            ev.preventDefault(); ev.stopPropagation();
+            openActionProjId = openActionProjId === proj.id ? '' : proj.id;
+            lastGroupSig = '';
+            styleSidebar();
+          });
+          row.append(mainBtn, moreBtn);
+          wrap.appendChild(row);
+
+          if (openActionProjId === proj.id) {
+            const bar = document.createElement('div');
+            bar.className = 'ag-rct-actions';
+            const archBtn = document.createElement('button');
+            archBtn.type = 'button';
+            archBtn.className = 'ag-rct-act-btn';
+            archBtn.textContent = proj.archived ? lbl.unarchive : lbl.archive;
+            archBtn.addEventListener('click', async ev => {
+              ev.preventDefault(); ev.stopPropagation();
+              const nextArch = !proj.archived;
+              const res = await apiCall('/api/projects/archive', 'POST', { id: proj.id, archived: nextArch });
+              if (res?.ok && res.project) {
+                projectsMap[proj.id] = res.project;
+                openActionProjId = '';
+                if (nextArch) archivedExpanded = true;
+                lastGroupSig = '';
+                styleSidebar();
+              }
+            });
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'ag-rct-act-btn danger';
+            delBtn.textContent = lbl.del;
+            delBtn.addEventListener('click', async ev => {
+              ev.preventDefault(); ev.stopPropagation();
+              if (!window.confirm(lbl.confirmDel(proj.title || lbl.ct))) return;
+              const res = await apiCall('/api/projects/delete', 'POST', { id: proj.id });
+              if (res?.ok) {
+                delete projectsMap[proj.id];
+                openActionProjId = '';
+                if (activeProjectId === proj.id) {
+                  activeProjectId = '';
+                  threadsList = [];
+                  selectedThreadId = '';
+                  renderPane();
+                }
+                lastGroupSig = '';
+                styleSidebar();
+                void refreshProjects();
+              }
+            });
+            bar.append(archBtn, delBtn);
+            wrap.appendChild(bar);
+          }
+          return wrap;
+        };
+
+        const lbl = getCtLabels();
         const items = Object.values(projectsMap || {}).sort((a, b) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
-        const sig = `${activeProjectId}|` + items.map(p => `${p.id}:${p.title}`).join('|');
+        const activeItems = items.filter(p => !p?.archived);
+        const archivedItems = items.filter(p => Boolean(p?.archived));
+        const sig = `${activeProjectId}|${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
         const ls = group.querySelector('.ag-rct-list');
         if (recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0)) {
           lastGroupSig = sig;
@@ -772,18 +1071,32 @@
             if (!items.length) {
               const empty = document.createElement('div');
               empty.className = 'ag-rct-empty';
-              empty.textContent = '생성된 컨트롤 타워가 없습니다';
+              empty.textContent = lbl.emptyAll;
               ls.appendChild(empty);
             } else {
-              for (const proj of items) {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'ag-rct-item' + (proj.id === activeProjectId ? ' active' : '');
-                const d = document.createElement('span'); d.className = 'ag-rct-dot';
-                const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title || '컨트롤 타워';
-                btn.append(d, n);
-                btn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openRemoteConv(proj.id); setTimeout(() => checkActive(false), 120); });
-                ls.appendChild(btn);
+              if (!activeItems.length) {
+                const empty = document.createElement('div');
+                empty.className = 'ag-rct-empty';
+                empty.textContent = lbl.emptyActive;
+                ls.appendChild(empty);
+              } else {
+                for (const proj of activeItems) ls.appendChild(buildItemEl(proj, lbl));
+              }
+              if (archivedItems.length > 0) {
+                const archToggle = document.createElement('button');
+                archToggle.type = 'button';
+                archToggle.className = 'ag-rct-arch-toggle';
+                archToggle.textContent = `${archivedExpanded ? '▾' : '▸'} ${lbl.archived} (${archivedItems.length})`;
+                archToggle.addEventListener('click', ev => {
+                  ev.preventDefault(); ev.stopPropagation();
+                  archivedExpanded = !archivedExpanded;
+                  lastGroupSig = '';
+                  styleSidebar();
+                });
+                ls.appendChild(archToggle);
+                if (archivedExpanded) {
+                  for (const proj of archivedItems) ls.appendChild(buildItemEl(proj, lbl));
+                }
               }
             }
           }
@@ -800,7 +1113,9 @@
     async function loadSelectedTranscript() {
       const tid = selectedThreadId;
       if (!tid) { transcriptMsgs = []; transcriptSteps = []; transcriptFocus = ''; return; }
-      const res = await apiCall(`/api/projects/transcript?conversationId=${encodeURIComponent(tid)}`, 'GET');
+      const curTh = threadsList.find(t => t.id === tid);
+      const rs = curTh?.runState ? `&runState=${encodeURIComponent(curTh.runState)}` : '';
+      const res = await apiCall(`/api/projects/transcript?conversationId=${encodeURIComponent(tid)}${rs}`, 'GET');
       if (tid !== selectedThreadId) return;
       transcriptMsgs = Array.isArray(res?.messages) ? res.messages : [];
       transcriptSteps = Array.isArray(res?.steps) ? res.steps : [];
@@ -849,6 +1164,10 @@
       }
       projectsMap = res.projects || {};
       childIdsSet = new Set(res.childIds || []);
+      if (hasForeignProjectsMismatch()) {
+        const switched = await probeMatchingHostForSidebar(cfg);
+        if (switched) return;
+      }
       styleSidebar();
       checkActive(false);
     }

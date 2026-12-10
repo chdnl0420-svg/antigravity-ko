@@ -415,6 +415,23 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
   if (typeof payload.lastSelectedThreadId === 'string') {
     proj.lastSelectedThreadId = payload.lastSelectedThreadId;
   }
+  if (typeof payload.archived === 'boolean') {
+    proj.archived = payload.archived;
+    proj.archivedAt = proj.archived ? new Date().toISOString() : '';
+  }
+  saveStore(store);
+  return { ok: true, project: proj };
+});
+
+ipcMain.handle('ag-ko-proj-archive', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false };
+  const id = String(payload?.id || '').trim();
+  if (!UUID_RE.test(id)) return { ok: false, error: 'INVALID_ID' };
+  const store = loadStore();
+  const proj = store.projects[id];
+  if (!proj) return { ok: false, error: 'NOT_FOUND' };
+  proj.archived = Boolean(payload?.archived);
+  proj.archivedAt = proj.archived ? new Date().toISOString() : '';
   saveStore(store);
   return { ok: true, project: proj };
 });
@@ -427,7 +444,7 @@ ipcMain.handle('ag-ko-proj-delete', async (event, payload) => {
     delete store.projects[id];
     saveStore(store);
   }
-  return { ok: true };
+  return { ok: true, deletedId: id };
 });
 
 ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
@@ -743,9 +760,9 @@ function readThreadStepsFromTranscript(convId, runState) {
       const o = objs[i];
       const t = String(o.type || '');
       const c = String(o.content || '');
-      if (t === 'USER_INPUT' && c.trim()) {
+      if ((t === 'USER_INPUT' || t === 'INITIAL_PROMPT' || t === 'PROMPT') && c.trim()) {
         lastDirIdx = i;
-      } else if (t === 'SYSTEM_MESSAGE' && c.includes('priority=MESSAGE_PRIORITY_HIGH') && !c.includes('finished with result:') && !c.includes('All your subagents')) {
+      } else if (t === 'SYSTEM_MESSAGE' && (c.includes('priority=MESSAGE_PRIORITY_HIGH') || c.includes('content=')) && !c.includes('finished with result:') && !c.includes('All your subagents')) {
         lastDirIdx = i;
       }
     }
@@ -793,11 +810,11 @@ function readThreadStepsFromTranscript(convId, runState) {
     // 3순위: 최신 지시의 번호 작업 목록 + 실행 흐름(toolSummary) 매핑
     const isRunning = runState === 'RUN_STATE_RUNNING' || (!sentFinalReport && runState !== 'RUN_STATE_IDLE');
     const dirSteps = parseNumberedDirectiveSteps(objs[lastDirIdx].content);
-    if (dirSteps.length >= 2) {
+    if (dirSteps.length >= 2 || (dirSteps.length === 1 && isRunning)) {
       if (!isRunning || sentFinalReport) {
         out.steps = dirSteps.map(title => ({ title, status: 'done' }));
       } else {
-        const activeIdx = Math.min(dirSteps.length - 1, Math.floor(toolTurns / 2));
+        const activeIdx = toolTurns === 0 ? 0 : Math.min(dirSteps.length - 1, Math.floor(toolTurns / 2));
         out.steps = dirSteps.map((title, idx) => ({
           title,
           status: idx < activeIdx ? 'done' : (idx === activeIdx ? 'in_progress' : 'pending'),

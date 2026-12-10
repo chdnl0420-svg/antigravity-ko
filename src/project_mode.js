@@ -210,6 +210,10 @@
           font-size: 11.5px !important;
           color: #64748b !important;
         }
+        /* 컨트롤 타워 초기 시스템 지침 및 지침 업데이트 말풍선은 채팅 화면에서 숨김 */
+        .ag-ct-hidden-sysmsg {
+          display: none !important;
+        }
         /* 컨트롤 타워 본체(상단 전용 그룹에 표시) 및 자식 스레드(우측 패널에 표시)는 일반 목록에서 숨김 */
         .ag-proj-hidden-child {
           display: none !important;
@@ -1223,9 +1227,23 @@
       }
     }
 
+    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]/;
+    function hideControlTowerSystemBubbles() {
+      const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+      for (let i = 0; i < bubbles.length; i++) {
+        const el = bubbles[i];
+        if (el.classList.contains('ag-ct-hidden-sysmsg')) continue;
+        const txt = (el.textContent || '').trim();
+        if (!txt || !SYS_PROMPT_HIDE_RE.test(txt)) continue;
+        const target = el.closest('[data-testid="user-message-bubble"]') || el;
+        target.classList.add('ag-ct-hidden-sysmsg');
+      }
+    }
+
     function styleSidebar() {
       injectStyles();
       renderControlTowerGroup();
+      hideControlTowerSystemBubbles();
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];

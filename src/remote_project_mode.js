@@ -156,6 +156,7 @@
         .ag-rct-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
         .ag-rct-hidden { display: none !important; }
+        .ag-ct-hidden-sysmsg { display: none !important; }
 
         #ag-rct-pane {
           position: fixed !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: ${PANE_W}px !important; z-index: 9500 !important;
@@ -420,9 +421,23 @@
       setTimeout(() => tIn.focus(), 40);
     }
 
+    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]/;
+    function hideControlTowerSystemBubbles() {
+      const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+      for (let i = 0; i < bubbles.length; i++) {
+        const el = bubbles[i];
+        if (el.classList.contains('ag-ct-hidden-sysmsg')) continue;
+        const txt = (el.textContent || '').trim();
+        if (!txt || !SYS_PROMPT_HIDE_RE.test(txt)) continue;
+        const target = el.closest('[data-testid="user-message-bubble"]') || el;
+        target.classList.add('ag-ct-hidden-sysmsg');
+      }
+    }
+
     function styleSidebar() {
       if (!getMediaCfg()) return;
       injectStyles();
+      hideControlTowerSystemBubbles();
       const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]');
       if (sidebar) {
         let group = document.getElementById('ag-rct-group');

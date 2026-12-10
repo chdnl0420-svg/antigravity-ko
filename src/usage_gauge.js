@@ -47,7 +47,145 @@
     }
 
     const RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
+    const UUID_RE = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i;
+    const MEDIA_CFG_KEY = 'ag_ko_remote_media_cfg';
     let csrf = null, groups = null, fetchedAt = 0, inflight = null;
+    let ctUsage = null, ctUsageConvId = '', cachedRemoteMediaCfg = null;
+
+    if (isRemoteWeb) {
+      window.addEventListener('message', ev => {
+        if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
+          cachedRemoteMediaCfg = ev.data.cfg;
+        }
+      });
+    }
+
+    function getCurrentConvId() {
+      const view = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+      if (view) {
+        const cid = view.getAttribute('data-cascade-id') || '';
+        if (UUID_RE.test(cid)) return cid;
+      }
+      const m = UUID_RE.exec((location.pathname || '') + ' ' + (location.search || '') + ' ' + (location.hash || ''));
+      return m ? m[1] : '';
+    }
+
+    function getRemoteMediaCfg() {
+      if (cachedRemoteMediaCfg && cachedRemoteMediaCfg.url) return cachedRemoteMediaCfg;
+      if (window.__agKoRemoteMediaCfg && window.__agKoRemoteMediaCfg.url) {
+        cachedRemoteMediaCfg = window.__agKoRemoteMediaCfg;
+        return cachedRemoteMediaCfg;
+      }
+      try {
+        const raw = localStorage.getItem(MEDIA_CFG_KEY);
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (p && p.url) {
+            cachedRemoteMediaCfg = { url: String(p.url).trim().replace(/\/+$/, ''), token: String(p.token || '').trim() };
+            return cachedRemoteMediaCfg;
+          }
+        }
+      } catch {}
+      return null;
+    }
+
+    async function loadCtUsage() {
+      const convId = getCurrentConvId();
+      if (convId !== ctUsageConvId) ctUsage = null;
+      ctUsageConvId = convId;
+      if (!convId) { ctUsage = null; return null; }
+      try {
+        let res = null;
+        if (!isRemoteWeb && ipc) {
+          res = await ipc.invoke('ag-ko-proj-usage', { conversationId: convId, windowDays: 7 });
+        } else if (isRemoteWeb) {
+          const cfg = getRemoteMediaCfg();
+          if (cfg && cfg.url) {
+            const url = `${cfg.url}/api/projects/usage?conversationId=${encodeURIComponent(convId)}&days=7&token=${encodeURIComponent(cfg.token || '')}`;
+            const r = await fetch(url);
+            if (r.ok) res = await r.json();
+          }
+        }
+        if (ctUsageConvId === convId) {
+          ctUsage = (res && res.isControlTower) ? res : null;
+        }
+      } catch {
+        if (ctUsageConvId === convId) ctUsage = null;
+      }
+      if (pop) { fillPop(); place(); }
+      return ctUsage;
+    }
+
+    function fmtTok(n) {
+      const v = Number(n || 0);
+      if (v >= 1e6) return (v / 1e6).toFixed(v >= 1e7 ? 1 : 2) + 'M';
+      if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K';
+      return String(Math.round(v));
+    }
+    function fmtExact(n) {
+      return Number(n || 0).toLocaleString('ko-KR');
+    }
+    function makeCtSection(u) {
+      const sec = document.createElement('div');
+      sec.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(127,127,127,.22)';
+
+      const head = document.createElement('div');
+      head.style.cssText = 'display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px';
+      const titleWrap = document.createElement('div');
+      titleWrap.style.cssText = 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      titleWrap.textContent = '컨트롤 타워 사용량';
+      const winTag = document.createElement('span');
+      winTag.style.cssText = 'opacity:.6;font-weight:400;font-size:11px';
+      winTag.textContent = ` · 최근 ${u.windowDays || 7}일`;
+      titleWrap.appendChild(winTag);
+
+      const tot = document.createElement('span');
+      tot.style.cssText = 'font-variant-numeric:tabular-nums;font-weight:700;color:#93c5fd;flex:none';
+      tot.textContent = fmtTok(u.totalTokens);
+      tot.title = `전체 ${fmtExact(u.totalTokens)} (입력 ${fmtExact(u.inputTokens)} · 캐시 ${fmtExact(u.cacheReadTokens)} · 출력 ${fmtExact(u.outputTokens)})`;
+      head.append(titleWrap, tot);
+      sec.appendChild(head);
+
+      const list = document.createElement('div');
+      list.style.cssText = 'display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;padding-right:2px';
+
+      const baseTotal = Math.max(1, Number(u.totalTokens || 0));
+      const rows = [
+        { label: `본체 · ${u.controlTower?.title || u.title || '컨트롤 타워'}`, data: u.controlTower || {}, accent: '#60a5fa' },
+        ...((u.threads || []).map(t => ({ label: t.title || '스레드', data: t, accent: '#a78bfa' }))),
+      ];
+
+      for (const item of rows) {
+        const d = item.data || {};
+        const tok = Number(d.totalTokens || 0);
+        const pct = u.totalTokens > 0 ? Math.min(100, (tok / baseTotal) * 100) : 0;
+
+        const rowWrap = document.createElement('div');
+        rowWrap.title = `${item.label}\n합계 ${fmtExact(tok)} (입력 ${fmtExact(d.inputTokens)} · 캐시 ${fmtExact(d.cacheReadTokens)} · 출력 ${fmtExact(d.outputTokens)})`;
+
+        const rTop = document.createElement('div');
+        rTop.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px';
+        const rName = document.createElement('span');
+        rName.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.9';
+        rName.textContent = item.label;
+        const rVal = document.createElement('span');
+        rVal.style.cssText = 'font-variant-numeric:tabular-nums;font-size:11px;opacity:.82;flex:none';
+        rVal.textContent = fmtTok(tok);
+        rTop.append(rName, rVal);
+
+        const track = document.createElement('div');
+        track.style.cssText = 'height:5px;border-radius:2px;background:rgba(127,127,127,.22);overflow:hidden;margin-top:2px';
+        const fill = document.createElement('div');
+        fill.style.cssText = `height:100%;width:${tok > 0 ? Math.max(2, pct).toFixed(1) : '0'}%;background:${item.accent}`;
+        track.appendChild(fill);
+
+        rowWrap.append(rTop, track);
+        list.appendChild(rowWrap);
+      }
+
+      sec.appendChild(list);
+      return sec;
+    }
 
     // 앱과 같은 방식: 페이지 HTML 에 들어 있는 csrfToken 을 쓰고, 없으면 저장된 값을 쓴다.
     async function token(fresh) {
@@ -239,8 +377,11 @@
         }
         pop.appendChild(gWrap);
       }
+      if (ctUsage && ctUsage.isControlTower) {
+        pop.appendChild(makeCtSection(ctUsage));
+      }
       const foot = document.createElement('div');
-      foot.style.cssText = 'opacity:.5;font-size:11px';
+      foot.style.cssText = 'opacity:.5;font-size:11px;margin-top:6px';
       foot.textContent = `${new Date(fetchedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준`;
       pop.appendChild(foot);
     }
@@ -258,10 +399,11 @@
       pop.setAttribute('role', 'tooltip');
       pop.setAttribute('data-ag-usage-pop', '1');
       pop.className = 'compact-tooltip surface-glass bg-card text-secondary-foreground border border-border rounded-md text-sm';
-      pop.style.cssText += ';position:fixed;z-index:9000;width:280px;padding:10px 12px;line-height:1.45';
+      pop.style.cssText += ';position:fixed;z-index:9000;width:300px;max-height:calc(100vh - 24px);overflow-y:auto;padding:10px 12px;line-height:1.45';
       document.body.appendChild(pop);
       fillPop(); place();
       load(true).then(() => place());
+      loadCtUsage();
     }
     document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target) && !(btn && btn.contains(e.target))) closePop(); }, true);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); }, true);

@@ -26,6 +26,9 @@
 
     try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
 
+    let ipc = null;
+    try { ipc = require('electron').ipcRenderer; } catch {}
+
     function getMediaCfg() {
       if (cachedCfg && cachedCfg.url) return cachedCfg;
       if (window.__agKoRemoteMediaCfg && window.__agKoRemoteMediaCfg.url) {
@@ -45,9 +48,24 @@
       return null;
     }
 
+    function requestMediaCfg() {
+      if (window === window.top && ipc) {
+        ipc.invoke('ag-ko-get-remote-media-cfg').then(cfg => {
+          if (cfg && cfg.url) {
+            cachedCfg = { url: String(cfg.url).trim().replace(/\/+$/, ''), token: String(cfg.token || '').trim() };
+            try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
+            void refreshProjects();
+          }
+        }).catch(() => {});
+      } else if (window !== window.top) {
+        try { window.top.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG_REQ' }, '*'); } catch {}
+      }
+    }
+
     window.addEventListener('message', ev => {
-      if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
-        cachedCfg = ev.data.cfg;
+      if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg && ev.data.cfg.url) {
+        cachedCfg = { url: String(ev.data.cfg.url).trim().replace(/\/+$/, ''), token: String(ev.data.cfg.token || '').trim() };
+        try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
         void refreshProjects();
       }
     });
@@ -434,14 +452,30 @@
       }
     }
 
+    function findSidebarContainer() {
+      const list = document.querySelectorAll('[data-testid="conversation-list-sidebar"]');
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (el.offsetParent !== null || el.getBoundingClientRect().height > 0) return el;
+      }
+      if (list.length) return list[0];
+      const anyRow = document.querySelector('[data-testid="conversation-row-sidebar"]');
+      if (anyRow) {
+        return anyRow.closest('[role="navigation"], aside, nav') || anyRow.parentElement;
+      }
+      return null;
+    }
+
     function styleSidebar() {
       if (!getMediaCfg()) return;
       injectStyles();
       hideControlTowerSystemBubbles();
-      const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]');
+      const sidebar = findSidebarContainer();
       if (sidebar) {
         let group = document.getElementById('ag-rct-group');
+        let recreated = false;
         if (!group) {
+          recreated = true;
           group = document.createElement('div');
           group.id = 'ag-rct-group';
           group.setAttribute('data-ag-ko-skip', '1');
@@ -460,9 +494,9 @@
 
         const items = Object.values(projectsMap || {}).sort((a, b) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
         const sig = `${activeProjectId}|` + items.map(p => `${p.id}:${p.title}`).join('|');
-        if (sig !== lastGroupSig) {
+        const ls = group.querySelector('.ag-rct-list');
+        if (recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0 && items.length > 0)) {
           lastGroupSig = sig;
-          const ls = group.querySelector('.ag-rct-list');
           if (ls) {
             while (ls.firstChild) ls.removeChild(ls.firstChild);
             for (const proj of items) {
@@ -539,10 +573,34 @@
       }
     }
 
+    let styleRaf = false;
+    function scheduleStyleSidebar() {
+      if (styleRaf) return;
+      styleRaf = true;
+      requestAnimationFrame(() => {
+        styleRaf = false;
+        styleSidebar();
+      });
+    }
+
     document.addEventListener('click', () => { if (dropdownOpen) { dropdownOpen = false; renderDropdown(); } });
     const start = () => {
+      if (!getMediaCfg()) {
+        requestMediaCfg();
+        setTimeout(() => { if (!getMediaCfg()) requestMediaCfg(); }, 800);
+        setTimeout(() => { if (!getMediaCfg()) requestMediaCfg(); }, 2500);
+      }
       void refreshProjects();
-      new MutationObserver(() => { styleSidebar(); }).observe(document.body || document.documentElement, { childList: true, subtree: true });
+      new MutationObserver(() => { scheduleStyleSidebar(); }).observe(document.documentElement, { childList: true, subtree: true });
+      setInterval(() => {
+        if (document.visibilityState !== 'visible') return;
+        if (!getMediaCfg()) { requestMediaCfg(); return; }
+        const sidebar = findSidebarContainer();
+        const group = document.getElementById('ag-rct-group');
+        if (sidebar && (!group || group.parentNode !== sidebar || sidebar.firstChild !== group)) {
+          styleSidebar();
+        }
+      }, 1500);
       setInterval(() => {
         if (document.visibilityState !== 'visible') return;
         const cid = getCurrentConvId();

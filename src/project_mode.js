@@ -917,11 +917,13 @@
       return [
         `당신은 "${title || '컨트롤 타워'}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
         '',
-        '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙으로 동작하세요:',
-        '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 작업을 독립적인 단위로 나누어 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 자식 스레드 세션을 생성해 위임하세요.',
-        '2. 자식 스레드를 생성할 때 이 컨트롤 타워의 공통 지침과 컨텍스트를 반드시 Prompt에 포함하세요.',
-        '3. 사용자가 진행 중인 작업에 대해 방향 수정이나 추가 지시를 하면, 해당 스레드의 `conversationId`로 `send_message`를 보내 지시를 전달하세요.',
-        '4. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+        '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙과 우선순위로 동작하세요:',
+        '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 자식 스레드에 작업을 위임하세요.',
+        '2. [우선순위 1 — 중첩 금지 작업] 같은 파일·저장소·빌드 대상이거나 기존 스레드 작업의 연장·수정·추가 지시는 새 스레드를 만들지 말고 반드시 해당 기존 스레드의 `conversationId`로 `send_message`를 보내 작업을 추가하세요.',
+        '3. [우선순위 2 — 노는 스레드 우선 재사용] 독립 작업(병렬 가능)이라도 새 스레드를 생성하기 전에 먼저 `manage_subagents(Action="list")` 등으로 대기(노는) 중인 스레드가 있는지 확인하고, 노는 스레드가 있으면 새 스레드를 만들지 말고 그 스레드에 `send_message`로 위임하세요.',
+        '4. [우선순위 3 — 새 스레드 최소 생성] 노는 스레드가 없고 모든 기존 스레드가 작업 중일 때, 중첩 처리해도 되는 독립 작업(서로 다른 파일·저장소, 독립 조사 등)에 한해서만 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 최소한(동시 활성 스레드 2~3개 이내)으로 새 스레드를 생성하세요. 스레드를 무제한으로 계속 늘리지 마세요.',
+        '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
+        '6. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
       ].join('\n');
     }
 
@@ -1153,7 +1155,9 @@
       if (!sidebar) return;
 
       let group = document.getElementById('ag-ko-ct-group');
+      let recreated = false;
       if (!group) {
+        recreated = true;
         group = document.createElement('div');
         group.id = 'ag-ko-ct-group';
         group.setAttribute('data-ag-ko-skip', '1');
@@ -1191,10 +1195,9 @@
         String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
       );
       const sig = `${activeProjectId}|` + items.map(p => `${p.id}:${p.title}`).join('|');
-      if (sig === lastSidebarGroupSig) return;
-      lastSidebarGroupSig = sig;
-
       const list = group.querySelector('.ag-ct-list');
+      if (!recreated && sig === lastSidebarGroupSig && list && list.childElementCount > 0) return;
+      lastSidebarGroupSig = sig;
       if (!list) return;
       while (list.firstChild) list.removeChild(list.firstChild);
 
@@ -1355,9 +1358,15 @@
     const start = () => {
       injectStyles();
       void refreshProjects();
+      let styleRaf = false;
       new MutationObserver(() => {
-        styleSidebar();
-      }).observe(document.body || document.documentElement, { childList: true, subtree: true });
+        if (styleRaf) return;
+        styleRaf = true;
+        requestAnimationFrame(() => {
+          styleRaf = false;
+          styleSidebar();
+        });
+      }).observe(document.documentElement, { childList: true, subtree: true });
 
       // 주기적으로 현재 프로젝트의 자식 스레드(invoke_subagent) 자동 감지 & 상태 갱신
       setInterval(() => {

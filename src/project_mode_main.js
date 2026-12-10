@@ -127,11 +127,13 @@ function defaultControlTowerInstructions(title) {
   return [
     `당신은 "${title}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
     '',
-    '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙으로 동작하세요:',
-    '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 작업을 독립적인 단위로 나누어 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 자식 스레드 세션을 생성해 위임하세요.',
-    '2. 자식 스레드를 생성할 때 이 컨트롤 타워의 공통 지침과 컨텍스트를 반드시 Prompt에 포함하세요.',
-    '3. 사용자가 진행 중인 작업에 대해 방향 수정이나 추가 지시를 하면, 해당 스레드의 `conversationId`로 `send_message`를 보내 지시를 전달하세요.',
-    '4. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+    '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙과 우선순위로 동작하세요:',
+    '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 자식 스레드에 작업을 위임하세요.',
+    '2. [우선순위 1 — 중첩 금지 작업] 같은 파일·저장소·빌드 대상이거나 기존 스레드 작업의 연장·수정·추가 지시는 새 스레드를 만들지 말고 반드시 해당 기존 스레드의 `conversationId`로 `send_message`를 보내 작업을 추가하세요.',
+    '3. [우선순위 2 — 노는 스레드 우선 재사용] 독립 작업(병렬 가능)이라도 새 스레드를 생성하기 전에 먼저 `manage_subagents(Action="list")` 등으로 대기(노는) 중인 스레드가 있는지 확인하고, 노는 스레드가 있으면 새 스레드를 만들지 말고 그 스레드에 `send_message`로 위임하세요.',
+    '4. [우선순위 3 — 새 스레드 최소 생성] 노는 스레드가 없고 모든 기존 스레드가 작업 중일 때, 중첩 처리해도 되는 독립 작업(서로 다른 파일·저장소, 독립 조사 등)에 한해서만 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 최소한(동시 활성 스레드 2~3개 이내)으로 새 스레드를 생성하세요. 스레드를 무제한으로 계속 늘리지 마세요.',
+    '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
+    '6. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
   ].join('\n');
 }
 
@@ -579,4 +581,138 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
   }
 
   return true;
+});
+
+function readConvTokenUsage(convId, cutoffMs) {
+  const out = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
+  if (!UUID_RE.test(convId)) return out;
+  const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
+  try {
+    if (!fs.existsSync(logPath)) return out;
+    const raw = fs.readFileSync(logPath, 'utf8');
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line || !line.includes('_tokens')) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      if (cutoffMs > 0 && obj.created_at) {
+        const ts = Date.parse(obj.created_at);
+        if (Number.isFinite(ts) && ts < cutoffMs) continue;
+      }
+      const inp = Number(obj.input_tokens || 0);
+      const cache = Number(obj.cache_read_tokens || 0);
+      const outp = Number(obj.output_tokens || 0);
+      if (inp > 0 || cache > 0 || outp > 0) {
+        out.inputTokens += inp;
+        out.cacheReadTokens += cache;
+        out.outputTokens += outp;
+        out.totalTokens += inp + cache + outp;
+        out.turns += 1;
+      }
+    }
+  } catch {}
+  return out;
+}
+
+function findProjectForConversation(store, convId) {
+  const projects = store.projects || {};
+  if (projects[convId]) return projects[convId];
+  for (const proj of Object.values(projects)) {
+    if (!proj || !proj.id) continue;
+    for (const mt of (proj.manualThreads || [])) {
+      if (mt && mt.id === convId) return proj;
+    }
+    for (const sub of extractSubagentIdsFromTranscript(proj.id)) {
+      if (sub.id === convId) return proj;
+    }
+  }
+  return null;
+}
+
+function isValidLocalSender(event) {
+  const frame = event.senderFrame;
+  if (!frame || frame.parent) return false;
+  try {
+    const u = new URL(frame.url);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  } catch { return false; }
+}
+
+ipcMain.handle('ag-ko-proj-usage', async (event, payload) => {
+  if (!isValidLocalSender(event)) return { isControlTower: false };
+  const convId = String(payload?.conversationId || '').trim();
+  const windowDays = Math.max(1, Math.min(90, Number(payload?.windowDays) || 7));
+  if (!UUID_RE.test(convId)) return { isControlTower: false };
+
+  const store = loadStore();
+  const proj = findProjectForConversation(store, convId);
+  if (!proj || !proj.id) return { isControlTower: false };
+
+  const cutoffMs = Date.now() - windowDays * 24 * 60 * 60 * 1000;
+  const ctUsage = readConvTokenUsage(proj.id, cutoffMs);
+
+  const threadMap = new Map();
+  try {
+    const r = await callLocalLs('product.v1.ConversationService', 'ListConversations', {
+      parentConversationId: proj.id,
+      pageSize: 50,
+      includeArchived: true,
+    }, 3000);
+    for (const c of (r?.conversations || [])) {
+      if (!c || !c.id) continue;
+      threadMap.set(c.id, {
+        id: c.id,
+        title: c.annotations?.title || c.state?.summary || '스레드',
+        runState: c.state?.runState || 'RUN_STATE_IDLE',
+      });
+    }
+  } catch {}
+
+  for (const sub of extractSubagentIdsFromTranscript(proj.id)) {
+    if (!threadMap.has(sub.id)) {
+      threadMap.set(sub.id, { id: sub.id, title: sub.role || '작업 스레드', runState: 'RUN_STATE_IDLE' });
+    } else if (sub.role && threadMap.get(sub.id).title === '스레드') {
+      threadMap.get(sub.id).title = sub.role;
+    }
+  }
+  for (const mt of (proj.manualThreads || [])) {
+    if (mt && mt.id && !threadMap.has(mt.id)) {
+      threadMap.set(mt.id, { id: mt.id, title: mt.title || '스레드', runState: 'RUN_STATE_IDLE' });
+    }
+  }
+
+  const threads = [...threadMap.values()].map(t => ({
+    ...t,
+    ...readConvTokenUsage(t.id, cutoffMs),
+  }));
+  threads.sort((a, b) => (b.totalTokens - a.totalTokens) || String(a.title).localeCompare(String(b.title)));
+
+  let totalTokens = ctUsage.totalTokens;
+  let inputTokens = ctUsage.inputTokens;
+  let cacheReadTokens = ctUsage.cacheReadTokens;
+  let outputTokens = ctUsage.outputTokens;
+  for (const t of threads) {
+    totalTokens += t.totalTokens;
+    inputTokens += t.inputTokens;
+    cacheReadTokens += t.cacheReadTokens;
+    outputTokens += t.outputTokens;
+  }
+
+  return {
+    isControlTower: true,
+    windowDays,
+    projectId: proj.id,
+    title: proj.title || '컨트롤 타워',
+    totalTokens,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    controlTower: {
+      id: proj.id,
+      title: proj.title || '컨트롤 타워',
+      ...ctUsage,
+    },
+    threads,
+  };
 });

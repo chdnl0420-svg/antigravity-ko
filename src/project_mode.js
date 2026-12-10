@@ -76,68 +76,113 @@
           max-width: calc(100vw - var(--ag-proj-pane-w, 0px)) !important;
         }
 
-        /* 왼쪽 사이드바: 새 프로젝트 생성 버튼 */
-        #ag-ko-new-project-btn {
+        /* 왼쪽 사이드바 상단: 컨트롤 타워 전용 그룹 */
+        #ag-ko-ct-group {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 4px !important;
+          width: 100% !important;
+          padding: 8px 8px 10px 8px !important;
+          margin-bottom: 6px !important;
+          border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+          box-sizing: border-box !important;
+          flex-shrink: 0 !important;
+        }
+        .ag-ct-group-hdr {
           display: flex !important;
           align-items: center !important;
-          justify-content: center !important;
+          justify-content: space-between !important;
           gap: 6px !important;
-          width: calc(100% - 16px) !important;
-          margin: 8px 8px 6px 8px !important;
-          padding: 7px 10px !important;
-          border-radius: 8px !important;
-          border: 1px solid rgba(129, 140, 248, 0.35) !important;
-          background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(139, 92, 246, 0.14)) !important;
-          color: #e0e7ff !important;
-          font-size: 12.5px !important;
-          font-weight: 600 !important;
-          cursor: pointer !important;
-          transition: background 150ms ease, border-color 150ms ease !important;
-          box-sizing: border-box !important;
+          padding: 2px 4px 4px 4px !important;
+          user-select: none !important;
         }
-        #ag-ko-new-project-btn:hover {
-          background: linear-gradient(135deg, rgba(99, 102, 241, 0.34), rgba(139, 92, 246, 0.24)) !important;
-          border-color: rgba(165, 180, 252, 0.6) !important;
-        }
-
-        /* 왼쪽 사이드바: 프로젝트 타입 세션 전용 디자인 */
-        .ag-proj-sidebar-row {
-          position: relative !important;
-          margin: 3px 6px !important;
-          border-radius: 9px !important;
-          border: 1px solid rgba(129, 140, 248, 0.28) !important;
-          border-left: 3px solid #6366f1 !important;
-          background: linear-gradient(90deg, rgba(99, 102, 241, 0.16), rgba(99, 102, 241, 0.03)) !important;
-          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
-        }
-        .ag-proj-sidebar-row:hover {
-          background: linear-gradient(90deg, rgba(99, 102, 241, 0.24), rgba(99, 102, 241, 0.07)) !important;
-          border-color: rgba(165, 180, 252, 0.45) !important;
-        }
-        .ag-proj-badge {
+        .ag-ct-group-title {
           display: inline-flex !important;
           align-items: center !important;
-          gap: 4px !important;
-          margin-right: 6px !important;
-          padding: 1px 6px !important;
-          border-radius: 5px !important;
-          background: rgba(99, 102, 241, 0.28) !important;
-          border: 1px solid rgba(165, 180, 252, 0.38) !important;
-          color: #c7d2fe !important;
-          font-size: 10px !important;
+          gap: 6px !important;
+          font-size: 11.5px !important;
           font-weight: 700 !important;
+          color: #a5b4fc !important;
           letter-spacing: 0.02em !important;
-          flex-shrink: 0 !important;
-          vertical-align: middle !important;
         }
-        .ag-proj-badge-dot {
-          width: 5px !important;
-          height: 5px !important;
+        .ag-ct-group-dot {
+          width: 6px !important;
+          height: 6px !important;
           border-radius: 50% !important;
           background: #818cf8 !important;
-          box-shadow: 0 0 6px #818cf8 !important;
+          box-shadow: 0 0 8px #818cf8 !important;
+          flex-shrink: 0 !important;
         }
-        /* 자식 스레드는 왼쪽 일반 세션 목록에서 숨기고 프로젝트 안에서만 표시 */
+        .ag-ct-add-btn {
+          display: inline-flex !important;
+          align-items: center !important;
+          gap: 3px !important;
+          height: 22px !important;
+          padding: 0 8px !important;
+          border-radius: 6px !important;
+          border: 1px solid rgba(129, 140, 248, 0.38) !important;
+          background: rgba(99, 102, 241, 0.2) !important;
+          color: #e0e7ff !important;
+          font-size: 11px !important;
+          font-weight: 600 !important;
+          cursor: pointer !important;
+          flex-shrink: 0 !important;
+        }
+        .ag-ct-add-btn:hover {
+          background: rgba(99, 102, 241, 0.36) !important;
+          border-color: rgba(165, 180, 252, 0.65) !important;
+        }
+        .ag-ct-list {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 4px !important;
+          width: 100% !important;
+          box-sizing: border-box !important;
+        }
+        .ag-ct-item {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+          width: 100% !important;
+          min-width: 0 !important;
+          padding: 7px 10px !important;
+          border-radius: 8px !important;
+          border: 1px solid rgba(129, 140, 248, 0.22) !important;
+          border-left: 3px solid #6366f1 !important;
+          background: linear-gradient(90deg, rgba(99, 102, 241, 0.14), rgba(99, 102, 241, 0.03)) !important;
+          color: #e2e8f0 !important;
+          font-size: 12.5px !important;
+          font-weight: 500 !important;
+          text-align: left !important;
+          cursor: pointer !important;
+          box-sizing: border-box !important;
+          overflow: hidden !important;
+          transition: background 140ms ease, border-color 140ms ease !important;
+        }
+        .ag-ct-item:hover {
+          background: linear-gradient(90deg, rgba(99, 102, 241, 0.24), rgba(99, 102, 241, 0.08)) !important;
+          border-color: rgba(165, 180, 252, 0.45) !important;
+        }
+        .ag-ct-item.active {
+          background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important;
+          border-color: rgba(165, 180, 252, 0.65) !important;
+          color: #ffffff !important;
+          font-weight: 600 !important;
+        }
+        .ag-ct-item-name {
+          flex: 1 1 auto !important;
+          min-width: 0 !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          white-space: nowrap !important;
+          line-height: 1.3 !important;
+        }
+        .ag-ct-empty {
+          padding: 6px 8px !important;
+          font-size: 11.5px !important;
+          color: #64748b !important;
+        }
+        /* 컨트롤 타워 본체(상단 전용 그룹에 표시) 및 자식 스레드(우측 패널에 표시)는 일반 목록에서 숨김 */
         .ag-proj-hidden-child {
           display: none !important;
         }
@@ -730,7 +775,7 @@
 
         const lbl1 = document.createElement('div');
         lbl1.className = 'ag-proj-label';
-        lbl1.textContent = '프로젝트 이름';
+        lbl1.textContent = '컨트롤 타워 이름';
         const titleIn = document.createElement('input');
         titleIn.className = 'ag-proj-input';
         titleIn.value = proj.title || '';
@@ -844,14 +889,14 @@
 
       const heading = document.createElement('div');
       heading.className = 'ag-proj-modal-title';
-      heading.textContent = '새 프로젝트 만들기 (컨트롤 타워)';
+      heading.textContent = '새 컨트롤 타워 만들기';
 
       const lbl1 = document.createElement('div');
       lbl1.className = 'ag-proj-label';
-      lbl1.textContent = '프로젝트 이름';
+      lbl1.textContent = '컨트롤 타워 이름';
       const titleIn = document.createElement('input');
       titleIn.className = 'ag-proj-input';
-      titleIn.placeholder = '예: 주사위 게임 마무리';
+      titleIn.placeholder = '예: 엘리멘탈셰터, 주사위 게임 마무리';
 
       const lbl2 = document.createElement('div');
       lbl2.className = 'ag-proj-label';
@@ -881,10 +926,10 @@
       const submitBtn = document.createElement('button');
       submitBtn.type = 'button';
       submitBtn.className = 'ag-proj-primary-btn';
-      submitBtn.textContent = '프로젝트 생성';
+      submitBtn.textContent = '생성';
       submitBtn.addEventListener('click', async () => {
         const title = titleIn.value.trim();
-        if (!title) { errEl.textContent = '프로젝트 이름을 입력하세요.'; return; }
+        if (!title) { errEl.textContent = '이름을 입력하세요.'; return; }
         submitBtn.disabled = true;
         submitBtn.textContent = '생성 중...';
         errEl.textContent = '';
@@ -901,9 +946,9 @@
           openLocalConv(res.project.id);
           setTimeout(() => { checkActiveConversation(true); }, 250);
         } else {
-          errEl.textContent = res?.error || '프로젝트 생성 실패';
+          errEl.textContent = res?.error || '컨트롤 타워 생성 실패';
           submitBtn.disabled = false;
-          submitBtn.textContent = '프로젝트 생성';
+          submitBtn.textContent = '생성';
         }
       });
 
@@ -915,56 +960,99 @@
       setTimeout(() => titleIn.focus(), 40);
     }
 
-    function ensureNewProjectButton() {
+    let lastSidebarGroupSig = '';
+    function renderControlTowerGroup() {
       const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]');
       if (!sidebar) return;
-      if (document.getElementById('ag-ko-new-project-btn')) return;
 
-      const btn = document.createElement('button');
-      btn.id = 'ag-ko-new-project-btn';
-      btn.type = 'button';
-      btn.setAttribute('data-ag-ko-skip', '1');
-      btn.textContent = '＋ 새 프로젝트';
-      btn.addEventListener('click', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        openCreateProjectModal();
-      });
-      sidebar.insertBefore(btn, sidebar.firstChild);
+      let group = document.getElementById('ag-ko-ct-group');
+      if (!group) {
+        group = document.createElement('div');
+        group.id = 'ag-ko-ct-group';
+        group.setAttribute('data-ag-ko-skip', '1');
+
+        const hdr = document.createElement('div');
+        hdr.className = 'ag-ct-group-hdr';
+        const titleWrap = document.createElement('span');
+        titleWrap.className = 'ag-ct-group-title';
+        const dot = document.createElement('span');
+        dot.className = 'ag-ct-group-dot';
+        const titleTxt = document.createElement('span');
+        titleTxt.textContent = '컨트롤 타워';
+        titleWrap.append(dot, titleTxt);
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'ag-ct-add-btn';
+        addBtn.textContent = '＋ 새로 만들기';
+        addBtn.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openCreateProjectModal();
+        });
+        hdr.append(titleWrap, addBtn);
+
+        const list = document.createElement('div');
+        list.className = 'ag-ct-list';
+        group.append(hdr, list);
+      }
+      if (group.parentNode !== sidebar || sidebar.firstChild !== group) {
+        sidebar.insertBefore(group, sidebar.firstChild);
+      }
+
+      const items = Object.values(projectsMap || {}).sort((a, b) =>
+        String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
+      );
+      const sig = `${activeProjectId}|` + items.map(p => `${p.id}:${p.title}`).join('|');
+      if (sig === lastSidebarGroupSig) return;
+      lastSidebarGroupSig = sig;
+
+      const list = group.querySelector('.ag-ct-list');
+      if (!list) return;
+      while (list.firstChild) list.removeChild(list.firstChild);
+
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ag-ct-empty';
+        empty.textContent = '생성된 컨트롤 타워가 없습니다';
+        list.appendChild(empty);
+        return;
+      }
+
+      for (const proj of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ag-ct-item' + (proj.id === activeProjectId ? ' active' : '');
+        btn.title = proj.title || '컨트롤 타워';
+        const dot = document.createElement('span');
+        dot.className = 'ag-ct-group-dot';
+        const name = document.createElement('span');
+        name.className = 'ag-ct-item-name';
+        name.textContent = proj.title || '컨트롤 타워';
+        btn.append(dot, name);
+        btn.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openLocalConv(proj.id);
+          setTimeout(() => checkActiveConversation(false), 60);
+        });
+        list.appendChild(btn);
+      }
     }
 
     function styleSidebar() {
       injectStyles();
-      ensureNewProjectButton();
+      renderControlTowerGroup();
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const cid = row.getAttribute('data-cascade-id') || '';
         if (!cid) continue;
 
-        if (projectsMap[cid]) {
-          row.classList.add('ag-proj-sidebar-row');
-          row.classList.remove('ag-proj-hidden-child');
-          if (!row.querySelector('.ag-proj-badge')) {
-            const badge = document.createElement('span');
-            badge.className = 'ag-proj-badge';
-            badge.setAttribute('data-ag-ko-skip', '1');
-            const dot = document.createElement('span');
-            dot.className = 'ag-proj-badge-dot';
-            const txt = document.createElement('span');
-            txt.textContent = '프로젝트';
-            badge.append(dot, txt);
-            const target = row.querySelector('a, button, span') || row;
-            if (target.firstChild) target.insertBefore(badge, target.firstChild);
-            else target.appendChild(badge);
-          }
-        } else if (childIdsSet.has(cid)) {
+        if (projectsMap[cid] || childIdsSet.has(cid)) {
           row.classList.add('ag-proj-hidden-child');
-          row.classList.remove('ag-proj-sidebar-row');
         } else {
-          row.classList.remove('ag-proj-sidebar-row', 'ag-proj-hidden-child');
-          const oldBadge = row.querySelector('.ag-proj-badge');
-          if (oldBadge) oldBadge.remove();
+          row.classList.remove('ag-proj-hidden-child');
         }
       }
     }
@@ -1019,6 +1107,7 @@
         activeTab = 'threads';
         threadsList = [];
         selectedThreadId = projectsMap[activeProjectId]?.lastSelectedThreadId || '';
+        styleSidebar();
         renderPane();
         if (activeProjectId) {
           void refreshThreads();

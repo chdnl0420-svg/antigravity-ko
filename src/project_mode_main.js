@@ -182,6 +182,7 @@ const THREAD_PANE_CSS = `
   .ag-ko-pu-wrap,
   [data-ag-ko-patch-update="1"],
   #ag-ko-project-pane,
+  #ag-ko-ct-group,
   #ag-ko-new-project-btn {
     display: none !important;
     width: 0 !important;

@@ -1,0 +1,527 @@
+'use strict';
+
+const { app, BrowserWindow, WebContentsView, ipcMain } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const https = require('node:https');
+
+const UUID_RE = /^[a-f0-9-]{36}$/i;
+const threadViews = new Map(); // ownerWinId -> { win, view, attached, loadedId, lastRectKey }
+
+function getStorePath() {
+  try { return path.join(app.getPath('userData'), 'ko-projects.json'); }
+  catch { return path.join(os.homedir(), '.ag-ko-projects.json'); }
+}
+
+function loadStore() {
+  try {
+    const p = getStorePath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (parsed && typeof parsed === 'object' && parsed.projects && typeof parsed.projects === 'object') {
+        return parsed;
+      }
+    }
+  } catch {}
+  return { projects: {} };
+}
+
+function saveStore(store) {
+  try {
+    const p = getStorePath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(store, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidHubSender(event) {
+  const frame = event.senderFrame;
+  if (!frame || frame.parent || !BrowserWindow.fromWebContents(event.sender)) return false;
+  try {
+    const u = new URL(frame.url);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  } catch { return false; }
+}
+
+function getLsInfo() {
+  try {
+    const ls = require('./languageServer');
+    const port = typeof ls.getLsPort === 'function' ? Number(ls.getLsPort() || 0) : 0;
+    const csrf = typeof ls.getLsCsrfToken === 'function' ? String(ls.getLsCsrfToken() || '') : '';
+    const baseUrl = typeof ls.getLsBaseUrl === 'function' ? String(ls.getLsBaseUrl() || '') : (port ? `https://127.0.0.1:${port}` : '');
+    return { port, csrf, baseUrl };
+  } catch {
+    return { port: 0, csrf: '', baseUrl: '' };
+  }
+}
+
+function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const { port, csrf } = getLsInfo();
+    if (!port) return reject(new Error('LS_NOT_READY'));
+    const body = JSON.stringify(payload || {});
+    const req = https.request({
+      hostname: '127.0.0.1',
+      port,
+      path: `/${servicePath}/${method}`,
+      method: 'POST',
+      rejectUnauthorized: false,
+      timeout: timeoutMs,
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'Connect-Protocol-Version': '1',
+        'x-codeium-csrf-token': csrf,
+        'x-antigravity-csrf-token': csrf,
+      },
+    }, res => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+          try { resolve(data ? JSON.parse(data) : {}); }
+          catch { resolve({}); }
+        } else {
+          reject(new Error(`LS_HTTP_${res.statusCode}: ${data.slice(0, 200)}`));
+        }
+      });
+    });
+    req.on('timeout', () => { req.destroy(new Error('LS_TIMEOUT')); });
+    req.on('error', err => reject(err));
+    req.write(body);
+    req.end();
+  });
+}
+
+function buildControlTowerPrompt(title, context) {
+  const ctxBlock = context && context.trim()
+    ? `\n\n[프로젝트 공유 컨텍스트]\n${context.trim()}`
+    : '';
+  return [
+    `당신은 프로젝트 "${title}"의 컨트롤 타워(오케스트레이터) 세션입니다.`,
+    '',
+    '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙으로 동작하세요:',
+    '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 작업을 독립적인 단위로 나누어 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 자식 스레드 세션을 생성해 위임하세요.',
+    '2. 사용자가 진행 중인 작업에 대해 방향 수정이나 추가 지시를 하면, 해당 스레드의 `conversationId`로 `send_message`를 보내 지시를 전달하세요.',
+    '3. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+    '4. 지금은 프로젝트가 방금 생성된 상태입니다. 컨트롤 타워 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.',
+  ].join('\n') + ctxBlock;
+}
+
+function extractSubagentIdsFromTranscript(convId) {
+  const found = [];
+  if (!UUID_RE.test(convId)) return found;
+  const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
+  try {
+    if (!fs.existsSync(logPath)) return found;
+    const raw = fs.readFileSync(logPath, 'utf8');
+    const seen = new Set();
+    const pendingRoles = [];
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      if (Array.isArray(obj.tool_calls)) {
+        for (const tc of obj.tool_calls) {
+          if (tc && tc.name === 'invoke_subagent') {
+            let role = tc.args?.Role || tc.arguments?.Role || '';
+            if (typeof role === 'string') {
+              role = role.trim();
+              if (role.startsWith('"') && role.endsWith('"')) {
+                try { role = JSON.parse(role); } catch {}
+              }
+            } else {
+              role = '';
+            }
+            pendingRoles.push(String(role || ''));
+          }
+        }
+      }
+      if (obj.type === 'GENERIC' && typeof obj.content === 'string' && obj.content.includes('Created the following subagent:')) {
+        const m = /"conversationId"\s*:\s*"([a-f0-9-]{36})"/i.exec(obj.content);
+        const role = pendingRoles.length ? pendingRoles.shift() : '';
+        if (m && m[1] && m[1] !== convId && !seen.has(m[1])) {
+          seen.add(m[1]);
+          found.push({ id: m[1], role });
+        }
+      }
+    }
+  } catch {}
+  return found;
+}
+
+function collectAllKnownChildIds(store) {
+  const childSet = new Set();
+  for (const proj of Object.values(store.projects || {})) {
+    if (!proj || !proj.id) continue;
+    for (const t of (proj.manualThreads || [])) {
+      if (t && t.id) childSet.add(t.id);
+    }
+    for (const sub of extractSubagentIdsFromTranscript(proj.id)) {
+      childSet.add(sub.id);
+    }
+  }
+  return [...childSet];
+}
+
+const THREAD_PANE_CSS = `
+  /* 우측 스레드 패널 내부에서는 왼쪽 사이드바와 상단 크롬을 숨기고 채팅/입력창만 깔끔하게 표시 */
+  [role="navigation"][aria-label="Sidebar"],
+  div:has(> [role="navigation"][aria-label="Sidebar"]),
+  [data-testid="conversation-list-sidebar"],
+  aside,
+  nav[aria-label*="sidebar" i],
+  .ag-ko-st-bar,
+  .ag-ko-pu-wrap,
+  [data-ag-ko-patch-update="1"],
+  #ag-ko-project-pane,
+  #ag-ko-new-project-btn {
+    display: none !important;
+    width: 0 !important;
+    min-width: 0 !important;
+  }
+  html, body {
+    overflow-x: hidden !important;
+  }
+`;
+
+const THREAD_PANE_PLACEHOLDER_JS = `(() => {
+  try {
+    window.__agKoThreadPane = true;
+    if (window.__agKoThreadPanePhInstalled) return;
+    window.__agKoThreadPanePhInstalled = true;
+    const patchPlaceholder = () => {
+      const ph = document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"] ~ div, [data-testid="agent-input-box"] [placeholder]');
+      if (ph && ph.getAttribute && ph.getAttribute('placeholder')) {
+        ph.setAttribute('placeholder', '이 스레드의 방향을 지시하세요...');
+      }
+    };
+    patchPlaceholder();
+    setInterval(patchPlaceholder, 1500);
+  } catch {}
+})();`;
+
+function ensureThreadView(ownerWin) {
+  const winId = ownerWin.id;
+  let entry = threadViews.get(winId);
+  if (entry && !entry.view.webContents.isDestroyed()) return entry;
+
+  const view = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  try { view.setBackgroundColor('#0d1017'); } catch {}
+
+  entry = { win: ownerWin, view, attached: false, loadedUrl: '', lastRectKey: '' };
+  threadViews.set(winId, entry);
+
+  const applyPaneChrome = () => {
+    try {
+      if (view.webContents.isDestroyed()) return;
+      view.webContents.insertCSS(THREAD_PANE_CSS, { cssOrigin: 'user' }).catch(() => {});
+      view.webContents.executeJavaScript(THREAD_PANE_PLACEHOLDER_JS, true).catch(() => {});
+    } catch {}
+  };
+  view.webContents.on('dom-ready', applyPaneChrome);
+  view.webContents.on('did-finish-load', applyPaneChrome);
+  view.webContents.on('did-navigate-in-page', applyPaneChrome);
+
+  ownerWin.once('closed', () => {
+    const cur = threadViews.get(winId);
+    if (cur === entry) threadViews.delete(winId);
+    try { if (!view.webContents.isDestroyed()) view.webContents.close(); } catch {}
+  });
+
+  return entry;
+}
+
+ipcMain.handle('ag-ko-proj-list', async (event) => {
+  if (!isValidHubSender(event)) return { projects: {}, childIds: [] };
+  const store = loadStore();
+  return {
+    projects: store.projects || {},
+    childIds: collectAllKnownChildIds(store),
+  };
+});
+
+ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
+  const title = String(payload?.title || '').trim();
+  const context = String(payload?.context || '').trim();
+  const workspaceProjectId = String(payload?.projectId || '').trim();
+  if (!title) return { ok: false, error: '프로젝트 이름을 입력하세요.' };
+
+  try {
+    const reqBody = {
+      title,
+      tags: ['ag-project'],
+      prompt: [{ text: buildControlTowerPrompt(title, context) }],
+    };
+    if (workspaceProjectId) reqBody.projectId = workspaceProjectId;
+
+    const resp = await callLocalLs('product.v1.ConversationService', 'CreateConversation', reqBody, 12000);
+    const conv = resp?.conversation || resp;
+    const convId = String(conv?.id || '').trim();
+    if (!UUID_RE.test(convId)) {
+      return { ok: false, error: '세션 생성 응답에서 ID를 찾지 못했습니다.' };
+    }
+
+    const store = loadStore();
+    const project = {
+      id: convId,
+      title,
+      context,
+      createdAt: new Date().toISOString(),
+      manualThreads: [],
+      lastSelectedThreadId: '',
+    };
+    store.projects[convId] = project;
+    saveStore(store);
+    return { ok: true, project };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err || '프로젝트 생성 실패') };
+  }
+});
+
+ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false };
+  const id = String(payload?.id || '').trim();
+  if (!UUID_RE.test(id)) return { ok: false };
+  const store = loadStore();
+  const proj = store.projects[id];
+  if (!proj) return { ok: false };
+
+  if (typeof payload.title === 'string' && payload.title.trim()) {
+    proj.title = payload.title.trim();
+    callLocalLs('product.v1.ConversationService', 'UpdateConversation', {
+      conversationId: id,
+      annotations: { title: proj.title },
+    }).catch(() => {});
+  }
+  if (typeof payload.context === 'string') {
+    proj.context = payload.context;
+  }
+  if (typeof payload.lastSelectedThreadId === 'string') {
+    proj.lastSelectedThreadId = payload.lastSelectedThreadId;
+  }
+  saveStore(store);
+  return { ok: true, project: proj };
+});
+
+ipcMain.handle('ag-ko-proj-delete', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false };
+  const id = String(payload?.id || '').trim();
+  const store = loadStore();
+  if (store.projects[id]) {
+    delete store.projects[id];
+    saveStore(store);
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
+  if (!isValidHubSender(event)) return { threads: [] };
+  const projectConvId = String(payload?.projectConvId || '').trim();
+  if (!UUID_RE.test(projectConvId)) return { threads: [] };
+
+  const store = loadStore();
+  const proj = store.projects[projectConvId];
+  const threadMap = new Map(); // id -> { id, title, runState, updateTime, source }
+
+  // 1) LS ConversationService: agent-started child conversations
+  try {
+    const res = await callLocalLs('product.v1.ConversationService', 'ListConversations', {
+      parentConversationId: projectConvId,
+      pageSize: 50,
+      includeArchived: false,
+    }, 5000);
+    for (const c of (res?.conversations || [])) {
+      if (!c?.id) continue;
+      threadMap.set(c.id, {
+        id: c.id,
+        title: c.annotations?.title || c.state?.summary || '스레드',
+        runState: c.state?.runState || 'RUN_STATE_IDLE',
+        updateTime: c.state?.updateTime || c.metadata?.createTime || '',
+        source: 'subagent',
+      });
+    }
+  } catch {}
+
+  // 2) transcript.jsonl subagent IDs (fallback / role titles)
+  for (const sub of extractSubagentIdsFromTranscript(projectConvId)) {
+    if (!threadMap.has(sub.id)) {
+      threadMap.set(sub.id, {
+        id: sub.id,
+        title: sub.role || '작업 스레드',
+        runState: 'RUN_STATE_IDLE',
+        updateTime: '',
+        source: 'subagent',
+      });
+    } else if (sub.role && threadMap.get(sub.id).title === '스레드') {
+      threadMap.get(sub.id).title = sub.role;
+    }
+  }
+
+  // 3) Manual threads created via the [+] button in the right panel
+  for (const mt of (proj?.manualThreads || [])) {
+    if (!mt?.id) continue;
+    if (!threadMap.has(mt.id)) {
+      threadMap.set(mt.id, {
+        id: mt.id,
+        title: mt.title || '스레드',
+        runState: 'RUN_STATE_IDLE',
+        updateTime: mt.createdAt || '',
+        source: 'manual',
+      });
+    }
+  }
+
+  // 4) Refresh live runState & title via GetConversation for each thread (in parallel)
+  const items = [...threadMap.values()];
+  await Promise.all(items.map(async item => {
+    try {
+      const c = await callLocalLs('product.v1.ConversationService', 'GetConversation', {
+        conversationId: item.id,
+      }, 3500);
+      if (c && c.id) {
+        const liveTitle = c.annotations?.title || c.state?.summary;
+        if (liveTitle) item.title = liveTitle;
+        if (c.state?.runState) item.runState = c.state.runState;
+        if (c.state?.updateTime) item.updateTime = c.state.updateTime;
+      }
+    } catch {}
+  }));
+
+  items.sort((a, b) => {
+    const aRun = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+    const bRun = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+    if (aRun !== bRun) return bRun - aRun;
+    return String(b.updateTime || '').localeCompare(String(a.updateTime || ''));
+  });
+
+  return { threads: items };
+});
+
+ipcMain.handle('ag-ko-proj-create-thread', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
+  const projectConvId = String(payload?.projectConvId || '').trim();
+  const title = String(payload?.title || '').trim() || '새 스레드';
+  const promptText = String(payload?.prompt || '').trim();
+  if (!UUID_RE.test(projectConvId)) return { ok: false, error: 'INVALID_PROJECT' };
+
+  const store = loadStore();
+  const proj = store.projects[projectConvId];
+  if (!proj) return { ok: false, error: 'PROJECT_NOT_FOUND' };
+
+  try {
+    const ctxNote = proj.context && proj.context.trim()
+      ? `\n\n[상위 프로젝트 "${proj.title}" 공유 컨텍스트]\n${proj.context.trim()}`
+      : '';
+    const fullPrompt = promptText
+      ? `[상위 프로젝트: ${proj.title}]${ctxNote}\n\n${promptText}`
+      : '';
+
+    const reqBody = {
+      title,
+      tags: ['ag-project-thread', `parent:${projectConvId}`],
+    };
+    if (fullPrompt) reqBody.prompt = [{ text: fullPrompt }];
+
+    const resp = await callLocalLs('product.v1.ConversationService', 'CreateConversation', reqBody, 12000);
+    const conv = resp?.conversation || resp;
+    const threadId = String(conv?.id || '').trim();
+    if (!UUID_RE.test(threadId)) return { ok: false, error: '스레드 생성 실패' };
+
+    if (!Array.isArray(proj.manualThreads)) proj.manualThreads = [];
+    proj.manualThreads.unshift({ id: threadId, title, createdAt: new Date().toISOString() });
+    proj.lastSelectedThreadId = threadId;
+    saveStore(store);
+
+    return {
+      ok: true,
+      thread: {
+        id: threadId,
+        title,
+        runState: fullPrompt ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE',
+        updateTime: new Date().toISOString(),
+        source: 'manual',
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err || '스레드 생성 실패') };
+  }
+});
+
+ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
+  if (!isValidHubSender(event)) return false;
+  const ownerWin = BrowserWindow.fromWebContents(event.sender);
+  if (!ownerWin || ownerWin.isDestroyed()) return false;
+
+  const visible = Boolean(payload?.visible);
+  const existing = threadViews.get(ownerWin.id);
+
+  if (!visible) {
+    if (existing && existing.attached) {
+      try { ownerWin.contentView.removeChildView(existing.view); } catch {}
+      existing.attached = false;
+    }
+    return true;
+  }
+
+  const convId = String(payload?.conversationId || '').trim();
+  const bounds = payload?.bounds;
+  if (!UUID_RE.test(convId) || !bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') {
+    if (existing && existing.attached) {
+      try { ownerWin.contentView.removeChildView(existing.view); } catch {}
+      existing.attached = false;
+    }
+    return false;
+  }
+  if (bounds.width < 120 || bounds.height < 120) return false;
+
+  const { baseUrl } = getLsInfo();
+  let origin = baseUrl;
+  if (!origin) {
+    try { origin = new URL(ownerWin.webContents.getURL()).origin; } catch { return false; }
+  }
+
+  const entry = ensureThreadView(ownerWin);
+  const zoom = typeof event.sender.getZoomFactor === 'function' ? event.sender.getZoomFactor() : 1;
+  const rect = {
+    x: Math.max(0, Math.round(bounds.x * zoom)),
+    y: Math.max(0, Math.round(bounds.y * zoom)),
+    width: Math.max(120, Math.round(bounds.width * zoom)),
+    height: Math.max(120, Math.round(bounds.height * zoom)),
+  };
+
+  if (!entry.attached) {
+    try { ownerWin.contentView.addChildView(entry.view); } catch {}
+    entry.attached = true;
+  }
+
+  const rectKey = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+  if (entry.lastRectKey !== rectKey) {
+    entry.lastRectKey = rectKey;
+    entry.view.setBounds(rect);
+  }
+
+  const targetUrl = `${origin.replace(/\/+$/, '')}/c/${convId}?ag_thread_pane=1`;
+  if (entry.loadedUrl !== targetUrl) {
+    entry.loadedUrl = targetUrl;
+    entry.view.webContents.loadURL(targetUrl).catch(() => {});
+  }
+
+  return true;
+});

@@ -36,7 +36,7 @@ function readGithubToken(mediaDir) {
       if (!fs.existsSync(p)) continue;
       const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
       for (const line of lines) {
-        const m = /^\s*github\.token\s*=\s*(.+)\s*$/.exec(line);
+        const m = /^\s*github(?:\.update)?\.token\s*=\s*(.+)\s*$/.exec(line);
         if (m && m[1].trim()) return m[1].trim();
       }
     } catch {}
@@ -68,6 +68,7 @@ async function ensureLocalServer(mediaDir) {
       stdio: 'ignore',
       windowsHide: true,
     });
+    child.on('error', () => {});
     child.unref();
   } catch {
     return false;
@@ -168,7 +169,7 @@ async function publishTunnelUrlToGithub(url, token) {
 async function startDetachedTunnel(mediaDir) {
   const exe = path.join(mediaDir, 'cloudflared.exe');
   const bin = fs.existsSync(exe) ? exe : 'cloudflared';
-  const logFile = path.join(os.tmpdir(), 'ag-ko-cloudflared.log');
+  const logFile = path.join(os.tmpdir(), `ag-ko-cloudflared-${Date.now()}.log`);
   let fd;
   try {
     fd = fs.openSync(logFile, 'w');
@@ -183,6 +184,7 @@ async function startDetachedTunnel(mediaDir) {
       stdio: ['ignore', fd, fd],
       windowsHide: true,
     });
+    child.on('error', () => {});
     child.unref();
   } catch {
     try { fs.closeSync(fd); } catch {}
@@ -196,7 +198,7 @@ async function startDetachedTunnel(mediaDir) {
       const text = fs.readFileSync(logFile, 'utf8');
       const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(text);
       if (m) return m[0];
-      if (/status 429|failed/i.test(text) && i > 6) break;
+      if (/status 429|429 Too Many Requests/i.test(text) && i > 6) break;
     } catch {}
   }
   return '';

@@ -127,6 +127,40 @@ try {
         }
     }
     catch (e) { /* 알림 번역은 선택 사항 */ }
+    // 유튜브 등 소리 재생 중인 내장 브라우저 탭을 X로 닫을 때
+    // WcvBrowserRegistry.isTabEffectivelyAudible / syncAudioMuted 에서
+    // 이미 해제된 entry.view.webContents.isDestroyed() 호출로 크래시되는 원본 버그 방어
+    try {
+        const patchWcvAudioCrash = () => {
+            try {
+                const mod = require('./wcvBrowserRegistry');
+                const proto = mod && mod.WcvBrowserRegistry && mod.WcvBrowserRegistry.prototype;
+                if (!proto || proto.__agKoAudiblePatched) return;
+                proto.__agKoAudiblePatched = true;
+                if (typeof proto.isTabEffectivelyAudible === 'function') {
+                    const origAudible = proto.isTabEffectivelyAudible;
+                    proto.isTabEffectivelyAudible = function (entry) {
+                        const wc = entry && entry.view && entry.view.webContents;
+                        if (!wc || typeof wc.isDestroyed !== 'function' || wc.isDestroyed()) return false;
+                        return origAudible.call(this, entry);
+                    };
+                }
+                if (typeof proto.syncAudioMuted === 'function') {
+                    const origSync = proto.syncAudioMuted;
+                    proto.syncAudioMuted = function (entry, emitEvent) {
+                        const wc = entry && entry.view && entry.view.webContents;
+                        if (!wc || typeof wc.isDestroyed !== 'function' || wc.isDestroyed()) return;
+                        return origSync.call(this, entry, emitEvent);
+                    };
+                }
+            } catch {}
+        };
+        if (electron.app && typeof electron.app.once === 'function') {
+            electron.app.once('will-finish-launching', patchWcvAudioCrash);
+        }
+        setImmediate(patchWcvAudioCrash);
+    }
+    catch (e) { /* 오디오 크래시 가드는 선택 사항 */ }
 }
 catch (e) {
     console.warn('[ag-ko] main translator failed', e);

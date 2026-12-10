@@ -198,6 +198,7 @@ function apply() {
   const rt = rtBase + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'remote_media.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'project_mode.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'patch_self_update.js'), 'utf8');
   const pre = contents.get('dist/preload.js');
   if (!pre) throw new Error('dist/preload.js 를 찾지 못했어요. 앱 구조가 바뀌었을 수 있어요.');
@@ -209,6 +210,7 @@ function apply() {
     'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./sidebar_tabs_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./project_mode_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./media_server_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./patch_self_update_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
   const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
@@ -228,6 +230,7 @@ function apply() {
   addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
+  addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));
   addFile('media_server_main.js', fs.readFileSync(path.join(HERE, 'src', 'media_server_main.js')));
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));

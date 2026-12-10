@@ -5,6 +5,7 @@
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window !== window.top || !/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin)) return;
+    if (location.search.includes('ag_thread_pane=1') || window.__agKoThreadPane) return;
     if (window.__agKoSidebarTabs) return;
     window.__agKoSidebarTabs = true;
 
@@ -529,6 +530,7 @@
         try { document.activeElement?.blur?.(); } catch {}
       }
       applyTabState();
+      try { window.dispatchEvent(new CustomEvent('ag-ko-sidebar-tab-change', { detail: { tab: next } })); } catch {}
       if (next === 'remote') fetchAll(true);
     }
 

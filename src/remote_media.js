@@ -214,6 +214,14 @@
           max-width: min(560px, 100%) !important;
           max-height: 380px !important;
         }
+        /* PC 원격에서 아직 래핑 전이거나 커스텀 컨테이너 안의 <video>도 로컬 미리보기 크기와 통일 */
+        video:where(:not(.ag-video-card video):not(.ag-video-lightbox video):not(.ag-oversize-viewer video):not([data-ag-thumb-tmp="1"])) {
+          max-width: min(280px, 100%) !important;
+          max-height: 190px !important;
+          width: auto !important;
+          height: auto !important;
+          object-fit: contain !important;
+        }
         .ag-video-poster {
           position: absolute !important;
           inset: 0 !important;
@@ -565,7 +573,7 @@
         .ag-pen-editor {
           position: fixed !important;
           inset: 0 !important;
-          z-index: 999999 !important;
+          z-index: 2147483050 !important;
           display: flex !important;
           flex-direction: column !important;
           background: rgba(5, 8, 15, 0.96) !important;
@@ -1048,7 +1056,7 @@
     function openVideoCinema(card, video, showCollapseBriefly) {
       if (!card || !video) return;
       const prev = document.querySelector('.ag-cinema-lightbox');
-      if (prev) prev.remove();
+      if (prev) { if (typeof prev.__agClose === 'function') prev.__agClose(); else prev.remove(); }
 
       const wasPlaying = !video.paused && !video.ended;
       const savedTime = isFinite(video.currentTime) ? video.currentTime : 0;
@@ -1209,10 +1217,11 @@
       };
       window.addEventListener('keydown', onKey, true);
 
+      const onEnded = () => { syncUi(); setHudVisible(true); };
       video.addEventListener('timeupdate', syncUi);
       video.addEventListener('play', syncUi);
       video.addEventListener('pause', syncUi);
-      video.addEventListener('ended', () => { syncUi(); setHudVisible(true); });
+      video.addEventListener('ended', onEnded);
       video.addEventListener('volumechange', syncUi);
 
       const closeCinema = () => {
@@ -1223,6 +1232,7 @@
         video.removeEventListener('timeupdate', syncUi);
         video.removeEventListener('play', syncUi);
         video.removeEventListener('pause', syncUi);
+        video.removeEventListener('ended', onEnded);
         video.removeEventListener('volumechange', syncUi);
         zoomCtrl.destroy();
         video.controls = prevControls;
@@ -1258,11 +1268,12 @@
       }
       syncUi();
       setHudVisible(true);
+      box.__agClose = closeCinema;
     }
 
     function openImageCinema(src, label) {
       const prev = document.querySelector('.ag-cinema-lightbox');
-      if (prev) prev.remove();
+      if (prev) { if (typeof prev.__agClose === 'function') prev.__agClose(); else prev.remove(); }
 
       const box = document.createElement('div');
       box.className = 'ag-cinema-lightbox';
@@ -1316,6 +1327,7 @@
         if (scale <= 1.01 && ev.target === stage) closeImg();
       });
 
+      box.__agClose = closeImg;
       document.body.appendChild(box);
     }
 
@@ -1339,8 +1351,8 @@
       for (let depth = 0; depth < 4 && cur && cur !== document.body; depth++) {
         if (cur.matches && (cur.matches(CHAT_SCOPE) || cur.matches('a, button, [role="button"], span, code, pre, p, li, ul, ol, article, section, main'))) break;
         if (cur.tagName !== 'DIV' && cur.tagName !== 'FIGURE') break;
-        const mediaCount = cur.querySelectorAll('video, .ag-video-card, .ag-img-card').length +
-          [...cur.querySelectorAll('img:not(.ag-video-poster)')].filter(isRealContentImg).length;
+        const mediaCount = cur.querySelectorAll('.ag-video-card, .ag-img-card, video:not(.ag-video-card video)').length +
+          [...cur.querySelectorAll('img:not(.ag-video-poster):not(.ag-img-card img)')].filter(isRealContentImg).length;
         if (mediaCount !== 1) break;
         // 긴 본문 문단이 같이 들어있는 상위 컨테이너는 건드리지 않음 (짧은 캡션만 허용)
         const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
@@ -1391,10 +1403,12 @@
     }
 
     function enhanceVideo(video, displayLabel) {
-      if (!video || video.getAttribute('data-ag-inline-video') === '1') return;
+      if (!video || video.getAttribute('data-ag-inline-video') === '1' || video.getAttribute('data-ag-thumb-tmp') === '1') return;
+      if (video.closest('.ag-video-card, .ag-video-lightbox, .ag-oversize-viewer, [data-ag-spinner-replaced="1"]')) return;
+      const parent = video.parentNode;
+      if (!parent) return;
       video.setAttribute('data-ag-inline-video', '1');
       video.playsInline = true;
-      if (!video.closest(CHAT_SCOPE) || video.closest('.ag-video-card')) return;
       if (!video.dataset.agSrc && (!video.preload || video.preload === 'none')) video.preload = 'metadata';
       video.controls = false;
 
@@ -1403,9 +1417,6 @@
           try { video.currentTime = 0.1; } catch {}
         }
       }, { once: true });
-
-      const parent = video.parentNode;
-      if (!parent) return;
 
       const card = document.createElement('div');
       card.className = 'ag-video-card';
@@ -1720,9 +1731,6 @@
         try { audio.pause(); audio.removeAttribute('src'); audio.load(); audio.style.setProperty('display', 'none', 'important'); } catch {}
         return;
       }
-      audio.setAttribute('data-ag-inline-audio', '1');
-      audio.controls = false;
-
       if (getMediaConfig() && !(audio.dataset.agSrc && /\/stream\?/i.test(audio.dataset.agSrc))) {
         const fiberInfo = extractMediaFromFiber(audio) || extractMediaFromFiber(audio.parentElement);
         if (fiberInfo && fiberInfo.raw && AUDIO_EXT_RE.test(fiberInfo.raw)) {
@@ -1735,11 +1743,13 @@
         }
       }
 
-      const srcUrl = audio.dataset.agSrc || audio.getAttribute('src') || audio.currentSrc || '';
-      if (!srcUrl) return;
-      audio.dataset.agSrc = srcUrl;
+      const sourceEl = audio.querySelector && audio.querySelector('source[src]');
+      const srcUrl = audio.dataset.agSrc || audio.getAttribute('src') || (sourceEl && sourceEl.getAttribute('src')) || audio.currentSrc || '';
       const parent = audio.parentNode;
-      if (!parent) return;
+      if (!srcUrl || !parent) return;
+      audio.setAttribute('data-ag-inline-audio', '1');
+      audio.controls = false;
+      audio.dataset.agSrc = srcUrl;
 
       const card = document.createElement('div');
       card.className = 'ag-audio-card';
@@ -2338,7 +2348,7 @@
     function openImagePenEditor(src, opts) {
       const options = opts || {};
       const prev = document.querySelector('.ag-pen-editor');
-      if (prev) prev.remove();
+      if (prev) { if (typeof prev.__agClose === 'function') prev.__agClose(); else prev.remove(); }
 
       const overlay = document.createElement('div');
       overlay.className = 'ag-pen-editor';
@@ -2660,6 +2670,7 @@
         }
       });
 
+      overlay.__agClose = closeEditor;
       document.body.appendChild(overlay);
     }
 

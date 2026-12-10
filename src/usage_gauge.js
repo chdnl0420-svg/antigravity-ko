@@ -55,7 +55,12 @@
     if (isRemoteWeb) {
       window.addEventListener('message', ev => {
         if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
-          cachedRemoteMediaCfg = ev.data.cfg;
+          const c = ev.data.cfg;
+          cachedRemoteMediaCfg = {
+            ...c,
+            url: String(c.url || '').trim().replace(/\/+$/, ''),
+            token: String(c.token || '').trim(),
+          };
         }
       });
     }
@@ -100,7 +105,8 @@
         } else if (isRemoteWeb) {
           const cfg = getRemoteMediaCfg();
           if (cfg && cfg.url) {
-            const url = `${cfg.url}/api/projects/usage?conversationId=${encodeURIComponent(convId)}&days=7&token=${encodeURIComponent(cfg.token || '')}`;
+            const baseUrl = String(cfg.url).trim().replace(/\/+$/, '');
+            const url = `${baseUrl}/api/projects/usage?conversationId=${encodeURIComponent(convId)}&days=7&token=${encodeURIComponent(cfg.token || '')}`;
             const r = await fetch(url);
             if (r.ok) res = await r.json();
           }
@@ -135,20 +141,21 @@
       titleWrap.textContent = '컨트롤 타워 사용량';
       const winTag = document.createElement('span');
       winTag.style.cssText = 'opacity:.6;font-weight:400;font-size:11px';
-      winTag.textContent = ` · 최근 ${u.windowDays || 7}일`;
+      winTag.textContent = ` (스레드 포함 · ${u.windowDays || 7}일)`;
       titleWrap.appendChild(winTag);
 
+      const totNum = Number(u.totalTokens || 0);
       const tot = document.createElement('span');
       tot.style.cssText = 'font-variant-numeric:tabular-nums;font-weight:700;color:#93c5fd;flex:none';
-      tot.textContent = fmtTok(u.totalTokens);
-      tot.title = `전체 ${fmtExact(u.totalTokens)} (입력 ${fmtExact(u.inputTokens)} · 캐시 ${fmtExact(u.cacheReadTokens)} · 출력 ${fmtExact(u.outputTokens)})`;
+      tot.textContent = `${fmtTok(totNum)} (${totNum > 0 ? '100%' : '0%'})`;
+      tot.title = `전체 ${fmtExact(totNum)} (입력 ${fmtExact(u.inputTokens)} · 캐시 ${fmtExact(u.cacheReadTokens)} · 출력 ${fmtExact(u.outputTokens)})`;
       head.append(titleWrap, tot);
       sec.appendChild(head);
 
       const list = document.createElement('div');
       list.style.cssText = 'display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;padding-right:2px';
 
-      const baseTotal = Math.max(1, Number(u.totalTokens || 0));
+      const baseTotal = Math.max(1, totNum);
       const rows = [
         { label: `본체 · ${u.controlTower?.title || u.title || '컨트롤 타워'}`, data: u.controlTower || {}, accent: '#60a5fa' },
         ...((u.threads || []).map(t => ({ label: t.title || '스레드', data: t, accent: '#a78bfa' }))),
@@ -157,10 +164,11 @@
       for (const item of rows) {
         const d = item.data || {};
         const tok = Number(d.totalTokens || 0);
-        const pct = u.totalTokens > 0 ? Math.min(100, (tok / baseTotal) * 100) : 0;
+        const pct = totNum > 0 ? Math.min(100, (tok / baseTotal) * 100) : 0;
+        const pctLabel = totNum > 0 ? `${pct.toFixed(1)}%` : '0%';
 
         const rowWrap = document.createElement('div');
-        rowWrap.title = `${item.label}\n합계 ${fmtExact(tok)} (입력 ${fmtExact(d.inputTokens)} · 캐시 ${fmtExact(d.cacheReadTokens)} · 출력 ${fmtExact(d.outputTokens)})`;
+        rowWrap.title = `${item.label}\n합계 ${fmtExact(tok)} (${pctLabel}) · 입력 ${fmtExact(d.inputTokens)} · 캐시 ${fmtExact(d.cacheReadTokens)} · 출력 ${fmtExact(d.outputTokens)}`;
 
         const rTop = document.createElement('div');
         rTop.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px';
@@ -168,8 +176,8 @@
         rName.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.9';
         rName.textContent = item.label;
         const rVal = document.createElement('span');
-        rVal.style.cssText = 'font-variant-numeric:tabular-nums;font-size:11px;opacity:.82;flex:none';
-        rVal.textContent = fmtTok(tok);
+        rVal.style.cssText = 'font-variant-numeric:tabular-nums;font-size:11px;opacity:.85;flex:none';
+        rVal.textContent = `${fmtTok(tok)} (${pctLabel})`;
         rTop.append(rName, rVal);
 
         const track = document.createElement('div');
@@ -335,12 +343,14 @@
         const d = document.createElement('div');
         d.textContent = '사용량을 불러오는 중…';
         pop.appendChild(d);
+        if (ctUsage && ctUsage.isControlTower) pop.appendChild(makeCtSection(ctUsage));
         return;
       }
       if (!groups.length) {
         const d = document.createElement('div');
         d.textContent = '사용량 정보를 가져오지 못했어요.';
         pop.appendChild(d);
+        if (ctUsage && ctUsage.isControlTower) pop.appendChild(makeCtSection(ctUsage));
         return;
       }
       const cur = currentGroup();

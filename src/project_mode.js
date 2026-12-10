@@ -554,6 +554,9 @@
     let tabThreadsBtn = null;
     let tabThreadsCount = null;
     let tabContextBtn = null;
+    let tabUsageBtn = null;
+    let usageData = null;
+    let usageLoading = false;
     let tabNewThreadBtn = null;
     let threadBarEl = null;
     let threadSelectBtn = null;
@@ -658,7 +661,18 @@
         renderPane();
       });
 
-      tabsBar.append(tabThreadsBtn, tabContextBtn, tabNewThreadBtn, spacer, refreshBtn, collapseBtn);
+      tabUsageBtn = document.createElement('button');
+      tabUsageBtn.type = 'button';
+      tabUsageBtn.className = 'ag-proj-tab-btn';
+      tabUsageBtn.textContent = '사용량';
+      tabUsageBtn.addEventListener('click', () => {
+        activeTab = 'usage';
+        dropdownOpen = false;
+        void loadUsageData();
+        renderPane();
+      });
+
+      tabsBar.append(tabThreadsBtn, tabContextBtn, tabUsageBtn, tabNewThreadBtn, spacer, refreshBtn, collapseBtn);
 
       threadBarEl = document.createElement('div');
       threadBarEl.className = 'ag-proj-thread-bar';
@@ -926,6 +940,7 @@
 
       tabThreadsBtn.classList.toggle('active', activeTab === 'threads');
       tabContextBtn.classList.toggle('active', activeTab === 'context');
+      if (tabUsageBtn) tabUsageBtn.classList.toggle('active', activeTab === 'usage');
       tabThreadsCount.textContent = String(threadsList.length);
 
       while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
@@ -1000,6 +1015,10 @@
         row.append(saveMsg, saveBtn);
         wrap.append(lbl1, titleIn, lbl2, ctxArea, row);
         bodyEl.appendChild(wrap);
+      } else if (activeTab === 'usage') {
+        renderStepsCard(null);
+        threadBarEl.style.setProperty('display', 'none', 'important');
+        renderUsageTab(bodyEl);
       } else if (activeTab === 'new-thread') {
         renderStepsCard(null);
         threadBarEl.style.setProperty('display', 'none', 'important');
@@ -1063,6 +1082,109 @@
       }
 
       requestAnimationFrame(syncThreadView);
+    }
+
+    function fmtUsageTok(n) {
+      const v = Number(n || 0);
+      if (v >= 1e6) return (v / 1e6).toFixed(v >= 1e7 ? 1 : 2) + 'M';
+      if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K';
+      return String(Math.round(v));
+    }
+
+    async function loadUsageData() {
+      const pid = activeProjectId;
+      if (!pid) { usageData = null; return; }
+      usageLoading = true;
+      if (activeTab === 'usage') renderPane();
+      try {
+        const res = await ipc.invoke('ag-ko-proj-usage', { conversationId: pid, windowDays: 7 });
+        if (pid === activeProjectId) usageData = (res && res.isControlTower) ? res : null;
+      } catch {
+        if (pid === activeProjectId) usageData = null;
+      } finally {
+        usageLoading = false;
+        if (activeTab === 'usage') renderPane();
+      }
+    }
+
+    function renderUsageTab(container) {
+      const wrap = document.createElement('div');
+      wrap.className = 'ag-proj-context-wrap';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;';
+      const h = document.createElement('div');
+      h.style.cssText = 'font-size:13px;font-weight:700;color:#e0e7ff;';
+      h.textContent = `컨트롤 타워 사용량 (스레드 포함 · 최근 ${usageData?.windowDays || 7}일)`;
+      const rb = document.createElement('button');
+      rb.type = 'button';
+      rb.className = 'ag-proj-secondary-btn';
+      rb.textContent = '새로고침';
+      rb.addEventListener('click', () => { void loadUsageData(); });
+      top.append(h, rb);
+      wrap.appendChild(top);
+
+      if (usageLoading && !usageData) {
+        const ld = document.createElement('div');
+        ld.className = 'ag-proj-empty';
+        ld.textContent = '토큰 사용량을 계산하는 중...';
+        wrap.appendChild(ld);
+        container.appendChild(wrap);
+        return;
+      }
+      if (!usageData) {
+        const emp = document.createElement('div');
+        emp.className = 'ag-proj-empty';
+        emp.textContent = '사용량 데이터가 없습니다.';
+        wrap.appendChild(emp);
+        container.appendChild(wrap);
+        return;
+      }
+
+      const totNum = Number(usageData.totalTokens || 0);
+      const sumBox = document.createElement('div');
+      sumBox.style.cssText = 'padding:10px 12px;border-radius:10px;background:rgba(99,102,241,0.14);border:1px solid rgba(129,140,248,0.3);display:flex;justify-content:space-between;align-items:baseline;';
+      const sumL = document.createElement('span');
+      sumL.style.cssText = 'font-size:12px;color:#cbd5e1;font-weight:600;';
+      sumL.textContent = `전체 합계 (본체 + 스레드 ${(usageData.threads || []).length}개)`;
+      const sumR = document.createElement('span');
+      sumR.style.cssText = 'font-size:16px;font-weight:700;color:#93c5fd;font-variant-numeric:tabular-nums;';
+      sumR.textContent = `${fmtUsageTok(totNum)} (${totNum > 0 ? '100%' : '0%'})`;
+      sumBox.append(sumL, sumR);
+      wrap.appendChild(sumBox);
+
+      const baseTotal = Math.max(1, totNum);
+      const rows = [
+        { label: `본체 · ${usageData.controlTower?.title || usageData.title || '컨트롤 타워'}`, data: usageData.controlTower || {}, accent: '#60a5fa' },
+        ...((usageData.threads || []).map(t => ({ label: t.title || '스레드', data: t, accent: '#a78bfa' }))),
+      ];
+      for (const item of rows) {
+        const d = item.data || {};
+        const tok = Number(d.totalTokens || 0);
+        const pct = totNum > 0 ? Math.min(100, (tok / baseTotal) * 100) : 0;
+        const pctLabel = totNum > 0 ? `${pct.toFixed(1)}%` : '0%';
+        const card = document.createElement('div');
+        card.style.cssText = 'padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.14);display:flex;flex-direction:column;gap:4px;';
+        const rTop = document.createElement('div');
+        rTop.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;';
+        const rName = document.createElement('span');
+        rName.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e2e8f0;font-weight:600;';
+        rName.textContent = item.label;
+        const rVal = document.createElement('span');
+        rVal.style.cssText = 'font-variant-numeric:tabular-nums;color:#c7d2fe;font-weight:600;flex-shrink:0;';
+        rVal.textContent = `${fmtUsageTok(tok)} (${pctLabel})`;
+        rTop.append(rName, rVal);
+        const track = document.createElement('div');
+        track.style.cssText = 'height:6px;border-radius:3px;background:rgba(148,163,184,0.18);overflow:hidden;';
+        const fill = document.createElement('div');
+        fill.style.cssText = `height:100%;width:${tok > 0 ? Math.max(2, pct).toFixed(1) : '0'}%;background:${item.accent};`;
+        track.appendChild(fill);
+        const sub = document.createElement('div');
+        sub.style.cssText = 'font-size:10.5px;color:#94a3b8;font-variant-numeric:tabular-nums;';
+        sub.textContent = `입력 ${Number(d.inputTokens || 0).toLocaleString('ko-KR')} · 캐시 ${Number(d.cacheReadTokens || 0).toLocaleString('ko-KR')} · 출력 ${Number(d.outputTokens || 0).toLocaleString('ko-KR')}`;
+        card.append(rTop, track, sub);
+        wrap.appendChild(card);
+      }
+      container.appendChild(wrap);
     }
 
     function detectAppLang() {

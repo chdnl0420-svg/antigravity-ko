@@ -35,18 +35,6 @@ const MIME_MAP = {
   '.opus': 'audio/opus',
 };
 
-function defaultAllowedRoots() {
-  const roots = [os.homedir()];
-  if (process.platform === 'win32') {
-    for (const drv of ['C:\\', 'D:\\', 'E:\\', 'F:\\']) {
-      try { if (fs.existsSync(drv)) roots.push(drv); } catch {}
-    }
-  } else {
-    roots.push('/');
-  }
-  return [...new Set(roots)];
-}
-
 function loadOrCreateConfig() {
   if (fs.existsSync(CONFIG_PATH)) {
     try {
@@ -56,7 +44,7 @@ function loadOrCreateConfig() {
   const cfg = {
     port: DEFAULT_PORT,
     token: crypto.randomBytes(18).toString('base64url'),
-    allowedRoots: defaultAllowedRoots(),
+    allowedRoots: ['D:\\', os.homedir()],
   };
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
   return cfg;
@@ -65,18 +53,13 @@ function loadOrCreateConfig() {
 const config = loadOrCreateConfig();
 const PORT = Number(process.env.AG_MEDIA_PORT || config.port || DEFAULT_PORT);
 const TOKEN = String(process.env.AG_MEDIA_TOKEN || config.token || '');
-const ALLOWED_ROOTS = (Array.isArray(config.allowedRoots) && config.allowedRoots.length ? config.allowedRoots : defaultAllowedRoots())
-  .map(r => path.resolve(r).toLowerCase());
+const ALLOWED_ROOTS = (config.allowedRoots || ['D:\\', os.homedir()]).map(r => path.resolve(r).toLowerCase());
 const SEARCH_DIRS = [
   path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
+  'D:\\Project',
   path.join(os.homedir(), 'Downloads'),
   path.join(os.homedir(), 'Desktop'),
-  path.join(os.homedir(), 'Documents'),
-  path.join(os.homedir(), 'Videos'),
-  path.join(os.homedir(), 'Pictures'),
-  ...(Array.isArray(config.searchDirs) ? config.searchDirs : []),
-  ...(process.platform === 'win32' && fs.existsSync('D:\\Project') ? ['D:\\Project'] : []),
-].filter((d, i, arr) => d && arr.indexOf(d) === i);
+];
 const nameCache = new Map();
 
 function findByFilename(filename) {
@@ -337,7 +320,7 @@ function defaultCtPrompt(title, context) {
     '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
     '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
     '7. [스레드 정상 동작 감시 및 오류 복구] 컨트롤 타워는 `manage_subagents(Action="list")`로 스레드 상태를 수시로 점검하고, `errored` 또는 비정상 중단된 스레드가 있으면 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 다른 정상 스레드에 미완료 작업을 인계하세요.',
-    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
   ].join('\n') + ctxBlock + '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
 }
 async function handleProjectsApi(req, res, reqUrl) {
@@ -422,7 +405,7 @@ async function handleProjectsApi(req, res, reqUrl) {
           if (c.state?.updateTime) item.updateTime = c.state.updateTime;
         }
       } catch {}
-      const stInfo = readThreadStepsFromTranscript(item.id);
+      const stInfo = readThreadStepsFromTranscript(item.id, item.runState);
       item.steps = stInfo.steps;
       item.focus = stInfo.focus;
     }));
@@ -462,7 +445,7 @@ async function handleProjectsApi(req, res, reqUrl) {
   }
   if (p === '/api/projects/transcript' && req.method === 'GET') {
     const convId = String(reqUrl.searchParams.get('conversationId') || '').trim();
-    const stInfo = readThreadStepsFromTranscript(convId);
+    const stInfo = readThreadStepsFromTranscript(convId, '');
     return sendJson(res, 200, { messages: readTranscriptMessages(convId, 30), steps: stInfo.steps, focus: stInfo.focus });
   }
   if (p === '/api/projects/usage' && req.method === 'GET') {
@@ -537,18 +520,79 @@ async function handleProjectsApi(req, res, reqUrl) {
   return sendJson(res, 404, { ok: false, error: 'Not found' });
 }
 
-function readThreadStepsFromTranscript(convId) {
+function unwrapJsonString(val) {
+  if (typeof val !== 'string') return '';
+  let s = val.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      const parsed = JSON.parse(s);
+      if (typeof parsed === 'string') s = parsed.trim();
+    } catch {}
+  }
+  return s;
+}
+
+function cleanStepTitle(raw) {
+  return String(raw || '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+}
+
+function parseMarkdownChecklist(text) {
+  const res = [];
+  if (!text) return res;
+  const lines = String(text).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*[-*]\s+\[([ xX\/\-!])\]\s+(.+)$/.exec(lines[i]);
+    if (!m) continue;
+    const mark = m[1].toLowerCase();
+    const title = cleanStepTitle(m[2]);
+    if (!title) continue;
+    const status = mark === 'x' ? 'done' : (mark === '/' ? 'in_progress' : (mark === '!' ? 'failed' : (mark === '-' ? 'skipped' : 'pending')));
+    res.push({ title, status });
+  }
+  return res;
+}
+
+function parseNumberedDirectiveSteps(rawContent) {
+  let body = String(rawContent || '');
+  const cm = /content=([\s\S]*?)(?:<\/SYSTEM_MESSAGE>|$)/.exec(body);
+  if (cm) body = cm[1];
+  const lines = body.split(/\r?\n/);
+  const items = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = /^(?:\s{0,2}(?:###\s*)?(\d+)\.\s+)(.+)$/.exec(line);
+    if (!m) continue;
+    let title = cleanStepTitle(m[2]);
+    if (title.length > 68 && title.includes(':')) {
+      const head = title.split(':')[0].trim();
+      if (head.length >= 6) title = head;
+    }
+    if (title.length >= 4) items.push(title);
+    if (items.length >= 10) break;
+  }
+  return items;
+}
+
+function readThreadStepsFromTranscript(convId, runState) {
   const out = { steps: [], focus: '' };
   if (!PROJ_UUID_RE.test(convId)) return out;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
     if (!fs.existsSync(logPath)) return out;
     const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/);
+    const objs = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
-      if (!line || (!line.includes('update_steps') && !line.includes('update_focus'))) continue;
+      if (!line) continue;
       let obj;
       try { obj = JSON.parse(line); } catch { continue; }
+      objs.push(obj);
       const calls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
       for (let j = 0; j < calls.length; j++) {
         const tc = calls[j];
@@ -571,16 +615,85 @@ function readThreadStepsFromTranscript(convId) {
             out.steps = norm;
           }
         } else if (tc.name === 'update_focus' && tc.args && tc.args.focus != null) {
-          let f = tc.args.focus;
-          if (typeof f === 'string') {
-            try {
-              const u = JSON.parse(f);
-              if (typeof u === 'string') f = u;
-            } catch {}
-            out.focus = f.trim();
+          const f = unwrapJsonString(tc.args.focus);
+          if (f) out.focus = f;
+        }
+      }
+    }
+    if (out.steps.length > 0) return out;
+
+    let lastDirIdx = -1;
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      const t = String(o.type || '');
+      const c = String(o.content || '');
+      if (t === 'USER_INPUT' && c.trim()) {
+        lastDirIdx = i;
+      } else if (t === 'SYSTEM_MESSAGE' && c.includes('priority=MESSAGE_PRIORITY_HIGH') && !c.includes('finished with result:') && !c.includes('All your subagents')) {
+        lastDirIdx = i;
+      }
+    }
+    if (lastDirIdx < 0) return out;
+
+    let latestChecklist = [];
+    const toolSummaries = [];
+    let toolTurns = 0;
+    let sentFinalReport = false;
+    for (let i = lastDirIdx + 1; i < objs.length; i++) {
+      const o = objs[i];
+      const calls = Array.isArray(o.tool_calls) ? o.tool_calls : [];
+      if (calls.length) toolTurns++;
+      for (let j = 0; j < calls.length; j++) {
+        const tc = calls[j];
+        if (!tc) continue;
+        if (tc.name === 'send_message') {
+          sentFinalReport = true;
+          const msgTxt = unwrapJsonString(tc.args?.Message || '');
+          const cl = parseMarkdownChecklist(msgTxt);
+          if (cl.length) latestChecklist = cl;
+        } else if (tc.args && tc.args.toolSummary) {
+          const sum = cleanStepTitle(unwrapJsonString(tc.args.toolSummary));
+          if (sum && toolSummaries[toolSummaries.length - 1] !== sum) {
+            toolSummaries.push(sum);
           }
         }
       }
+      if (o.type === 'PLANNER_RESPONSE' && typeof o.content === 'string') {
+        const cl = parseMarkdownChecklist(o.content);
+        if (cl.length) latestChecklist = cl;
+      }
+    }
+
+    if (!out.focus && toolSummaries.length) {
+      out.focus = toolSummaries[toolSummaries.length - 1];
+    }
+
+    if (latestChecklist.length > 0) {
+      out.steps = latestChecklist;
+      return out;
+    }
+
+    const isRunning = runState === 'RUN_STATE_RUNNING' || (!sentFinalReport && runState !== 'RUN_STATE_IDLE');
+    const dirSteps = parseNumberedDirectiveSteps(objs[lastDirIdx].content);
+    if (dirSteps.length >= 2) {
+      if (!isRunning || sentFinalReport) {
+        out.steps = dirSteps.map(title => ({ title, status: 'done' }));
+      } else {
+        const activeIdx = Math.min(dirSteps.length - 1, Math.floor(toolTurns / 2));
+        out.steps = dirSteps.map((title, idx) => ({
+          title,
+          status: idx < activeIdx ? 'done' : (idx === activeIdx ? 'in_progress' : 'pending'),
+        }));
+      }
+      return out;
+    }
+
+    if (toolSummaries.length > 0) {
+      const recent = toolSummaries.slice(-8);
+      out.steps = recent.map((title, idx) => ({
+        title,
+        status: (!isRunning || sentFinalReport || idx < recent.length - 1) ? 'done' : 'in_progress',
+      }));
     }
   } catch {}
   return out;

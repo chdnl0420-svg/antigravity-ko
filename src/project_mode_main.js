@@ -135,7 +135,7 @@ function defaultControlTowerInstructions(title) {
     '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
     '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
     '7. [스레드 정상 동작 감시 및 오류 복구] 컨트롤 타워는 `manage_subagents(Action="list")`로 스레드 상태를 수시로 점검하고, `errored` 또는 비정상 중단된 스레드가 있으면 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 다른 정상 스레드에 미완료 작업을 인계하세요.',
-    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
   ].join('\n');
 }
 
@@ -457,7 +457,7 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
         if (c.state?.updateTime) item.updateTime = c.state.updateTime;
       }
     } catch {}
-    const stInfo = readThreadStepsFromTranscript(item.id);
+    const stInfo = readThreadStepsFromTranscript(item.id, item.runState);
     item.steps = stInfo.steps;
     item.focus = stInfo.focus;
   }));
@@ -588,18 +588,81 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
   return true;
 });
 
-function readThreadStepsFromTranscript(convId) {
+function unwrapJsonString(val) {
+  if (typeof val !== 'string') return '';
+  let s = val.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      const parsed = JSON.parse(s);
+      if (typeof parsed === 'string') s = parsed.trim();
+    } catch {}
+  }
+  return s;
+}
+
+function cleanStepTitle(raw) {
+  return String(raw || '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+}
+
+function parseMarkdownChecklist(text) {
+  const res = [];
+  if (!text) return res;
+  const lines = String(text).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*[-*]\s+\[([ xX\/\-!])\]\s+(.+)$/.exec(lines[i]);
+    if (!m) continue;
+    const mark = m[1].toLowerCase();
+    const title = cleanStepTitle(m[2]);
+    if (!title) continue;
+    const status = mark === 'x' ? 'done' : (mark === '/' ? 'in_progress' : (mark === '!' ? 'failed' : (mark === '-' ? 'skipped' : 'pending')));
+    res.push({ title, status });
+  }
+  return res;
+}
+
+function parseNumberedDirectiveSteps(rawContent) {
+  let body = String(rawContent || '');
+  const cm = /content=([\s\S]*?)(?:<\/SYSTEM_MESSAGE>|$)/.exec(body);
+  if (cm) body = cm[1];
+  const lines = body.split(/\r?\n/);
+  const items = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // 최상위 번호 목록(1. ..., 2. ..., ### 1. ...)만 추출 (들여쓰기 2칸 이하)
+    const m = /^(?:\s{0,2}(?:###\s*)?(\d+)\.\s+)(.+)$/.exec(line);
+    if (!m) continue;
+    let title = cleanStepTitle(m[2]);
+    // 콜론 뒤 상세 설명이 길면 핵심 헤더 우선
+    if (title.length > 68 && title.includes(':')) {
+      const head = title.split(':')[0].trim();
+      if (head.length >= 6) title = head;
+    }
+    if (title.length >= 4) items.push(title);
+    if (items.length >= 10) break;
+  }
+  return items;
+}
+
+function readThreadStepsFromTranscript(convId, runState) {
   const out = { steps: [], focus: '' };
   if (!UUID_RE.test(convId)) return out;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
     if (!fs.existsSync(logPath)) return out;
     const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/);
+    const objs = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
-      if (!line || (!line.includes('update_steps') && !line.includes('update_focus'))) continue;
+      if (!line) continue;
       let obj;
       try { obj = JSON.parse(line); } catch { continue; }
+      objs.push(obj);
       const calls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
       for (let j = 0; j < calls.length; j++) {
         const tc = calls[j];
@@ -622,16 +685,90 @@ function readThreadStepsFromTranscript(convId) {
             out.steps = norm;
           }
         } else if (tc.name === 'update_focus' && tc.args && tc.args.focus != null) {
-          let f = tc.args.focus;
-          if (typeof f === 'string') {
-            try {
-              const u = JSON.parse(f);
-              if (typeof u === 'string') f = u;
-            } catch {}
-            out.focus = f.trim();
+          const f = unwrapJsonString(tc.args.focus);
+          if (f) out.focus = f;
+        }
+      }
+    }
+    // 1순위: update_steps 도구 호출 결과가 있으면 그대로 사용
+    if (out.steps.length > 0) return out;
+
+    // 최근 지시(USER_INPUT 또는 상위 컨트롤 타워 SYSTEM_MESSAGE) 위치 탐색
+    let lastDirIdx = -1;
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      const t = String(o.type || '');
+      const c = String(o.content || '');
+      if (t === 'USER_INPUT' && c.trim()) {
+        lastDirIdx = i;
+      } else if (t === 'SYSTEM_MESSAGE' && c.includes('priority=MESSAGE_PRIORITY_HIGH') && !c.includes('finished with result:') && !c.includes('All your subagents')) {
+        lastDirIdx = i;
+      }
+    }
+    if (lastDirIdx < 0) return out;
+
+    let latestChecklist = [];
+    const toolSummaries = [];
+    let toolTurns = 0;
+    let sentFinalReport = false;
+    for (let i = lastDirIdx + 1; i < objs.length; i++) {
+      const o = objs[i];
+      const calls = Array.isArray(o.tool_calls) ? o.tool_calls : [];
+      if (calls.length) toolTurns++;
+      for (let j = 0; j < calls.length; j++) {
+        const tc = calls[j];
+        if (!tc) continue;
+        if (tc.name === 'send_message') {
+          sentFinalReport = true;
+          const msgTxt = unwrapJsonString(tc.args?.Message || '');
+          const cl = parseMarkdownChecklist(msgTxt);
+          if (cl.length) latestChecklist = cl;
+        } else if (tc.args && tc.args.toolSummary) {
+          const sum = cleanStepTitle(unwrapJsonString(tc.args.toolSummary));
+          if (sum && toolSummaries[toolSummaries.length - 1] !== sum) {
+            toolSummaries.push(sum);
           }
         }
       }
+      if (o.type === 'PLANNER_RESPONSE' && typeof o.content === 'string') {
+        const cl = parseMarkdownChecklist(o.content);
+        if (cl.length) latestChecklist = cl;
+      }
+    }
+
+    if (!out.focus && toolSummaries.length) {
+      out.focus = toolSummaries[toolSummaries.length - 1];
+    }
+
+    // 2순위: 응답/보고의 마크다운 체크리스트
+    if (latestChecklist.length > 0) {
+      out.steps = latestChecklist;
+      return out;
+    }
+
+    // 3순위: 최신 지시의 번호 작업 목록 + 실행 흐름(toolSummary) 매핑
+    const isRunning = runState === 'RUN_STATE_RUNNING' || (!sentFinalReport && runState !== 'RUN_STATE_IDLE');
+    const dirSteps = parseNumberedDirectiveSteps(objs[lastDirIdx].content);
+    if (dirSteps.length >= 2) {
+      if (!isRunning || sentFinalReport) {
+        out.steps = dirSteps.map(title => ({ title, status: 'done' }));
+      } else {
+        const activeIdx = Math.min(dirSteps.length - 1, Math.floor(toolTurns / 2));
+        out.steps = dirSteps.map((title, idx) => ({
+          title,
+          status: idx < activeIdx ? 'done' : (idx === activeIdx ? 'in_progress' : 'pending'),
+        }));
+      }
+      return out;
+    }
+
+    // 번호 목록이 없으면 최근 toolSummary 이력으로 작업 목록 구성
+    if (toolSummaries.length > 0) {
+      const recent = toolSummaries.slice(-8);
+      out.steps = recent.map((title, idx) => ({
+        title,
+        status: (!isRunning || sentFinalReport || idx < recent.length - 1) ? 'done' : 'in_progress',
+      }));
     }
   } catch {}
   return out;

@@ -59,17 +59,8 @@
             }
           }
         }
-        // 2) 미등록 PC 이름 패턴 휴리스틱
-        for (let i = 0; i < btns.length; i++) {
-          const b = btns[i];
-          const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').trim();
-          if (!t || t.length > 50 || NON_HOST_BTN_RE.test(t)) continue;
-          const r = b.getBoundingClientRect();
-          if ((r.bottom > window.innerHeight - 90 && r.left < 320) || (r.top < 72 && r.left > 24 && r.left < 240)) {
-            if (/book-|desktop|laptop|workstation|pc|회사|집/i.test(t)) return t;
-          }
-        }
       } catch {}
+      // 2) 사용자가 직접 선택한 인스턴스 기억값 (대화 제목 오탐 방지)
       try {
         const saved = (localStorage.getItem('ag_ko_last_remote_instance') || localStorage.getItem('ag_mobile_last_remote_instance') || '').trim();
         if (saved) return saved;
@@ -233,18 +224,26 @@
       const cfg = getMediaConfig();
       if (!cfg || !cfg.url) return null;
       const param = isFilenameOnly ? 'name' : 'path';
-      const qs = `${param}=${encodeURIComponent(pathOrName)}` + (cfg.token ? `&token=${encodeURIComponent(cfg.token)}` : '');
+      let qs = `${param}=${encodeURIComponent(pathOrName)}`;
+      if (!isFilenameOnly) {
+        const baseName = String(pathOrName || '').split(/[\\/]/).pop() || '';
+        if (baseName) qs += `&name=${encodeURIComponent(baseName)}`;
+      }
+      if (cfg.token) qs += `&token=${encodeURIComponent(cfg.token)}`;
       return `${cfg.url}/stream?${qs}`;
     }
 
     function normalizeFilePath(raw) {
       let s = String(raw || '').trim();
       if (!s) return '';
-      if (/^file:\/\//i.test(s)) {
-        try { s = decodeURIComponent(s.replace(/^file:\/\/\/?/i, '')); } catch { s = s.replace(/^file:\/\/\/?/i, ''); }
-        if (/^\/[a-zA-Z]:/.test(s)) s = s.slice(1);
-        s = s.replace(/\//g, '\\');
+      for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(s); i++) {
+        try { s = decodeURIComponent(s); } catch { break; }
       }
+      if (/^file:\/\//i.test(s)) {
+        s = s.replace(/^file:\/\/\/?/i, '');
+      }
+      if (/^[\\/]+[a-zA-Z]:/.test(s)) s = s.replace(/^[\\/]+/, '');
+      s = s.replace(/\//g, '\\');
       return s.replace(/[?#].*$/, '').trim();
     }
 
@@ -262,9 +261,21 @@
       // 2) 클릭된 링크(<a>) 또는 파일 경로/파일명 텍스트
       const a = target.closest('a[href]');
       if (a) {
-        const href = a.getAttribute('href') || '';
+        const href = a.getAttribute('href') || a.href || '';
         const text = (a.textContent || '').trim();
+        const winPathInHttp = /^https?:\/\/[^/]+(\/[A-Za-z](?::|%3A)[\\/].+)$/i.exec(href);
+        if (winPathInHttp && VIDEO_EXT_RE.test(winPathInHttp[1])) {
+          const cleanedWin = normalizeFilePath(winPathInHttp[1]);
+          const streamUrl = buildStreamUrl(cleanedWin, false);
+          if (streamUrl) return { url: streamUrl, label: text || cleanedWin.split(/[\\/]/).pop() || '영상' };
+        }
         if (/^https?:\/\//i.test(href) && VIDEO_EXT_RE.test(href)) {
+          const isAppOrigin = href.startsWith(location.origin + '/') || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(href);
+          if (isAppOrigin) {
+            const fname = (href.split('/').pop() || '').split(/[?#]/)[0];
+            const streamUrl = fname ? buildStreamUrl(fname, true) : null;
+            if (streamUrl) return { url: streamUrl, label: text || fname || '영상' };
+          }
           return { url: href, label: text || href.split('/').pop().split('?')[0] || '영상' };
         }
         const cleaned = normalizeFilePath(href);

@@ -19,18 +19,75 @@
     try { ipc = require('electron').ipcRenderer; } catch {}
 
     let cachedCfg = null;
+    function normalizeCfg(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      const url = String(raw.url || '').trim().replace(/\/+$/, '');
+      const token = String(raw.token || '').trim();
+      const hosts = (raw.hosts && typeof raw.hosts === 'object' && !Array.isArray(raw.hosts)) ? raw.hosts : {};
+      return (url || Object.keys(hosts).length) ? { url, token, hosts } : null;
+    }
+
     function readLocalCfg() {
       try {
         const raw = localStorage.getItem(CFG_KEY);
         if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        const url = String(parsed?.url || '').trim().replace(/\/+$/, '');
-        const token = String(parsed?.token || '').trim();
-        return url ? { url, token } : null;
+        return normalizeCfg(JSON.parse(raw));
       } catch {
         return null;
       }
     }
+
+    function detectSelectedHostLabel() {
+      try {
+        const saved = (localStorage.getItem('ag_ko_last_remote_instance') || localStorage.getItem('ag_mobile_last_remote_instance') || '').trim();
+        if (saved) return saved;
+      } catch {}
+      try {
+        const btns = document.querySelectorAll('button, [role="button"]');
+        for (let i = 0; i < btns.length; i++) {
+          const b = btns[i];
+          const t = (b.textContent || '').replace(/^[\s•●·○]+/, '').replace(/[\s✓✔⌄∨v]+$/, '').trim();
+          if (!t || t.length > 60) continue;
+          const r = b.getBoundingClientRect();
+          if ((r.bottom > window.innerHeight - 90 && r.left < 320) || (r.top < 72 && r.left < 240)) {
+            if (b.querySelector('svg, [class*="green"], [class*="emerald"]') || /book-|desktop|pc|회사|집/i.test(t)) return t;
+          }
+        }
+      } catch {}
+      return '';
+    }
+
+    function matchHostInMap(hosts, label) {
+      if (!hosts || typeof hosts !== 'object') return null;
+      const entries = Object.values(hosts).filter(h => h && h.url);
+      if (!entries.length) return null;
+      const raw = String(label || '').trim().toLowerCase();
+      if (!raw) return null;
+      const clean = raw.replace(/\.{2,}$|…+$/g, '').trim();
+      for (const h of entries) {
+        const names = [h.machineName, h.hostname, ...(Array.isArray(h.aliases) ? h.aliases : [])]
+          .map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+        if (names.includes(raw) || (clean.length >= 1 && names.some(n => n === clean || n.startsWith(clean) || clean.startsWith(n)))) {
+          return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim(), hostname: h.hostname || '', machineName: h.machineName || '' };
+        }
+      }
+      return null;
+    }
+
+    function resolveMediaConfig(baseCfg) {
+      const cfg = normalizeCfg(baseCfg);
+      if (!cfg) return null;
+      const label = detectSelectedHostLabel();
+      const matched = matchHostInMap(cfg.hosts, label);
+      if (matched && matched.url) {
+        return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, matchedHost: matched.machineName || matched.hostname };
+      }
+      if (cfg.url) return cfg;
+      const first = Object.values(cfg.hosts || {}).find(h => h && h.url);
+      if (first) return { url: String(first.url).trim().replace(/\/+$/, ''), token: String(first.token || '').trim() || cfg.token, hosts: cfg.hosts };
+      return null;
+    }
+    window.__agKoResolveMediaCfg = resolveMediaConfig;
 
     function broadcastCfg(cfg) {
       const msg = { type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: cfg || null };
@@ -43,21 +100,22 @@
     }
 
     function getMediaConfig() {
-      if (cachedCfg && cachedCfg.url) return cachedCfg;
-      if (window.__agKoRemoteMediaCfg && window.__agKoRemoteMediaCfg.url) {
-        cachedCfg = window.__agKoRemoteMediaCfg;
-        return cachedCfg;
+      if (cachedCfg) return resolveMediaConfig(cachedCfg);
+      if (window.__agKoRemoteMediaCfg) {
+        cachedCfg = normalizeCfg(window.__agKoRemoteMediaCfg);
+        if (cachedCfg) return resolveMediaConfig(cachedCfg);
       }
       const local = readLocalCfg();
-      if (local) { cachedCfg = local; return cachedCfg; }
+      if (local) { cachedCfg = local; return resolveMediaConfig(cachedCfg); }
       return null;
     }
 
-    // 최상위 프레임: Electron IPC에서 미디어 서버 URL/토큰 자동 로드 및 iframe 브로드캐스트
+    // 최상위 프레임: Electron IPC에서 미디어 서버 URL/토큰/멀티호스트 자동 로드 및 iframe 브로드캐스트
     if (window === window.top && ipc) {
       ipc.invoke('ag-ko-get-remote-media-cfg').then(cfg => {
-        if (cfg && cfg.url) {
-          cachedCfg = { url: String(cfg.url).trim().replace(/\/+$/, ''), token: String(cfg.token || '').trim() };
+        const norm = normalizeCfg(cfg);
+        if (norm) {
+          cachedCfg = norm;
           try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
           broadcastCfg(cachedCfg);
         }
@@ -68,20 +126,24 @@
     window.addEventListener('message', ev => {
       if (!ev || !ev.data) return;
       if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG_REQ' && window === window.top && ev.source) {
-        const cur = getMediaConfig();
+        const cur = cachedCfg || normalizeCfg(window.__agKoRemoteMediaCfg) || readLocalCfg();
         if (cur) {
           try { ev.source.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: cur }, '*'); } catch {}
         } else if (ipc) {
           ipc.invoke('ag-ko-get-remote-media-cfg').then(cfg => {
-            if (cfg && cfg.url) {
-              cachedCfg = { url: String(cfg.url).trim().replace(/\/+$/, ''), token: String(cfg.token || '').trim() };
+            const norm = normalizeCfg(cfg);
+            if (norm) {
+              cachedCfg = norm;
               try { ev.source.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: cachedCfg }, '*'); } catch {}
             }
           }).catch(() => {});
         }
-      } else if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg && ev.data.cfg.url) {
-        cachedCfg = { url: String(ev.data.cfg.url).trim().replace(/\/+$/, ''), token: String(ev.data.cfg.token || '').trim() };
-        try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
+      } else if (ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
+        const norm = normalizeCfg(ev.data.cfg);
+        if (norm) {
+          cachedCfg = norm;
+          try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
+        }
       }
     });
     if (window !== window.top) {

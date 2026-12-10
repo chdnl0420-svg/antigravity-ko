@@ -117,28 +117,111 @@ function saveTunnelUrl(url) {
   } catch {}
 }
 
-function publishViaGhCli(bodyPayload) {
+function getHostsCachePath() {
+  try { return path.join(app.getPath('userData'), 'ko-media-hosts.json'); }
+  catch { return path.join(os.homedir(), '.ag-ko-media-hosts.json'); }
+}
+
+function saveHostsCache(hosts) {
+  try {
+    const p = getHostsCachePath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(hosts || {}, null, 2), 'utf8');
+  } catch {}
+}
+
+function readLocalMediaConfig(mediaDir) {
+  const res = { token: '', machineName: '', aliases: [] };
+  if (!mediaDir) return res;
+  try {
+    const p = path.join(mediaDir, 'config.json');
+    if (fs.existsSync(p)) {
+      const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (typeof c?.token === 'string') res.token = c.token.trim();
+      if (typeof c?.machineName === 'string') res.machineName = c.machineName.trim();
+      if (Array.isArray(c?.aliases)) res.aliases = c.aliases.map(a => String(a || '').trim()).filter(Boolean);
+    }
+  } catch {}
+  return res;
+}
+
+function buildHostEntry(url, mediaDir) {
+  const hostname = String(os.hostname() || 'pc').trim();
+  const localCfg = readLocalMediaConfig(mediaDir);
+  const machineName = localCfg.machineName || hostname;
+  const aliasSet = new Set();
+  if (machineName) aliasSet.add(machineName);
+  for (const a of localCfg.aliases) aliasSet.add(a);
+  if (hostname) aliasSet.add(hostname);
+  return {
+    hostKey: hostname,
+    entry: {
+      url,
+      token: localCfg.token || '',
+      hostname,
+      machineName,
+      aliases: [...aliasSet],
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+function readExistingViaGhCli() {
   return new Promise(resolve => {
     execFile(
       'gh',
-      ['release', 'edit', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--notes', bodyPayload, '--prerelease'],
+      ['release', 'view', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--json', 'body', '-q', '.body'],
+      { windowsHide: true, timeout: 10000 },
+      (err, stdout) => {
+        if (err || !stdout) return resolve({});
+        try {
+          const parsed = JSON.parse(String(stdout).trim());
+          resolve(parsed && typeof parsed === 'object' ? parsed : {});
+        } catch {
+          resolve({});
+        }
+      }
+    );
+  });
+}
+
+function publishViaGhCli(bodyPayload) {
+  return new Promise(resolve => {
+    const tmpFile = path.join(os.tmpdir(), `ag-ko-tunnel-notes-${Date.now()}.json`);
+    try { fs.writeFileSync(tmpFile, bodyPayload, 'utf8'); } catch { return resolve(false); }
+    const cleanup = () => { try { fs.unlinkSync(tmpFile); } catch {} };
+    execFile(
+      'gh',
+      ['release', 'edit', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--notes-file', tmpFile, '--prerelease'],
       { windowsHide: true, timeout: 12000 },
       err => {
-        if (!err) return resolve(true);
+        if (!err) { cleanup(); return resolve(true); }
         execFile(
           'gh',
-          ['release', 'create', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--title', 'Media Tunnel Endpoint', '--notes', bodyPayload, '--prerelease'],
+          ['release', 'create', TUNNEL_TAG, '--repo', TUNNEL_REPO, '--title', 'Media Tunnel Endpoint', '--notes-file', tmpFile, '--prerelease'],
           { windowsHide: true, timeout: 12000 },
-          err2 => resolve(!err2)
+          err2 => { cleanup(); resolve(!err2); }
         );
       }
     );
   });
 }
 
-async function publishTunnelUrlToGithub(url, token) {
+async function publishTunnelUrlToGithub(url, token, mediaDir) {
   if (!url) return false;
-  const bodyPayload = JSON.stringify({ url, updatedAt: new Date().toISOString() });
+  const { hostKey, entry } = buildHostEntry(url, mediaDir);
+  const mergeBody = (prevObj) => {
+    const prev = (prevObj && typeof prevObj === 'object') ? prevObj : {};
+    const hosts = (prev.hosts && typeof prev.hosts === 'object' && !Array.isArray(prev.hosts)) ? { ...prev.hosts } : {};
+    hosts[hostKey] = entry;
+    saveHostsCache(hosts);
+    return {
+      url,
+      updatedAt: entry.updatedAt,
+      hosts,
+    };
+  };
+
   if (token) {
     const headers = {
       Accept: 'application/vnd.github+json',
@@ -153,25 +236,35 @@ async function publishTunnelUrlToGithub(url, token) {
       });
       if (getRes.ok) {
         const existing = await getRes.json();
-        try {
-          const prev = JSON.parse(existing.body || '{}');
-          if (prev.url === url) return true;
-        } catch {}
+        let prev = {};
+        try { prev = JSON.parse(existing.body || '{}'); } catch {}
+        const prevHost = prev?.hosts?.[hostKey];
+        const merged = mergeBody(prev);
+        if (
+          prevHost &&
+          prevHost.url === entry.url &&
+          prevHost.token === entry.token &&
+          prevHost.machineName === entry.machineName &&
+          JSON.stringify(prevHost.aliases || []) === JSON.stringify(entry.aliases)
+        ) {
+          return true;
+        }
         const patchRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases/${existing.id}`, {
           method: 'PATCH',
           headers,
-          body: JSON.stringify({ body: bodyPayload, prerelease: true }),
+          body: JSON.stringify({ body: JSON.stringify(merged), prerelease: true }),
           signal: AbortSignal.timeout(8000),
         });
         if (patchRes.ok) return true;
       } else if (getRes.status === 404) {
+        const merged = mergeBody({});
         const createRes = await fetch(`https://api.github.com/repos/${TUNNEL_REPO}/releases`, {
           method: 'POST',
           headers,
           body: JSON.stringify({
             tag_name: TUNNEL_TAG,
             name: 'Media Tunnel Endpoint',
-            body: bodyPayload,
+            body: JSON.stringify(merged),
             prerelease: true,
           }),
           signal: AbortSignal.timeout(8000),
@@ -180,7 +273,9 @@ async function publishTunnelUrlToGithub(url, token) {
       }
     } catch {}
   }
-  return publishViaGhCli(bodyPayload);
+  const prevCli = await readExistingViaGhCli();
+  const mergedCli = mergeBody(prevCli);
+  return publishViaGhCli(JSON.stringify(mergedCli));
 }
 
 async function startDetachedTunnel(mediaDir) {
@@ -234,14 +329,14 @@ async function ensureMediaAndTunnel() {
     const token = readGithubToken(mediaDir);
     const saved = readSavedTunnelUrl();
     if (saved && await checkHealth(saved, 4500)) {
-      await publishTunnelUrlToGithub(saved, token);
+      await publishTunnelUrlToGithub(saved, token, mediaDir);
       return;
     }
 
     const freshUrl = await startDetachedTunnel(mediaDir);
     if (freshUrl) {
       saveTunnelUrl(freshUrl);
-      await publishTunnelUrlToGithub(freshUrl, token);
+      await publishTunnelUrlToGithub(freshUrl, token, mediaDir);
     }
   } catch {} finally {
     running = false;

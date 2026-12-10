@@ -28,17 +28,30 @@ function readLocalMediaServerCfg() {
   return null;
 }
 
+function readMediaHostsCache() {
+  try {
+    const p = path.join(app.getPath('userData'), 'ko-media-hosts.json');
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return {};
+}
+
 function readRemoteMediaCfg() {
+  const hosts = readMediaHostsCache();
   try {
     const p = getRemoteMediaCfgPath();
     if (fs.existsSync(p)) {
       const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
       const url = String(parsed?.url || '').trim().replace(/\/+$/, '');
       const token = String(parsed?.token || '').trim();
-      if (url) return { url, token };
+      if (url) return { url, token, hosts };
     }
   } catch {}
-  return readLocalMediaServerCfg();
+  const local = readLocalMediaServerCfg();
+  return local ? { ...local, hosts } : (Object.keys(hosts).length ? { url: '', token: '', hosts } : null);
 }
 
 function isRemoteControlSender(event) {

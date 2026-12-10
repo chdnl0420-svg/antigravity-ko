@@ -30,29 +30,28 @@
     try { ipc = require('electron').ipcRenderer; } catch {}
 
     function getMediaCfg() {
-      if (cachedCfg && cachedCfg.url) return cachedCfg;
-      if (window.__agKoRemoteMediaCfg && window.__agKoRemoteMediaCfg.url) {
-        cachedCfg = window.__agKoRemoteMediaCfg;
-        return cachedCfg;
+      let base = cachedCfg || window.__agKoRemoteMediaCfg || null;
+      if (!base) {
+        try {
+          const raw = localStorage.getItem(CFG_KEY);
+          if (raw) base = JSON.parse(raw);
+        } catch {}
       }
-      try {
-        const raw = localStorage.getItem(CFG_KEY);
-        if (raw) {
-          const p = JSON.parse(raw);
-          if (p && p.url) {
-            cachedCfg = { url: String(p.url).trim().replace(/\/+$/, ''), token: String(p.token || '').trim() };
-            return cachedCfg;
-          }
-        }
-      } catch {}
-      return null;
+      if (!base) return null;
+      if (typeof window.__agKoResolveMediaCfg === 'function') {
+        const resolved = window.__agKoResolveMediaCfg(base);
+        if (resolved && resolved.url) return resolved;
+      }
+      const url = String(base.url || '').trim().replace(/\/+$/, '');
+      const token = String(base.token || '').trim();
+      return url ? { url, token, hosts: base.hosts || {} } : null;
     }
 
     function requestMediaCfg() {
       if (window === window.top && ipc) {
         ipc.invoke('ag-ko-get-remote-media-cfg').then(cfg => {
-          if (cfg && cfg.url) {
-            cachedCfg = { url: String(cfg.url).trim().replace(/\/+$/, ''), token: String(cfg.token || '').trim() };
+          if (cfg && (cfg.url || (cfg.hosts && Object.keys(cfg.hosts).length))) {
+            cachedCfg = cfg;
             try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
             void refreshProjects();
           }
@@ -63,8 +62,8 @@
     }
 
     window.addEventListener('message', ev => {
-      if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg && ev.data.cfg.url) {
-        cachedCfg = { url: String(ev.data.cfg.url).trim().replace(/\/+$/, ''), token: String(ev.data.cfg.token || '').trim() };
+      if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_MEDIA_CFG' && ev.data.cfg) {
+        cachedCfg = ev.data.cfg;
         try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
         void refreshProjects();
       }

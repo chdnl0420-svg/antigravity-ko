@@ -71,22 +71,21 @@
     }
 
     function getRemoteMediaCfg() {
-      if (cachedRemoteMediaCfg && cachedRemoteMediaCfg.url) return cachedRemoteMediaCfg;
-      if (window.__agKoRemoteMediaCfg && window.__agKoRemoteMediaCfg.url) {
-        cachedRemoteMediaCfg = window.__agKoRemoteMediaCfg;
-        return cachedRemoteMediaCfg;
+      let base = cachedRemoteMediaCfg || window.__agKoRemoteMediaCfg || null;
+      if (!base) {
+        try {
+          const raw = localStorage.getItem(MEDIA_CFG_KEY);
+          if (raw) base = JSON.parse(raw);
+        } catch {}
       }
-      try {
-        const raw = localStorage.getItem(MEDIA_CFG_KEY);
-        if (raw) {
-          const p = JSON.parse(raw);
-          if (p && p.url) {
-            cachedRemoteMediaCfg = { url: String(p.url).trim().replace(/\/+$/, ''), token: String(p.token || '').trim() };
-            return cachedRemoteMediaCfg;
-          }
-        }
-      } catch {}
-      return null;
+      if (!base) return null;
+      if (typeof window.__agKoResolveMediaCfg === 'function') {
+        const resolved = window.__agKoResolveMediaCfg(base);
+        if (resolved && resolved.url) return resolved;
+      }
+      const url = String(base.url || '').trim().replace(/\/+$/, '');
+      const token = String(base.token || '').trim();
+      return url ? { url, token } : null;
     }
 
     async function loadCtUsage() {

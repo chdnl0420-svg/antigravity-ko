@@ -2253,6 +2253,9 @@
       if (node.tagName === 'AUDIO') { enhanceAudio(node); return; }
       if (node.tagName === 'IMG') {
         handleChatImg(node);
+        if (node.closest && node.closest('[data-testid="input-attachment"], [data-testid="input-attachment-open"]')) {
+          upgradeAttachmentThumbs();
+        }
       }
       if (node.matches && node.matches(CHIP_SEL)) enhanceMediaChip(node);
       if (node.matches && node.matches(SPINNER_SEL)) tryRescueSpinner(node);
@@ -2306,10 +2309,109 @@
       return true;
     }
 
+    // 클립보드 붙여넣기 원본 고해상도 이미지 보존 큐 (미리보기 크기는 기존 칩 크기 유지, 원본 픽셀만 고해상도로 교체)
+    const recentPastedImageUrls = [];
+    document.addEventListener('paste', ev => {
+      try {
+        const dt = ev.clipboardData;
+        if (!dt) return;
+        const files = [];
+        if (dt.items && dt.items.length) {
+          for (let i = 0; i < dt.items.length; i++) {
+            const it = dt.items[i];
+            if (it && it.kind === 'file' && /^image\//i.test(it.type || '')) {
+              const f = it.getAsFile();
+              if (f && f.size > 0) files.push(f);
+            }
+          }
+        }
+        if (!files.length && dt.files && dt.files.length) {
+          for (let i = 0; i < dt.files.length; i++) {
+            const f = dt.files[i];
+            if (f && /^image\//i.test(f.type || '') && f.size > 0) files.push(f);
+          }
+        }
+        if (!files.length) return;
+        const now = Date.now();
+        for (const f of files) {
+          const blobUrl = URL.createObjectURL(f);
+          recentPastedImageUrls.push({ url: blobUrl, ts: now, used: false });
+          while (recentPastedImageUrls.length > 24) {
+            const old = recentPastedImageUrls.shift();
+            if (old && old.url && !old.bound) {
+              try { URL.revokeObjectURL(old.url); } catch {}
+            }
+          }
+        }
+        setTimeout(upgradeAttachmentThumbs, 80);
+        setTimeout(upgradeAttachmentThumbs, 280);
+        setTimeout(upgradeAttachmentThumbs, 700);
+      } catch {}
+    }, true);
+
+    function extractAttachmentPayloadUrl(img) {
+      if (!img) return '';
+      try {
+        let cur = img;
+        for (let up = 0; up < 6 && cur && cur !== document.body; up++, cur = cur.parentElement) {
+          const keys = Object.keys(cur);
+          let fiber = null;
+          for (let i = 0; i < keys.length; i++) {
+            if (keys[i].startsWith('__reactFiber$') || keys[i].startsWith('__reactInternalInstance$')) {
+              fiber = cur[keys[i]];
+              break;
+            }
+          }
+          if (!fiber) continue;
+          let f = fiber;
+          for (let hop = 0; hop < 10 && f; hop++, f = f.return) {
+            const props = f.memoizedProps || f.pendingProps;
+            if (!props || typeof props !== 'object') continue;
+            for (const k in props) {
+              const val = props[k];
+              if (!val || typeof val !== 'object') continue;
+              const pld = val.payload;
+              if (pld && pld.case === 'inlineData' && pld.value && pld.value.byteLength > 2048) {
+                const mime = typeof val.mimeType === 'string' && val.mimeType.startsWith('image/') ? val.mimeType : 'image/png';
+                return URL.createObjectURL(new Blob([pld.value], { type: mime }));
+              }
+            }
+          }
+        }
+      } catch {}
+      return '';
+    }
+
+    function upgradeAttachmentThumbs() {
+      const thumbs = document.querySelectorAll('[data-testid="input-attachment"] img, [data-testid="input-attachment-open"] img');
+      if (!thumbs.length) return;
+      const now = Date.now();
+      for (let i = 0; i < thumbs.length; i++) {
+        const img = thumbs[i];
+        if (!img || img.dataset.agFullSrc) continue;
+        // 최근 15초 내 붙여넣기된 원본 고해상도 Blob URL 우선 매칭
+        const hit = recentPastedImageUrls.find(x => !x.used && (now - x.ts) < 15000);
+        if (hit) {
+          hit.used = true;
+          hit.bound = true;
+          img.dataset.agFullSrc = hit.url;
+          img.src = hit.url;
+          continue;
+        }
+        // 폴백: Antigravity 내부 1024px payload(320px 썸네일 대신) 사용
+        const payloadUrl = extractAttachmentPayloadUrl(img);
+        if (payloadUrl) {
+          img.dataset.agFullSrc = payloadUrl;
+          img.src = payloadUrl;
+        }
+      }
+    }
+
     function findAttachedThumbContext(img) {
       if (!img || img.tagName !== 'IMG') return null;
       if (img.closest(CHAT_SCOPE) || img.closest('.ag-cinema-lightbox, .ag-pen-editor, .ag-img-card, .ag-video-card')) return null;
-      const src = img.currentSrc || img.src || '';
+      if (!img.dataset.agFullSrc) upgradeAttachmentThumbs();
+      const src = img.dataset.agFullSrc || img.currentSrc || img.src || '';
       if (!src || /^data:image\/svg|\.svg(?:[?#]|$)/i.test(src)) return null;
       const w = img.naturalWidth || img.clientWidth || 0;
       const h = img.naturalHeight || img.clientHeight || 0;

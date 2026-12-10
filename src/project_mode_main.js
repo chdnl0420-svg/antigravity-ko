@@ -177,12 +177,24 @@ function collectAllKnownChildIds(store) {
 }
 
 const THREAD_PANE_CSS = `
-  /* 우측 스레드 패널 내부에서는 왼쪽 사이드바와 상단 크롬을 숨기고 채팅/입력창만 깔끔하게 표시 */
+  /* 우측 스레드 패널 내부에서는 왼쪽 사이드바와 상단 메뉴/네비게이션 바를 모두 숨기고 채팅/입력창만 깔끔하게 표시 */
   [role="navigation"][aria-label="Sidebar"],
   div:has(> [role="navigation"][aria-label="Sidebar"]),
   [data-testid="conversation-list-sidebar"],
   aside,
   nav[aria-label*="sidebar" i],
+  div:has(> div > [data-testid="title-menu-bar"]),
+  [data-testid="title-menu-bar"],
+  [data-testid="legacy-window-controls-reserve"],
+  [data-main-content-header="true"],
+  div.absolute.left-0.top-0:has([data-testid="sidebar-toggle"]),
+  div.absolute.left-0.top-0:has([data-testid="app-logo-menu-trigger"]),
+  div.absolute.left-0.top-0:has([data-testid="app-icon-new-conversation-button"]),
+  div.absolute.left-0.top-0:has([data-testid="sidebar-search-button"]),
+  div.absolute.right-0:has([data-testid="toggle-aux-sidebar"]),
+  div.absolute.right-0:has([data-testid="window-controls-reserve"]),
+  [data-testid="sidebar-peek-hot-zone"],
+  [data-testid="layout-status-bar"],
   .ag-ko-st-bar,
   .ag-ko-pu-wrap,
   [data-ag-ko-patch-update="1"],
@@ -193,6 +205,8 @@ const THREAD_PANE_CSS = `
     display: none !important;
     width: 0 !important;
     min-width: 0 !important;
+    height: 0 !important;
+    min-height: 0 !important;
   }
   html, body {
     overflow-x: hidden !important;

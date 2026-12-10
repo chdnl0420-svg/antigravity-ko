@@ -365,8 +365,12 @@
         if (ctUsage && ctUsage.isControlTower) pop.appendChild(makeCtSection(ctUsage));
         return;
       }
+      const HIDE_USAGE_GROUP_RE = /claude|gpt|chatgpt|클로드|챗지피티/i;
+      const visibleGroups = groups.filter(g => !HIDE_USAGE_GROUP_RE.test(String(g?.name || '')));
       const cur = currentGroup();
-      for (const g of groups) {
+      for (const g of visibleGroups) {
+        const visibleBuckets = (g.buckets || []).filter(b => !HIDE_USAGE_GROUP_RE.test(String(b?.name || '')));
+        if (!visibleBuckets.length) continue;
         const gWrap = document.createElement('div');
         gWrap.style.marginBottom = '8px';
         const gTitle = document.createElement('div');
@@ -379,7 +383,7 @@
           gTitle.appendChild(curTag);
         }
         gWrap.appendChild(gTitle);
-        for (const b of g.buckets) {
+        for (const b of visibleBuckets) {
           const bWrap = document.createElement('div');
           bWrap.style.margin = '4px 0';
           const row = document.createElement('div');

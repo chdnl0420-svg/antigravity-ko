@@ -307,7 +307,24 @@ function sendJson(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
-function defaultCtPrompt(title, context) {
+function defaultCtPrompt(title, context, lang) {
+  const isEn = String(lang || '').trim().toLowerCase().startsWith('en');
+  if (isEn) {
+    const ctxBlock = context && context.trim() ? `\n\n[Shared Context]\n${context.trim()}` : '';
+    return [
+      `You are the "${title}" Control Tower (orchestrator) session.`,
+      '',
+      'From now on, when the user requests work in this conversation, follow these rules and priorities:',
+      '1. Do not write long implementations or bulk-edit files directly; delegate work to child threads.',
+      '2. [Priority 1 — Non-overlapping work] For the same files/repo/build target, or follow-ups/fixes/extensions to an existing thread\'s work, do NOT spawn a new thread — always send instructions via `send_message` to that existing thread\'s `conversationId`.',
+      '3. [Priority 2 — Reuse idle threads first] Even for independent/parallelizable work, check `manage_subagents(Action="list")` first; if an idle thread exists, reuse it via `send_message` instead of spawning a new one.',
+      '4. [Priority 3 — Minimal new threads] Only when no idle thread exists and all existing threads are busy, spawn the minimum needed new threads (keep active threads within 2–3) via `invoke_subagent(TypeName="self", Role="<task>", Prompt="...")` for truly independent work. Never grow threads unboundedly.',
+      '5. Always include this Control Tower\'s shared instructions and shared context when delegating to child threads.',
+      '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
+      '7. [Thread health monitoring, active supervision & interim updates] When delegating multi-step or time-consuming work, instruct child threads to send brief 1–2 line progress updates at key milestones (e.g., root cause found / code edited / build & test done) instead of staying silent until the end. Also proactively set a `schedule` timer (e.g., 60–90s with `TimerCondition` to auto-cancel on completion) to check `manage_subagents(Action="list")` and thread progress, update `update_steps`, briefly inform the user mid-way, and immediately diagnose/retry or `kill` & hand off if any thread is `errored` or stalled.',
+      '8. When a child thread finishes and reports back, summarize the key results concisely including **Before vs After (what changed and what is different from the user\'s perspective)**.',
+    ].join('\n') + ctxBlock + '\n\nThis Control Tower has just been created. Briefly confirm in one line that you are ready, and wait for the user\'s first instruction.';
+  }
   const ctxBlock = context && context.trim() ? `\n\n[공유 컨텍스트]\n${context.trim()}` : '';
   return [
     `당신은 "${title}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
@@ -319,8 +336,8 @@ function defaultCtPrompt(title, context) {
     '4. [우선순위 3 — 새 스레드 최소 생성] 노는 스레드가 없고 모든 기존 스레드가 작업 중일 때, 중첩 처리해도 되는 독립 작업(서로 다른 파일·저장소, 독립 조사 등)에 한해서만 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 최소한(동시 활성 스레드 2~3개 이내)으로 새 스레드를 생성하세요. 스레드를 무제한으로 계속 늘리지 마세요.',
     '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
     '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
-    '7. [스레드 정상 동작 감시 및 오류 복구] 컨트롤 타워는 `manage_subagents(Action="list")`로 스레드 상태를 수시로 점검하고, `errored` 또는 비정상 중단된 스레드가 있으면 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 다른 정상 스레드에 미완료 작업을 인계하세요.',
-    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 변경 사항을 간결하게 정리해 사용자에게 보고하세요.',
+    '7. [스레드 능동 감시 · 중간 진행 안내 및 오류 복구] 여러 단계나 시간이 걸리는 작업을 위임할 때 자식 스레드가 끝날 때까지 침묵하지 않고 주요 단계(원인 파악 완료 / 코드 수정 완료 / 빌드·테스트 완료 등)마다 1~2줄 중간 보고를 보내도록 지시하세요. 또한 컨트롤 타워도 직접 `schedule` 타이머(예: 60~90초 간격, `TimerCondition`으로 완료 시 자동 취소)를 걸어 `manage_subagents(Action="list")`와 최신 진행 단계를 점검하며 `update_steps`를 갱신하고 사용자에게 중간중간 진행 상황을 짧게 안내하세요. `errored` 또는 비정상 중단 감지 시 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 정상 스레드에 미완료 작업을 인계하세요.',
+    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 간결하게 정리해 사용자에게 보고하세요.',
   ].join('\n') + ctxBlock + '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
 }
 async function handleProjectsApi(req, res, reqUrl) {
@@ -344,7 +361,7 @@ async function handleProjectsApi(req, res, reqUrl) {
       const resp = await callLocalLsApi('product.v1.ConversationService', 'CreateConversation', {
         title,
         tags: ['ag-project'],
-        prompt: [{ text: defaultCtPrompt(title, context) }],
+        prompt: [{ text: defaultCtPrompt(title, context, body?.lang) }],
       }, 12000);
       const conv = resp?.conversation || resp;
       const convId = String(conv?.id || '').trim();
@@ -432,7 +449,7 @@ async function handleProjectsApi(req, res, reqUrl) {
           if (c.state?.updateTime) item.updateTime = c.state.updateTime;
         }
       } catch {}
-      const stInfo = readThreadStepsFromTranscript(item.id, item.runState);
+      const stInfo = readThreadStepsFromTranscript(item.id);
       item.steps = stInfo.steps;
       item.focus = stInfo.focus;
     }));
@@ -472,8 +489,7 @@ async function handleProjectsApi(req, res, reqUrl) {
   }
   if (p === '/api/projects/transcript' && req.method === 'GET') {
     const convId = String(reqUrl.searchParams.get('conversationId') || '').trim();
-    const runState = String(reqUrl.searchParams.get('runState') || '').trim();
-    const stInfo = readThreadStepsFromTranscript(convId, runState);
+    const stInfo = readThreadStepsFromTranscript(convId);
     return sendJson(res, 200, { messages: readTranscriptMessages(convId, 30), steps: stInfo.steps, focus: stInfo.focus });
   }
   if (p === '/api/projects/usage' && req.method === 'GET') {
@@ -548,79 +564,18 @@ async function handleProjectsApi(req, res, reqUrl) {
   return sendJson(res, 404, { ok: false, error: 'Not found' });
 }
 
-function unwrapJsonString(val) {
-  if (typeof val !== 'string') return '';
-  let s = val.trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    try {
-      const parsed = JSON.parse(s);
-      if (typeof parsed === 'string') s = parsed.trim();
-    } catch {}
-  }
-  return s;
-}
-
-function cleanStepTitle(raw) {
-  return String(raw || '')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 90);
-}
-
-function parseMarkdownChecklist(text) {
-  const res = [];
-  if (!text) return res;
-  const lines = String(text).split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\s*[-*]\s+\[([ xX\/\-!])\]\s+(.+)$/.exec(lines[i]);
-    if (!m) continue;
-    const mark = m[1].toLowerCase();
-    const title = cleanStepTitle(m[2]);
-    if (!title) continue;
-    const status = mark === 'x' ? 'done' : (mark === '/' ? 'in_progress' : (mark === '!' ? 'failed' : (mark === '-' ? 'skipped' : 'pending')));
-    res.push({ title, status });
-  }
-  return res;
-}
-
-function parseNumberedDirectiveSteps(rawContent) {
-  let body = String(rawContent || '');
-  const cm = /content=([\s\S]*?)(?:<\/SYSTEM_MESSAGE>|$)/.exec(body);
-  if (cm) body = cm[1];
-  const lines = body.split(/\r?\n/);
-  const items = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const m = /^(?:\s{0,2}(?:###\s*)?(\d+)\.\s+)(.+)$/.exec(line);
-    if (!m) continue;
-    let title = cleanStepTitle(m[2]);
-    if (title.length > 68 && title.includes(':')) {
-      const head = title.split(':')[0].trim();
-      if (head.length >= 6) title = head;
-    }
-    if (title) items.push(title);
-    if (items.length >= 12) break;
-  }
-  return items;
-}
-
-function readThreadStepsFromTranscript(convId, runState) {
+function readThreadStepsFromTranscript(convId) {
   const out = { steps: [], focus: '' };
   if (!PROJ_UUID_RE.test(convId)) return out;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
     if (!fs.existsSync(logPath)) return out;
     const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/);
-    const objs = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
-      if (!line) continue;
+      if (!line || (!line.includes('update_steps') && !line.includes('update_focus'))) continue;
       let obj;
       try { obj = JSON.parse(line); } catch { continue; }
-      objs.push(obj);
       const calls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
       for (let j = 0; j < calls.length; j++) {
         const tc = calls[j];
@@ -643,89 +598,16 @@ function readThreadStepsFromTranscript(convId, runState) {
             out.steps = norm;
           }
         } else if (tc.name === 'update_focus' && tc.args && tc.args.focus != null) {
-          const f = unwrapJsonString(tc.args.focus);
-          if (f) out.focus = f;
-        }
-      }
-    }
-    // 1순위: update_steps 도구 호출 결과가 있으면 그대로 사용
-    if (out.steps.length > 0) return out;
-
-    // 최근 지시(USER_INPUT 또는 상위 컨트롤 타워 SYSTEM_MESSAGE) 위치 탐색
-    let lastDirIdx = -1;
-    for (let i = 0; i < objs.length; i++) {
-      const o = objs[i];
-      const t = String(o.type || '');
-      const c = String(o.content || '');
-      if ((t === 'USER_INPUT' || t === 'INITIAL_PROMPT' || t === 'PROMPT') && c.trim()) {
-        lastDirIdx = i;
-      } else if (t === 'SYSTEM_MESSAGE' && (c.includes('priority=MESSAGE_PRIORITY_HIGH') || c.includes('content=')) && !c.includes('finished with result:') && !c.includes('All your subagents')) {
-        lastDirIdx = i;
-      }
-    }
-    if (lastDirIdx < 0) return out;
-
-    let latestChecklist = [];
-    const toolSummaries = [];
-    let toolTurns = 0;
-    let sentFinalReport = false;
-    for (let i = lastDirIdx + 1; i < objs.length; i++) {
-      const o = objs[i];
-      const calls = Array.isArray(o.tool_calls) ? o.tool_calls : [];
-      if (calls.length) toolTurns++;
-      for (let j = 0; j < calls.length; j++) {
-        const tc = calls[j];
-        if (!tc) continue;
-        if (tc.name === 'send_message') {
-          sentFinalReport = true;
-          const msgTxt = unwrapJsonString(tc.args?.Message || '');
-          const cl = parseMarkdownChecklist(msgTxt);
-          if (cl.length) latestChecklist = cl;
-        } else if (tc.args && tc.args.toolSummary) {
-          const sum = cleanStepTitle(unwrapJsonString(tc.args.toolSummary));
-          if (sum && toolSummaries[toolSummaries.length - 1] !== sum) {
-            toolSummaries.push(sum);
+          let f = tc.args.focus;
+          if (typeof f === 'string') {
+            try {
+              const u = JSON.parse(f);
+              if (typeof u === 'string') f = u;
+            } catch {}
+            out.focus = f.trim();
           }
         }
       }
-      if (o.type === 'PLANNER_RESPONSE' && typeof o.content === 'string') {
-        const cl = parseMarkdownChecklist(o.content);
-        if (cl.length) latestChecklist = cl;
-      }
-    }
-
-    if (!out.focus && toolSummaries.length) {
-      out.focus = toolSummaries[toolSummaries.length - 1];
-    }
-
-    // 2순위: 응답/보고의 마크다운 체크리스트
-    if (latestChecklist.length > 0) {
-      out.steps = latestChecklist;
-      return out;
-    }
-
-    // 3순위: 최신 지시의 번호 작업 목록 + 실행 흐름(toolSummary) 매핑 (첫 도구 호출 전에도 1번 in_progress 표시)
-    const isRunning = runState === 'RUN_STATE_RUNNING' || (!sentFinalReport && runState !== 'RUN_STATE_IDLE');
-    const dirSteps = parseNumberedDirectiveSteps(objs[lastDirIdx].content);
-    if (dirSteps.length >= 2 || (dirSteps.length === 1 && isRunning)) {
-      if (!isRunning || sentFinalReport) {
-        out.steps = dirSteps.map(title => ({ title, status: 'done' }));
-      } else {
-        const activeIdx = toolTurns === 0 ? 0 : Math.min(dirSteps.length - 1, Math.floor(toolTurns / 2));
-        out.steps = dirSteps.map((title, idx) => ({
-          title,
-          status: idx < activeIdx ? 'done' : (idx === activeIdx ? 'in_progress' : 'pending'),
-        }));
-      }
-      return out;
-    }
-
-    if (toolSummaries.length > 0) {
-      const recent = toolSummaries.slice(-8);
-      out.steps = recent.map((title, idx) => ({
-        title,
-        status: (!isRunning || sentFinalReport || idx < recent.length - 1) ? 'done' : 'in_progress',
-      }));
     }
   } catch {}
   return out;

@@ -110,19 +110,33 @@
     function resolveMediaConfig(baseCfg) {
       const cfg = normalizeCfg(baseCfg);
       if (!cfg) return null;
-      const manualKey = String(window.__agKoManualSessionHost || '').trim();
-      if (manualKey && cfg.hosts && cfg.hosts[manualKey] && cfg.hosts[manualKey].url) {
-        const mh = cfg.hosts[manualKey];
-        return {
-          url: String(mh.url).trim().replace(/\/+$/, ''),
-          token: String(mh.token || '').trim() || cfg.token,
-          hosts: cfg.hosts,
-          hostKey: manualKey,
-          matchedHost: mh.machineName || mh.hostname || manualKey,
-        };
-      }
       const entries = Object.entries(cfg.hosts || {}).filter(([, h]) => h && h.url);
       const label = detectSelectedHostLabel(cfg.hosts);
+      const manualKey = String(window.__agKoManualSessionHost || '').trim();
+      if (manualKey && cfg.hosts && cfg.hosts[manualKey] && cfg.hosts[manualKey].url) {
+        const curLbl = String(label || '').trim().toLowerCase();
+        const manualLbl = String(window.__agKoManualSessionLabel || '').trim().toLowerCase();
+        let switchedToOther = false;
+        if (curLbl && curLbl !== manualLbl) {
+          const direct = matchHostInMap(cfg.hosts, curLbl) || matchSinglePrefixInMap(cfg.hosts, curLbl);
+          if (direct && direct.url && direct.url !== String(cfg.hosts[manualKey].url).trim().replace(/\/+$/, '')) {
+            switchedToOther = true;
+          }
+        }
+        if (switchedToOther) {
+          window.__agKoManualSessionHost = '';
+          window.__agKoManualSessionLabel = '';
+        } else {
+          const mh = cfg.hosts[manualKey];
+          return {
+            url: String(mh.url).trim().replace(/\/+$/, ''),
+            token: String(mh.token || '').trim() || cfg.token,
+            hosts: cfg.hosts,
+            hostKey: manualKey,
+            matchedHost: mh.machineName || mh.hostname || manualKey,
+          };
+        }
+      }
       if (entries.length) {
         // 1) URL 슬러그 매칭 (iframe URL에 호스트명 포함 시)
         const hrefLower = String(location.href || '').toLowerCase();

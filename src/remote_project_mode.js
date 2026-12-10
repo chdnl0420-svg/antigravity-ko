@@ -78,6 +78,7 @@
     let openActionProjId = '';
     let probingForeign = false;
     let lastProbedKey = '';
+    let lastReverseProbedKey = '';
     const PANE_W = 400;
 
     try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
@@ -122,7 +123,10 @@
         try { localStorage.setItem(CFG_KEY, JSON.stringify(cachedCfg)); } catch {}
         void refreshProjects();
       } else if (ev && ev.data && ev.data.type === 'AG_KO_REMOTE_HOST_CHANGED') {
+        window.__agKoManualSessionHost = '';
+        window.__agKoManualSessionLabel = '';
         lastProbedKey = '';
+        lastReverseProbedKey = '';
         void refreshProjects();
       }
     });
@@ -884,8 +888,9 @@
       return true;
     }
 
-    async function probeMatchingHostForSidebar(currentCfg) {
+    async function probeMatchingHostForSidebar(currentCfg, opts) {
       if (probingForeign) return false;
+      const requireExactOnly = Boolean(opts && opts.requireExactOnly);
       const hostMap = (currentCfg && currentCfg.hosts && typeof currentCfg.hosts === 'object') ? currentCfg.hosts : {};
       const availHosts = Object.entries(hostMap).filter(([, h]) => h && h.url);
       const curUrl = String(currentCfg?.url || '').trim().replace(/\/+$/, '');
@@ -900,15 +905,21 @@
       if (!candidates.length) return false;
 
       const sidebarIds = getSidebarConvIds();
-      const sidebarSig = sidebarIds.slice(0, 8).join(',');
-      const probeKey = `${curKey || curUrl}|${sidebarSig}`;
-      if (probeKey === lastProbedKey) return false;
-      lastProbedKey = probeKey;
+      const curCid = getCurrentConvId();
+      if (requireExactOnly && !sidebarIds.length && !curCid) return false;
+      const sidebarSig = (sidebarIds.length ? sidebarIds.slice(0, 8).join(',') : curCid);
+      const probeKey = `${requireExactOnly ? 'EMPTY' : 'MISMATCH'}|${curKey || curUrl}|${sidebarSig}`;
+      if (requireExactOnly) {
+        if (probeKey === lastReverseProbedKey) return false;
+        lastReverseProbedKey = probeKey;
+      } else {
+        if (probeKey === lastProbedKey) return false;
+        lastProbedKey = probeKey;
+      }
       probingForeign = true;
 
       try {
         const fallbackToken = String(currentCfg?.token || '').trim();
-        const curCid = getCurrentConvId();
         let bestExact = null;
         let bestEmpty = null;
 
@@ -929,13 +940,13 @@
               bestExact = { hk, url: baseUrl, projects: pMap, childIds: cSet };
               break;
             }
-            if (pIds.length === 0 && !bestEmpty) {
+            if (!requireExactOnly && pIds.length === 0 && !bestEmpty) {
               bestEmpty = { hk, url: baseUrl, projects: pMap, childIds: cSet };
             }
           } catch {}
         }
 
-        const chosen = bestExact || bestEmpty;
+        const chosen = requireExactOnly ? bestExact : (bestExact || bestEmpty);
         if (!chosen) return false;
 
         window.__agKoManualSessionHost = chosen.hk;
@@ -965,8 +976,11 @@
         if (g) g.remove();
         const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"].ag-rct-hidden');
         for (let i = 0; i < rows.length; i++) rows[i].classList.remove('ag-rct-hidden');
-        void probeMatchingHostForSidebar(cfg);
+        void probeMatchingHostForSidebar(cfg, { requireExactOnly: false });
         return;
+      }
+      if (Object.keys(projectsMap || {}).length === 0 && cfg.hosts && Object.keys(cfg.hosts).length > 1) {
+        void probeMatchingHostForSidebar(cfg, { requireExactOnly: true });
       }
       const sidebar = findSidebarContainer();
       if (sidebar) {
@@ -1198,7 +1212,10 @@
       projectsMap = res.projects || {};
       childIdsSet = new Set(res.childIds || []);
       if (hasForeignProjectsMismatch()) {
-        const switched = await probeMatchingHostForSidebar(cfg);
+        const switched = await probeMatchingHostForSidebar(cfg, { requireExactOnly: false });
+        if (switched) return;
+      } else if (Object.keys(projectsMap).length === 0) {
+        const switched = await probeMatchingHostForSidebar(cfg, { requireExactOnly: true });
         if (switched) return;
       }
       styleSidebar();

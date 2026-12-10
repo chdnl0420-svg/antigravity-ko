@@ -63,11 +63,18 @@
       if (!entries.length) return null;
       const raw = String(label || '').trim().toLowerCase();
       if (!raw) return null;
+      const isEllipsis = /(?:\.{2,}|…)$/.test(raw);
       const clean = raw.replace(/\.{2,}$|…+$/g, '').trim();
       for (const h of entries) {
         const names = [h.machineName, h.hostname, ...(Array.isArray(h.aliases) ? h.aliases : [])]
           .map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
-        if (names.includes(raw) || (clean.length >= 1 && names.some(n => n === clean || n.startsWith(clean) || clean.startsWith(n)))) {
+        if (names.includes(raw)) {
+          return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim(), hostname: h.hostname || '', machineName: h.machineName || '' };
+        }
+        if (isEllipsis && clean.length >= 1 && names.some(n => n.startsWith(clean))) {
+          return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim(), hostname: h.hostname || '', machineName: h.machineName || '' };
+        }
+        if (clean.length >= 2 && names.some(n => n === clean || n.startsWith(clean) || clean.startsWith(n))) {
           return { url: String(h.url).trim().replace(/\/+$/, ''), token: String(h.token || '').trim(), hostname: h.hostname || '', machineName: h.machineName || '' };
         }
       }
@@ -77,14 +84,17 @@
     function resolveMediaConfig(baseCfg) {
       const cfg = normalizeCfg(baseCfg);
       if (!cfg) return null;
+      const entries = Object.values(cfg.hosts || {}).filter(h => h && h.url);
       const label = detectSelectedHostLabel();
-      const matched = matchHostInMap(cfg.hosts, label);
-      if (matched && matched.url) {
-        return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, matchedHost: matched.machineName || matched.hostname };
+      if (entries.length && label) {
+        const matched = matchHostInMap(cfg.hosts, label);
+        if (matched && matched.url) {
+          return { url: matched.url, token: matched.token || cfg.token, hosts: cfg.hosts, matchedHost: matched.machineName || matched.hostname };
+        }
+        return null;
       }
       if (cfg.url) return cfg;
-      const first = Object.values(cfg.hosts || {}).find(h => h && h.url);
-      if (first) return { url: String(first.url).trim().replace(/\/+$/, ''), token: String(first.token || '').trim() || cfg.token, hosts: cfg.hosts };
+      if (entries.length === 1) return { url: String(entries[0].url).trim().replace(/\/+$/, ''), token: String(entries[0].token || '').trim() || cfg.token, hosts: cfg.hosts };
       return null;
     }
     window.__agKoResolveMediaCfg = resolveMediaConfig;

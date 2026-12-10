@@ -39,8 +39,7 @@
       }
       if (!base) return null;
       if (typeof window.__agKoResolveMediaCfg === 'function') {
-        const resolved = window.__agKoResolveMediaCfg(base);
-        if (resolved && resolved.url) return resolved;
+        return window.__agKoResolveMediaCfg(base);
       }
       const url = String(base.url || '').trim().replace(/\/+$/, '');
       const token = String(base.token || '').trim();

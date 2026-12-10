@@ -59,6 +59,31 @@ function getLsInfo() {
   }
 }
 
+function getLsEndpointFilePath() {
+  try { return path.join(app.getPath('userData'), 'ko-ls-endpoint.json'); }
+  catch { return path.join(os.homedir(), '.ag-ko-ls-endpoint.json'); }
+}
+
+let lastExportedLsSig = '';
+function exportLsEndpointIfReady() {
+  try {
+    const info = getLsInfo();
+    if (!info.port || !info.csrf) return;
+    const sig = `${info.port}:${info.csrf}`;
+    if (sig === lastExportedLsSig) return;
+    lastExportedLsSig = sig;
+    const p = getLsEndpointFilePath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ ...info, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+  } catch {}
+}
+
+app.whenReady().then(() => {
+  setTimeout(exportLsEndpointIfReady, 1500);
+  const t = setInterval(exportLsEndpointIfReady, 8000);
+  if (t.unref) t.unref();
+});
+
 function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     const { port, csrf } = getLsInfo();

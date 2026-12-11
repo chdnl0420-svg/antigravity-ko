@@ -113,7 +113,7 @@ async function callWorker(action, params = {}) {
 const TOOLS = [
   {
     name: 'computer_status',
-    description: 'Check Computer Use worker status, screen resolution, current mouse position, and Esc emergencyStopped flag.',
+    description: 'Check Computer Use worker status, virtualScreen bounds, all monitors array, mouse position, elevated flag, overlay/cursor state, and Esc emergencyStopped flag.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -123,11 +123,12 @@ const TOOLS = [
   },
   {
     name: 'computer_screenshot',
-    description: 'Capture full screen or a region as a DPI-aware PNG file and return its path and resolution.',
+    description: 'Capture full multi-monitor VirtualScreen (default), a specific monitor by index, or a custom region as a DPI-aware PNG file and return path, originX/originY, dimensions, and monitors list.',
     inputSchema: {
       type: 'object',
       properties: {
-        x: { type: 'number', description: 'Optional left coordinate' },
+        monitor: { type: 'number', description: 'Optional monitor index (0, 1, ...) from computer_status.monitors' },
+        x: { type: 'number', description: 'Optional left coordinate (supports negative multi-monitor coordinates)' },
         y: { type: 'number', description: 'Optional top coordinate' },
         width: { type: 'number', description: 'Optional region width' },
         height: { type: 'number', description: 'Optional region height' },

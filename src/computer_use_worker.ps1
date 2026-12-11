@@ -16,6 +16,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -26,9 +27,15 @@ using System.Windows.Forms;
 public static class AgComputerUseNative
 {
     public static volatile bool EmergencyStopped = false;
+    public static volatile bool OverlayActive = false;
+    public static volatile bool CursorApplied = false;
     public static long IgnoreEscUntilTicks = 0;
+    public static long LastActivityTicks = 0;
     private static Thread _escThread;
+    private static Thread _uiThread;
     private static volatile bool _monitorRunning = false;
+    private static OverlayContext _uiCtx;
+    private static readonly object _cursorLock = new object();
 
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
@@ -80,7 +87,27 @@ public static class AgComputerUseNative
     [DllImport("user32.dll")]
     private static extern short VkKeyScanW(char ch);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetSystemCursor(IntPtr hcur, uint id);
+
+    [DllImport("user32.dll")]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
     private const int VK_ESCAPE = 0x1B;
+    private const uint OCR_NORMAL = 32512;
+    private const uint SPI_SETCURSORS = 0x0057;
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
@@ -91,6 +118,7 @@ public static class AgComputerUseNative
     private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
@@ -100,6 +128,16 @@ public static class AgComputerUseNative
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT
@@ -147,11 +185,289 @@ public static class AgComputerUseNative
         public int height;
     }
 
+    public class MonitorInfo
+    {
+        public int index;
+        public bool primary;
+        public int x;
+        public int y;
+        public int width;
+        public int height;
+    }
+
+    private sealed class OverlayForm : Form
+    {
+        private readonly Color _keyColor = Color.FromArgb(255, 0, 255);
+
+        public OverlayForm(Rectangle bounds)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = bounds;
+            ShowInTaskbar = false;
+            TopMost = true;
+            BackColor = _keyColor;
+            TransparencyKey = _keyColor;
+            DoubleBuffered = true;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000 | 0x00000020 | 0x00000080 | 0x08000000;
+                return cp;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+
+            // 4변 전체 5px 선명한 인디고/파란 테두리
+            using (Pen pen = new Pen(Color.FromArgb(79, 140, 255), 5f))
+            {
+                pen.Alignment = PenAlignment.Inset;
+                g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+            }
+
+            // 상단 중앙 "AI 조작 중 · Esc 키로 사용 종료" 배너
+            string label = "AI 조작 중 · Esc 키로 사용 종료";
+            using (Font font = new Font("Malgun Gothic", 10.5f, FontStyle.Bold))
+            {
+                SizeF sz = g.MeasureString(label, font);
+                int bw = (int)Math.Ceiling(sz.Width) + 34;
+                int bh = 32;
+                int bx = Math.Max(12, (w - bw) / 2);
+                int by = 10;
+                Rectangle pill = new Rectangle(bx, by, bw, bh);
+                using (GraphicsPath path = new GraphicsPath())
+                {
+                    int r = 16;
+                    path.AddArc(pill.X, pill.Y, r, r, 180, 90);
+                    path.AddArc(pill.Right - r, pill.Y, r, r, 270, 90);
+                    path.AddArc(pill.Right - r, pill.Bottom - r, r, r, 0, 90);
+                    path.AddArc(pill.X, pill.Bottom - r, r, r, 90, 90);
+                    path.CloseFigure();
+                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(15, 23, 42)))
+                    {
+                        g.FillPath(bg, path);
+                    }
+                    using (Pen bp = new Pen(Color.FromArgb(99, 102, 241), 1.8f))
+                    {
+                        g.DrawPath(bp, path);
+                    }
+                }
+                using (SolidBrush dot = new SolidBrush(Color.FromArgb(96, 165, 250)))
+                {
+                    g.FillEllipse(dot, bx + 11, by + 11, 9, 9);
+                }
+                using (SolidBrush fg = new SolidBrush(Color.FromArgb(241, 245, 249)))
+                {
+                    g.DrawString(label, font, fg, bx + 25, by + (bh - sz.Height) / 2f);
+                }
+            }
+        }
+    }
+
+    private sealed class OverlayContext : ApplicationContext
+    {
+        private readonly Control _invoker;
+        private readonly List<OverlayForm> _forms = new List<OverlayForm>();
+
+        public OverlayContext()
+        {
+            _invoker = new Control();
+            IntPtr _ = _invoker.Handle;
+        }
+
+        public void ShowAll()
+        {
+            try
+            {
+                if (_invoker.IsDisposed) return;
+                _invoker.BeginInvoke((Action)(() =>
+                {
+                    ClearForms();
+                    foreach (Screen sc in Screen.AllScreens)
+                    {
+                        OverlayForm f = new OverlayForm(sc.Bounds);
+                        f.Show();
+                        _forms.Add(f);
+                    }
+                }));
+            }
+            catch { }
+        }
+
+        public void HideAll()
+        {
+            try
+            {
+                if (_invoker.IsDisposed) return;
+                _invoker.BeginInvoke((Action)(() => ClearForms()));
+            }
+            catch { }
+        }
+
+        public void Shutdown()
+        {
+            try
+            {
+                if (!_invoker.IsDisposed)
+                {
+                    _invoker.BeginInvoke((Action)(() =>
+                    {
+                        ClearForms();
+                        ExitThread();
+                    }));
+                }
+            }
+            catch { }
+        }
+
+        private void ClearForms()
+        {
+            foreach (OverlayForm f in _forms)
+            {
+                try { f.Hide(); f.Close(); f.Dispose(); } catch { }
+            }
+            _forms.Clear();
+        }
+    }
+
+    private static void ApplyAiCursor()
+    {
+        lock (_cursorLock)
+        {
+            if (CursorApplied) return;
+            try
+            {
+                using (Bitmap bmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    Point[] arrow = new Point[]
+                    {
+                        new Point(1, 1),
+                        new Point(1, 24),
+                        new Point(7, 19),
+                        new Point(11, 28),
+                        new Point(15, 26),
+                        new Point(11, 17),
+                        new Point(19, 17)
+                    };
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(99, 102, 241)))
+                    using (Pen outline = new Pen(Color.White, 2f))
+                    {
+                        g.FillPolygon(fill, arrow);
+                        g.DrawPolygon(outline, arrow);
+                    }
+                    using (SolidBrush glow = new SolidBrush(Color.FromArgb(56, 189, 248)))
+                    {
+                        g.FillEllipse(glow, 18, 2, 9, 9);
+                    }
+                    IntPtr hIcon = bmp.GetHicon();
+                    try
+                    {
+                        ICONINFO info;
+                        if (GetIconInfo(hIcon, out info))
+                        {
+                            info.fIcon = false;
+                            info.xHotspot = 1;
+                            info.yHotspot = 1;
+                            IntPtr hCur = CreateIconIndirect(ref info);
+                            if (info.hbmColor != IntPtr.Zero) DeleteObject(info.hbmColor);
+                            if (info.hbmMask != IntPtr.Zero) DeleteObject(info.hbmMask);
+                            if (hCur != IntPtr.Zero)
+                            {
+                                if (SetSystemCursor(hCur, OCR_NORMAL))
+                                {
+                                    CursorApplied = true;
+                                }
+                                else
+                                {
+                                    DestroyIcon(hCur);
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        DestroyIcon(hIcon);
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
+    public static void RestoreSystemCursor()
+    {
+        lock (_cursorLock)
+        {
+            if (!CursorApplied) return;
+            try { SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0); } catch { }
+            CursorApplied = false;
+        }
+    }
+
+    public static void BeginActiveSession()
+    {
+        Interlocked.Exchange(ref LastActivityTicks, DateTime.UtcNow.Ticks);
+        if (!OverlayActive)
+        {
+            OverlayActive = true;
+            try { if (_uiCtx != null) _uiCtx.ShowAll(); } catch { }
+            ApplyAiCursor();
+        }
+    }
+
+    public static void EndActiveSession()
+    {
+        if (OverlayActive)
+        {
+            OverlayActive = false;
+            try { if (_uiCtx != null) _uiCtx.HideAll(); } catch { }
+        }
+        RestoreSystemCursor();
+    }
+
     public static void Init()
     {
         try { SetProcessDPIAware(); } catch { }
         if (_monitorRunning) return;
         _monitorRunning = true;
+
+        AppDomain.CurrentDomain.ProcessExit += (s, e) => { EndActiveSession(); };
+
+        ManualResetEventSlim uiReady = new ManualResetEventSlim(false);
+        _uiThread = new Thread(() =>
+        {
+            try
+            {
+                _uiCtx = new OverlayContext();
+                uiReady.Set();
+                Application.Run(_uiCtx);
+            }
+            catch
+            {
+                uiReady.Set();
+            }
+        });
+        _uiThread.SetApartmentState(ApartmentState.STA);
+        _uiThread.IsBackground = true;
+        _uiThread.Start();
+        uiReady.Wait(1500);
+
         _escThread = new Thread(() =>
         {
             bool wasDown = false;
@@ -165,9 +481,19 @@ public static class AgComputerUseNative
                         if (DateTime.UtcNow.Ticks > Interlocked.Read(ref IgnoreEscUntilTicks))
                         {
                             EmergencyStopped = true;
+                            EndActiveSession();
                         }
                     }
                     wasDown = isDown;
+
+                    if (OverlayActive)
+                    {
+                        long last = Interlocked.Read(ref LastActivityTicks);
+                        if (last > 0 && (DateTime.UtcNow.Ticks - last) > TimeSpan.FromSeconds(15).Ticks)
+                        {
+                            EndActiveSession();
+                        }
+                    }
                 }
                 catch { }
                 Thread.Sleep(25);
@@ -177,38 +503,74 @@ public static class AgComputerUseNative
         _escThread.Start();
     }
 
-    public static void StopMonitor() { _monitorRunning = false; }
-
-    public static int[] GetScreenAndMouse()
+    public static void StopMonitor()
     {
-        Rectangle b = Screen.PrimaryScreen.Bounds;
-        POINT pt;
-        GetCursorPos(out pt);
-        return new int[] { b.Width, b.Height, pt.X, pt.Y };
+        _monitorRunning = false;
+        EndActiveSession();
+        try { if (_uiCtx != null) _uiCtx.Shutdown(); } catch { }
     }
 
-    public static int[] CaptureScreen(string outPath, int x, int y, int width, int height)
+    public static int[] GetVirtualScreenAndMouse()
     {
-        Rectangle bounds = Screen.PrimaryScreen.Bounds;
-        int cx = width > 0 ? x : bounds.X;
-        int cy = height > 0 ? y : bounds.Y;
-        int cw = width > 0 ? width : bounds.Width;
-        int ch = height > 0 ? height : bounds.Height;
-        if (cw < 1) cw = 1;
-        if (ch < 1) ch = 1;
+        Rectangle vs = SystemInformation.VirtualScreen;
+        POINT pt;
+        GetCursorPos(out pt);
+        return new int[] { vs.X, vs.Y, vs.Width, vs.Height, pt.X, pt.Y };
+    }
+
+    public static MonitorInfo[] GetMonitors()
+    {
+        Screen[] screens = Screen.AllScreens;
+        MonitorInfo[] arr = new MonitorInfo[screens.Length];
+        for (int i = 0; i < screens.Length; i++)
+        {
+            Rectangle b = screens[i].Bounds;
+            arr[i] = new MonitorInfo
+            {
+                index = i,
+                primary = screens[i].Primary,
+                x = b.X,
+                y = b.Y,
+                width = b.Width,
+                height = b.Height
+            };
+        }
+        return arr;
+    }
+
+    public static int[] CaptureScreen(string outPath, int x, int y, int width, int height, int monitorIndex)
+    {
+        Rectangle target;
+        Screen[] screens = Screen.AllScreens;
+        if (monitorIndex >= 0 && monitorIndex < screens.Length)
+        {
+            target = screens[monitorIndex].Bounds;
+        }
+        else if (width > 0 && height > 0)
+        {
+            target = new Rectangle(x, y, width, height);
+        }
+        else
+        {
+            target = SystemInformation.VirtualScreen;
+        }
+
+        int cw = Math.Max(1, target.Width);
+        int ch = Math.Max(1, target.Height);
         string dir = Path.GetDirectoryName(outPath);
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
         using (Bitmap bmp = new Bitmap(cw, ch, PixelFormat.Format32bppArgb))
         using (Graphics g = Graphics.FromImage(bmp))
         {
-            g.CopyFromScreen(cx, cy, 0, 0, new Size(cw, ch), CopyPixelOperation.SourceCopy);
+            g.CopyFromScreen(target.X, target.Y, 0, 0, new Size(cw, ch), CopyPixelOperation.SourceCopy);
             bmp.Save(outPath, ImageFormat.Png);
         }
-        return new int[] { cw, ch };
+        return new int[] { target.X, target.Y, cw, ch };
     }
 
     public static void MouseMove(int x, int y)
     {
+        BeginActiveSession();
         SetCursorPos(x, y);
     }
 
@@ -216,13 +578,14 @@ public static class AgComputerUseNative
     {
         INPUT[] inp = new INPUT[1];
         inp[0].type = INPUT_MOUSE;
-        inp[0].U.mi.dwFlags = flag;
+        inp[0].U.mi.dwFlags = flag | MOUSEEVENTF_VIRTUALDESK;
         inp[0].U.mi.mouseData = data;
         SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
     }
 
     public static void MouseClick(int x, int y, bool hasPos, string button, int clicks)
     {
+        BeginActiveSession();
         if (hasPos) { SetCursorPos(x, y); Thread.Sleep(15); }
         uint downFlag = MOUSEEVENTF_LEFTDOWN;
         uint upFlag = MOUSEEVENTF_LEFTUP;
@@ -243,6 +606,7 @@ public static class AgComputerUseNative
     public static bool MouseDrag(int fromX, int fromY, int toX, int toY, int durationMs)
     {
         if (EmergencyStopped) return false;
+        BeginActiveSession();
         SetCursorPos(fromX, fromY);
         Thread.Sleep(25);
         SendMouseFlag(MOUSEEVENTF_LEFTDOWN);
@@ -269,6 +633,7 @@ public static class AgComputerUseNative
 
     public static void MouseScroll(int x, int y, bool hasPos, int deltaX, int deltaY)
     {
+        BeginActiveSession();
         if (hasPos) { SetCursorPos(x, y); Thread.Sleep(15); }
         if (deltaY != 0) SendMouseFlag(MOUSEEVENTF_WHEEL, unchecked((uint)deltaY));
         if (deltaX != 0) SendMouseFlag(MOUSEEVENTF_HWHEEL, unchecked((uint)deltaX));
@@ -291,6 +656,7 @@ public static class AgComputerUseNative
     public static void TypeText(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
+        BeginActiveSession();
         foreach (char ch in text)
         {
             if (EmergencyStopped) return;
@@ -363,6 +729,7 @@ public static class AgComputerUseNative
     public static bool PressKeys(string combo)
     {
         if (string.IsNullOrWhiteSpace(combo) || EmergencyStopped) return false;
+        BeginActiveSession();
         string[] parts = combo.Split(new char[] { '+' }, StringSplitOptions.RemoveEmptyEntries);
         List<ushort> vks = new List<ushort>();
         foreach (string p in parts)
@@ -453,6 +820,7 @@ public static class AgComputerUseNative
 
     public static bool FocusWindow(long hwndVal, string titleContains, out long matchedHwnd, out string matchedTitle)
     {
+        BeginActiveSession();
         matchedHwnd = 0;
         matchedTitle = "";
         IntPtr target = IntPtr.Zero;
@@ -483,8 +851,8 @@ public static class AgComputerUseNative
         }
         if (target == IntPtr.Zero) return false;
         matchedHwnd = target.ToInt64();
-        if (IsIconic(target)) ShowWindow(target, 9); // SW_RESTORE
-        else ShowWindow(target, 5); // SW_SHOW
+        if (IsIconic(target)) ShowWindow(target, 9);
+        else ShowWindow(target, 5);
         return SetForegroundWindow(target);
     }
 }
@@ -493,13 +861,11 @@ public static class AgComputerUseNative
 Add-Type -TypeDefinition $csCode -ReferencedAssemblies System.Drawing, System.Windows.Forms
 [AgComputerUseNative]::Init()
 
-# 랜덤 인증 토큰 생성
 $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
 $tokBytes = New-Object byte[] 24
 $rng.GetBytes($tokBytes)
 $Token = ([System.BitConverter]::ToString($tokBytes) -replace '-', '').ToLowerInvariant()
 
-# 127.0.0.1 TcpListener 바인딩 (관리자 권한/URL ACL 불필요)
 $Listener = $null
 $BoundPort = 0
 for ($p = $PreferredPort; $p -lt ($PreferredPort + 30); $p++) {
@@ -535,6 +901,22 @@ $stateObj = @{
 $tmpState = "$StateFile.$PID.tmp"
 [System.IO.File]::WriteAllText($tmpState, ($stateObj | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
 Move-Item -Force $tmpState $StateFile
+
+function Get-MonitorsArray {
+  $mons = [AgComputerUseNative]::GetMonitors()
+  $out = @()
+  foreach ($m in $mons) {
+    $out += @{
+      index   = $m.index
+      primary = [bool]$m.primary
+      x       = $m.x
+      y       = $m.y
+      width   = $m.width
+      height  = $m.height
+    }
+  }
+  return $out
+}
 
 function Write-HttpJson($stream, [int]$statusCode, $payloadObj) {
   $json = $payloadObj | ConvertTo-Json -Depth 6 -Compress
@@ -609,16 +991,21 @@ function Handle-Action([string]$action, $p) {
 
   switch ($action) {
     'status' {
-      $sm = [AgComputerUseNative]::GetScreenAndMouse()
+      $sm = [AgComputerUseNative]::GetVirtualScreenAndMouse()
+      $monitors = Get-MonitorsArray
       return @{
         ok               = $true
         pid              = $PID
         port             = $BoundPort
         elevated         = $IsElevated
-        width            = $sm[0]
-        height           = $sm[1]
-        mouseX           = $sm[2]
-        mouseY           = $sm[3]
+        width            = $sm[2]
+        height           = $sm[3]
+        virtualScreen    = @{ x = $sm[0]; y = $sm[1]; width = $sm[2]; height = $sm[3] }
+        monitors         = $monitors
+        mouseX           = $sm[4]
+        mouseY           = $sm[5]
+        overlayActive    = [bool][AgComputerUseNative]::OverlayActive
+        cursorActive     = [bool][AgComputerUseNative]::CursorApplied
         emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
         uptimeMs         = ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $StartedAt)
       }
@@ -629,17 +1016,34 @@ function Handle-Action([string]$action, $p) {
     }
     'emergency_stop' {
       [AgComputerUseNative]::EmergencyStopped = $true
-      return @{ ok = $true; emergencyStopped = $true }
+      [AgComputerUseNative]::EndActiveSession()
+      return @{
+        ok               = $true
+        emergencyStopped = $true
+        overlayActive    = [bool][AgComputerUseNative]::OverlayActive
+        cursorActive     = [bool][AgComputerUseNative]::CursorApplied
+      }
     }
     'screenshot' {
+      [AgComputerUseNative]::BeginActiveSession()
       $x = if ($null -ne $p.x) { [int]$p.x } else { 0 }
       $y = if ($null -ne $p.y) { [int]$p.y } else { 0 }
       $w = if ($null -ne $p.width) { [int]$p.width } else { 0 }
       $h = if ($null -ne $p.height) { [int]$p.height } else { 0 }
+      $monIdx = if ($null -ne $p.monitor) { [int]$p.monitor } else { -1 }
       $outPath = if ($p.savePath) { [string]$p.savePath } else { Join-Path $ShotDir ("screen_" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".png") }
-      $dims = [AgComputerUseNative]::CaptureScreen($outPath, $x, $y, $w, $h)
+      $dims = [AgComputerUseNative]::CaptureScreen($outPath, $x, $y, $w, $h, $monIdx)
       $size = (Get-Item -LiteralPath $outPath).Length
-      return @{ ok = $true; path = $outPath; width = $dims[0]; height = $dims[1]; bytes = $size }
+      return @{
+        ok       = $true
+        path     = $outPath
+        originX  = $dims[0]
+        originY  = $dims[1]
+        width    = $dims[2]
+        height   = $dims[3]
+        bytes    = $size
+        monitors = (Get-MonitorsArray)
+      }
     }
     'mouse_move' {
       [AgComputerUseNative]::MouseMove([int]$p.x, [int]$p.y)
@@ -720,15 +1124,15 @@ try {
       if (-not $req) { continue }
 
       if ($req.path -eq '/health' -and $req.method -eq 'GET') {
-        $sm = [AgComputerUseNative]::GetScreenAndMouse()
+        $sm = [AgComputerUseNative]::GetVirtualScreenAndMouse()
         Write-HttpJson $stream 200 @{
           ok               = $true
           service          = 'antigravity-computer-use-worker'
           pid              = $PID
           port             = $BoundPort
           elevated         = $IsElevated
-          width            = $sm[0]
-          height           = $sm[1]
+          width            = $sm[2]
+          height           = $sm[3]
           emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
         }
         continue
@@ -740,6 +1144,7 @@ try {
           Write-HttpJson $stream 401 @{ ok = $false; error = 'Unauthorized' }
           continue
         }
+        [AgComputerUseNative]::EndActiveSession()
         Write-HttpJson $stream 200 @{ ok = $true; shutdown = $true; pid = $PID }
         break
       }
@@ -754,6 +1159,7 @@ try {
         $act = [string]$payload.action
         $params = if ($payload.params) { $payload.params } else { @{} }
         if ($act -eq 'shutdown') {
+          [AgComputerUseNative]::EndActiveSession()
           Write-HttpJson $stream 200 @{ ok = $true; shutdown = $true }
           break
         }
@@ -771,6 +1177,7 @@ try {
   }
 } finally {
   [AgComputerUseNative]::StopMonitor()
+  [AgComputerUseNative]::RestoreSystemCursor()
   try { $Listener.Stop() } catch {}
   try {
     if (Test-Path $StateFile) {

@@ -775,8 +775,13 @@
         .replace(/'/g, '&#39;');
       const inline = s => {
         let h = esc(s);
-        h = h.replace(/`([^`\n]{1,120})`/g, '<code style="background:rgba(148,163,184,0.18);padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#e2e8f0;">$1</code>');
+        const codeTokens = [];
+        h = h.replace(/`([^`\n]{1,120})`/g, (_, code) => {
+          const idx = codeTokens.push(`<code style="background:rgba(148,163,184,0.18);padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#e2e8f0;">${code}</code>`) - 1;
+          return `\x00AGCODE${idx}\x00`;
+        });
         h = h.replace(/\*\*([^*\n]{1,200})\*\*/g, '<strong style="color:#f8fafc;font-weight:700;">$1</strong>');
+        h = h.replace(/\x00AGCODE(\d+)\x00/g, (_, idx) => codeTokens[Number(idx)] || '');
         return h;
       };
       const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');

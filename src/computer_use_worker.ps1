@@ -858,7 +858,21 @@ public static class AgComputerUseNative
 }
 '@
 
-Add-Type -TypeDefinition $csCode -ReferencedAssemblies System.Drawing, System.Windows.Forms
+$ErrLog = Join-Path $StateDir 'worker.err.log'
+try {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $hashHex = ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($csCode))) -replace '-', '').ToLowerInvariant().Substring(0, 12)
+  $dllPath = Join-Path $StateDir ("ag_cu_native_" + $hashHex + ".dll")
+  if (-not (Test-Path -LiteralPath $dllPath)) {
+    $tmpDll = "$dllPath.$PID.tmp.dll"
+    Add-Type -TypeDefinition $csCode -ReferencedAssemblies System.Drawing, System.Windows.Forms -OutputAssembly $tmpDll -OutputType Library
+    Move-Item -Force $tmpDll $dllPath
+  }
+  [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+} catch {
+  try { [System.IO.File]::AppendAllText($ErrLog, ("[" + (Get-Date -Format o) + "] DLL cache fallback: " + $_.Exception.Message + "`r`n")) } catch {}
+  Add-Type -TypeDefinition $csCode -ReferencedAssemblies System.Drawing, System.Windows.Forms
+}
 [AgComputerUseNative]::Init()
 
 $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider

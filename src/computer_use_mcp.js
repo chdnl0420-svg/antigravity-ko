@@ -78,24 +78,29 @@ async function ensureWorker() {
     if (!fs.existsSync(WORKER_SCRIPT)) {
       throw new Error(`computer_use_worker.ps1을 찾을 수 없습니다: ${WORKER_SCRIPT}`);
     }
-    // Windows 11에서 무창 백그라운드 상주 실행 (Start-Process -WindowStyle Hidden)
-    const escScript = WORKER_SCRIPT.replace(/'/g, "''");
-    const escDir = STATE_DIR.replace(/'/g, "''");
-    const psLaunch = `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','${escScript}','-StateDir','${escDir}') -WindowStyle Hidden`;
-    const launcher = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psLaunch], {
+    // Windows에서 detached:true + powershell.exe는 즉시 종료/블록될 수 있으므로 detached:false + windowsHide:true 사용
+    const child = spawn('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-File', WORKER_SCRIPT, '-StateDir', STATE_DIR,
+    ], {
       detached: false,
       stdio: 'ignore',
       windowsHide: true,
     });
-    launcher.unref();
+    child.unref();
 
-    const deadline = Date.now() + 18000;
+    const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 250));
+      await new Promise(r => setTimeout(r, 200));
       const st = readWorkerState();
       if (st && await checkAlive(st)) return st;
     }
-    throw new Error('Computer Use 백그라운드 워커 기동 시간 초과');
+    let detail = '';
+    try {
+      const errLog = path.join(STATE_DIR, 'worker.err.log');
+      if (fs.existsSync(errLog)) detail = ' | ' + fs.readFileSync(errLog, 'utf8').trim().slice(-300);
+    } catch {}
+    throw new Error('Computer Use 백그라운드 워커 기동 시간 초과' + detail);
   })();
 
   try {

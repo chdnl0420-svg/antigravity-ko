@@ -115,6 +115,14 @@
           border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
           box-sizing: border-box !important;
           flex-shrink: 0 !important;
+          -webkit-app-region: no-drag !important;
+          user-select: none !important;
+          position: relative !important;
+          z-index: 2 !important;
+        }
+        #ag-ko-ct-group *, #ag-ko-ct-group button {
+          -webkit-app-region: no-drag !important;
+          user-select: none !important;
         }
         .ag-ct-group-hdr {
           display: flex !important;
@@ -170,10 +178,10 @@
         .ag-ct-item {
           display: flex !important;
           align-items: center !important;
-          gap: 8px !important;
+          gap: 4px !important;
           width: 100% !important;
           min-width: 0 !important;
-          padding: 7px 10px !important;
+          padding: 0 6px 0 0 !important;
           border-radius: 8px !important;
           border: 1px solid rgba(129, 140, 248, 0.22) !important;
           border-left: 3px solid #6366f1 !important;
@@ -185,6 +193,8 @@
           cursor: pointer !important;
           box-sizing: border-box !important;
           overflow: hidden !important;
+          user-select: none !important;
+          -webkit-app-region: no-drag !important;
           transition: background 140ms ease, border-color 140ms ease !important;
         }
         .ag-ct-item:hover {
@@ -229,7 +239,7 @@
           min-width: 0 !important;
           background: transparent !important;
           border: none !important;
-          padding: 0 !important;
+          padding: 8px 6px 8px 10px !important;
           color: inherit !important;
           font: inherit !important;
           text-align: left !important;
@@ -1583,10 +1593,15 @@
     let isGroupPointerActive = false;
     let pointerUnlockTimer = null;
 
+    function unlockGroupPointer() {
+      isGroupPointerActive = false;
+      if (pointerUnlockTimer) { clearTimeout(pointerUnlockTimer); pointerUnlockTimer = null; }
+    }
+
     function lockGroupPointer() {
       isGroupPointerActive = true;
       if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
-      pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 220);
+      pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; pointerUnlockTimer = null; }, 1000);
     }
 
     function getCtLabels() {
@@ -1664,12 +1679,15 @@
       name.className = 'ag-ct-item-name';
       name.textContent = proj.title || lbl.ct;
       mainBtn.append(dot, name);
-      mainBtn.addEventListener('click', ev => {
+      const triggerOpen = ev => {
+        if (ev.target && ev.target.closest && ev.target.closest('.ag-ct-more')) return;
         ev.preventDefault();
         ev.stopPropagation();
+        unlockGroupPointer();
         openLocalConv(proj.id);
         setTimeout(() => checkActiveConversation(false), 60);
-      });
+      };
+      row.addEventListener('click', triggerOpen);
 
       const moreBtn = document.createElement('button');
       moreBtn.type = 'button';
@@ -1679,9 +1697,10 @@
       moreBtn.addEventListener('click', ev => {
         ev.preventDefault();
         ev.stopPropagation();
+        unlockGroupPointer();
         openActionProjId = openActionProjId === proj.id ? '' : proj.id;
         lastSidebarGroupSig = '';
-        styleSidebar();
+        styleSidebar(true);
       });
 
       row.append(mainBtn, moreBtn);
@@ -1714,7 +1733,7 @@
       return wrap;
     }
 
-    function renderControlTowerGroup() {
+    function renderControlTowerGroup(forceRebuild) {
       const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]');
       if (!sidebar) return;
 
@@ -1726,10 +1745,8 @@
         group.id = 'ag-ko-ct-group';
         group.setAttribute('data-ag-ko-skip', '1');
         group.addEventListener('pointerdown', lockGroupPointer, true);
-        group.addEventListener('pointerup', () => {
-          if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
-          pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 160);
-        }, true);
+        group.addEventListener('pointerup', unlockGroupPointer, true);
+        group.addEventListener('pointercancel', unlockGroupPointer, true);
 
         const hdr = document.createElement('div');
         hdr.className = 'ag-ct-group-hdr';
@@ -1780,7 +1797,7 @@
       const archivedItems = items.filter(p => Boolean(p?.archived));
       const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
       const list = group.querySelector('.ag-ct-list');
-      if (!recreated && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
+      if (!recreated && !forceRebuild && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
         const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');
         for (let i = 0; i < cardEls.length; i++) {
           cardEls[i].classList.toggle('active', cardEls[i].getAttribute('data-proj-id') === activeProjectId);
@@ -1818,9 +1835,10 @@
         archBtn.addEventListener('click', ev => {
           ev.preventDefault();
           ev.stopPropagation();
+          unlockGroupPointer();
           archivedExpanded = !archivedExpanded;
           lastSidebarGroupSig = '';
-          styleSidebar();
+          styleSidebar(true);
         });
         list.appendChild(archBtn);
         if (archivedExpanded) {
@@ -1844,9 +1862,9 @@
       }
     }
 
-    function styleSidebar() {
+    function styleSidebar(forceRebuild) {
       injectStyles();
-      renderControlTowerGroup();
+      renderControlTowerGroup(Boolean(forceRebuild));
       hideControlTowerSystemBubbles();
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {

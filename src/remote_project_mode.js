@@ -83,10 +83,15 @@
     let pointerUnlockTimer = null;
     const PANE_W = 400;
 
+    function unlockGroupPointer() {
+      isGroupPointerActive = false;
+      if (pointerUnlockTimer) { clearTimeout(pointerUnlockTimer); pointerUnlockTimer = null; }
+    }
+
     function lockGroupPointer() {
       isGroupPointerActive = true;
       if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
-      pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 220);
+      pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; pointerUnlockTimer = null; }, 1000);
     }
 
     try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
@@ -269,17 +274,17 @@
         .ag-rct-dot.idle { background: #22c55e !important; box-shadow: none !important; }
         .ag-rct-add { height: 22px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; }
         .ag-rct-item {
-          display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; min-width: 0 !important;
-          padding: 7px 10px !important; border-radius: 8px !important; border: 1px solid rgba(129, 140, 248, 0.22) !important; border-left: 3px solid #6366f1 !important;
+          display: flex !important; align-items: center !important; gap: 4px !important; width: 100% !important; min-width: 0 !important;
+          padding: 0 6px 0 0 !important; border-radius: 8px !important; border: 1px solid rgba(129, 140, 248, 0.22) !important; border-left: 3px solid #6366f1 !important;
           background: linear-gradient(90deg, rgba(99, 102, 241, 0.14), rgba(99, 102, 241, 0.03)) !important;
-          color: #e2e8f0 !important; font-size: 12.5px !important; font-weight: 500 !important; text-align: left !important; cursor: pointer !important; box-sizing: border-box !important; overflow: hidden !important;
+          color: #e2e8f0 !important; font-size: 12.5px !important; font-weight: 500 !important; text-align: left !important; cursor: pointer !important; box-sizing: border-box !important; overflow: hidden !important; user-select: none !important; -webkit-app-region: no-drag !important;
         }
         .ag-rct-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
         .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
         .ag-rct-item-wrap { display: flex !important; flex-direction: column !important; gap: 3px !important; width: 100% !important; }
         .ag-rct-item.archived { opacity: 0.76 !important; border-left-color: #64748b !important; background: rgba(148, 163, 184, 0.08) !important; }
-        .ag-rct-item-main { display: flex !important; align-items: center !important; gap: 8px !important; flex: 1 1 auto !important; min-width: 0 !important; background: transparent !important; border: none !important; padding: 0 !important; color: inherit !important; font: inherit !important; text-align: left !important; cursor: pointer !important; }
+        .ag-rct-item-main { display: flex !important; align-items: center !important; gap: 8px !important; flex: 1 1 auto !important; min-width: 0 !important; background: transparent !important; border: none !important; padding: 8px 6px 8px 10px !important; color: inherit !important; font: inherit !important; text-align: left !important; cursor: pointer !important; }
         .ag-rct-more { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 22px !important; height: 22px !important; border-radius: 5px !important; border: none !important; background: transparent !important; color: #94a3b8 !important; font-size: 13px !important; line-height: 1 !important; cursor: pointer !important; flex-shrink: 0 !important; }
         .ag-rct-more:hover { background: rgba(148, 163, 184, 0.2) !important; color: #f8fafc !important; }
         .ag-rct-actions { display: flex !important; align-items: center !important; gap: 6px !important; padding: 2px 4px 4px 10px !important; }
@@ -1013,7 +1018,7 @@
       }
     }
 
-    function styleSidebar() {
+    function styleSidebar(forceRebuild) {
       const cfg = getMediaCfg();
       if (!cfg) {
         if (document.getElementById('ag-rct-group')) clearUnmatchedSidebar();
@@ -1042,10 +1047,8 @@
           group.id = 'ag-rct-group';
           group.setAttribute('data-ag-ko-skip', '1');
           group.addEventListener('pointerdown', lockGroupPointer, true);
-          group.addEventListener('pointerup', () => {
-            if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
-            pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 160);
-          }, true);
+          group.addEventListener('pointerup', unlockGroupPointer, true);
+          group.addEventListener('pointercancel', unlockGroupPointer, true);
           const hdr = document.createElement('div'); hdr.className = 'ag-rct-hdr';
           const tw = document.createElement('span'); tw.className = 'ag-rct-title';
           const dt = document.createElement('span'); dt.className = 'ag-rct-dot';
@@ -1098,7 +1101,12 @@
           const d = document.createElement('span'); d.className = 'ag-rct-dot';
           const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title || lbl.ct;
           mainBtn.append(d, n);
-          mainBtn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); openRemoteConv(proj.id); setTimeout(() => checkActive(false), 120); });
+          row.addEventListener('click', ev => {
+            if (ev.target && ev.target.closest && ev.target.closest('.ag-rct-more')) return;
+            ev.preventDefault(); ev.stopPropagation();
+            unlockGroupPointer();
+            openRemoteConv(proj.id); setTimeout(() => checkActive(false), 120);
+          });
 
           const moreBtn = document.createElement('button');
           moreBtn.type = 'button';
@@ -1107,9 +1115,10 @@
           moreBtn.title = lbl.more;
           moreBtn.addEventListener('click', ev => {
             ev.preventDefault(); ev.stopPropagation();
+            unlockGroupPointer();
             openActionProjId = openActionProjId === proj.id ? '' : proj.id;
             lastGroupSig = '';
-            styleSidebar();
+            styleSidebar(true);
           });
           row.append(mainBtn, moreBtn);
           wrap.appendChild(row);
@@ -1168,7 +1177,7 @@
         const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
         const ls = group.querySelector('.ag-rct-list');
         const needRebuild = recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
-        if (needRebuild && (!isGroupPointerActive || recreated)) {
+        if (needRebuild && (!isGroupPointerActive || recreated || forceRebuild)) {
           lastGroupSig = sig;
           if (ls) {
             while (ls.firstChild) ls.removeChild(ls.firstChild);
@@ -1193,9 +1202,10 @@
                 archToggle.textContent = `${archivedExpanded ? '▾' : '▸'} ${lbl.archived} (${archivedItems.length})`;
                 archToggle.addEventListener('click', ev => {
                   ev.preventDefault(); ev.stopPropagation();
+                  unlockGroupPointer();
                   archivedExpanded = !archivedExpanded;
                   lastGroupSig = '';
-                  styleSidebar();
+                  styleSidebar(true);
                 });
                 ls.appendChild(archToggle);
                 if (archivedExpanded) {

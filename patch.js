@@ -210,8 +210,7 @@ function apply() {
       .replace('/*__MODELS__*/{ families: [] }', () => models) + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'autoscroll.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8') + '\n' +
-    fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8') + '\n' +
-    fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction.js'), 'utf8');
+    fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8');
   const rt = rtBase + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'remote_media.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs.js'), 'utf8') + '\n' +
@@ -224,7 +223,6 @@ function apply() {
   // 2) 메인 프로세스: ko_main.js 를 main.js 맨 앞에서 불러오기
   const main = contents.get('dist/main.js').toString('utf8');
   const inj = 'try { require("./ko_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
-    'try { require("./prompt_prediction_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./sidebar_tabs_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./project_mode_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
@@ -244,7 +242,6 @@ function apply() {
   };
   const metaJson = JSON.stringify({ commit: currentCommit(), builtAt: new Date().toISOString() });
   addFile('ko_main.js', fs.readFileSync(path.join(HERE, 'src', 'ko_main.js')));
-  addFile('prompt_prediction_main.js', fs.readFileSync(path.join(HERE, 'src', 'prompt_prediction_main.js')));
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));

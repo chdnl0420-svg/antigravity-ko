@@ -86,7 +86,7 @@
       let s = String(raw || '').trim();
       if (!s) return '';
       try { s = decodeURIComponent(s); } catch {}
-      s = s.replace(/^file:\/\/\/?/i, '').replace(/[\\/]+$/, '').trim();
+      s = s.replace(/^file:\/\/\/?/i, '').replace(/\\\\+/g, '/').replace(/\\+/g, '/').replace(/\/+/g, '/').replace(/\/+$/, '').trim();
       if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
       if (s.length < 3 || s.length > 180 || /[\x00-\x1f<>|*?"]/.test(s)) return '';
       if (/^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(s)) return '';
@@ -213,6 +213,185 @@
       try { localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(next)); } catch {}
       rememberKnownWorkspace(f);
     }
+    const rctProxySpy = { url: null, headers: null, mode: null, uuid: null };
+    function rctB64ToUtf8(b64) {
+      const bin = atob(String(b64).replace(/-/g, '+').replace(/_/g, '/'));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+    function rctUtf8ToB64(str) {
+      const bytes = new TextEncoder().encode(str);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+    function rctReadVarint(u8, pos) {
+      let val = 0, shift = 0;
+      while (pos < u8.length) {
+        const b = u8[pos++];
+        val |= (b & 0x7f) << shift;
+        if ((b & 0x80) === 0) break;
+        shift += 7;
+      }
+      return [val >>> 0, pos];
+    }
+    function rctWriteVarint(out, val) {
+      let v = val >>> 0;
+      while (v > 0x7f) { out.push((v & 0x7f) | 0x80); v >>>= 7; }
+      out.push(v);
+    }
+    function rctWriteLenField(out, fnum, bytes) {
+      rctWriteVarint(out, (fnum << 3) | 2);
+      rctWriteVarint(out, bytes.length);
+      for (let i = 0; i < bytes.length; i++) out.push(bytes[i]);
+    }
+    function rctExtractProtoField1(u8) {
+      try {
+        let offset = 0;
+        if (u8.length > 5 && u8[0] === 0) {
+          const fl = (u8[1] << 24) | (u8[2] << 16) | (u8[3] << 8) | u8[4];
+          if (fl > 0 && fl <= u8.length - 5) offset = 5;
+        }
+        let pos = offset;
+        while (pos < u8.length) {
+          const [tag, p1] = rctReadVarint(u8, pos); pos = p1;
+          const fnum = tag >>> 3, wtype = tag & 7;
+          if (wtype === 2) {
+            const [len, p2] = rctReadVarint(u8, pos); pos = p2;
+            if (fnum === 1) return new TextDecoder().decode(u8.subarray(pos, pos + len));
+            pos += len;
+          } else if (wtype === 0) {
+            const [, p2] = rctReadVarint(u8, pos); pos = p2;
+          } else break;
+        }
+      } catch {}
+      return null;
+    }
+    function rctEncodeProxyReq(uuid, rpcPath, payloadJson, grpcFramed) {
+      const enc = new TextEncoder();
+      const msg = [];
+      rctWriteLenField(msg, 1, enc.encode(uuid));
+      rctWriteLenField(msg, 2, enc.encode(rpcPath));
+      rctWriteLenField(msg, 3, enc.encode(payloadJson));
+      if (!grpcFramed) return new Uint8Array(msg);
+      const out = new Uint8Array(5 + msg.length);
+      out[0] = 0;
+      out[1] = (msg.length >>> 24) & 0xff;
+      out[2] = (msg.length >>> 16) & 0xff;
+      out[3] = (msg.length >>> 8) & 0xff;
+      out[4] = msg.length & 0xff;
+      out.set(msg, 5);
+      return out;
+    }
+    function rctInspectOutgoingProxy(urlStr, headersObj, body) {
+      if (!urlStr || !/\/ProxyCommand\b|\/ForwardProxyCommand\b/.test(urlStr)) return;
+      try {
+        rctProxySpy.url = urlStr;
+        if (headersObj && Object.keys(headersObj).length) rctProxySpy.headers = { ...headersObj };
+        if (typeof body === 'string' && body.trim().startsWith('[')) {
+          const arr = JSON.parse(body.trim());
+          if (Array.isArray(arr) && typeof arr[0] === 'string' && arr[0].length >= 8) {
+            rctProxySpy.mode = 'json';
+            rctProxySpy.uuid = arr[0];
+          }
+        } else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+          const u8 = body instanceof Uint8Array ? body : new Uint8Array(body);
+          const uuid = rctExtractProtoField1(u8);
+          if (uuid && uuid.length >= 8) {
+            const ct = Object.entries(headersObj || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '';
+            rctProxySpy.mode = /grpc-web/i.test(ct) ? 'grpc-web' : 'proto';
+            rctProxySpy.uuid = uuid;
+          }
+        }
+      } catch {}
+    }
+    let rctOrigFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+    async function rctCallProxyRpc(rpcPath, payloadObj) {
+      if (!rctProxySpy.url || !rctProxySpy.uuid || !rctOrigFetch) return null;
+      const payloadJson = JSON.stringify(payloadObj || {});
+      const body = rctProxySpy.mode === 'json'
+        ? JSON.stringify([rctProxySpy.uuid, rpcPath, rctUtf8ToB64(payloadJson)])
+        : rctEncodeProxyReq(rctProxySpy.uuid, rpcPath, payloadJson, rctProxySpy.mode === 'grpc-web');
+      const res = await rctOrigFetch(rctProxySpy.url, { method: 'POST', credentials: 'include', headers: { ...(rctProxySpy.headers || {}) }, body });
+      if (!res.ok) return null;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('json')) {
+        const arr = await res.json();
+        const b64 = Array.isArray(arr) ? arr[0] : (arr && arr.payload);
+        if (typeof b64 === 'string' && b64.length) {
+          const raw = rctB64ToUtf8(b64);
+          try { return { data: JSON.parse(raw), raw }; } catch { return { data: null, raw }; }
+        }
+        return null;
+      }
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const utf8Raw = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      const str = rctExtractProtoField1(buf);
+      if (str && str.trim().startsWith('{')) {
+        try { return { data: JSON.parse(str), raw: str }; } catch {}
+      }
+      return { data: null, raw: str ? `${str}\n${utf8Raw}` : utf8Raw };
+    }
+    async function rctFetchRemoteWorkspaces() {
+      if (!rctProxySpy.url || !rctProxySpy.uuid) return loadKnownWorkspaces();
+      const calls = [
+        rctCallProxyRpc('/product.v1.ProjectService/ListProjects', { pageSize: 100 }).catch(() => null),
+        rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories', {}).catch(() => null),
+        rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetWorkspaceInfos', {}).catch(() => null),
+      ];
+      const results = await Promise.all(calls);
+      for (const r of results) {
+        if (!r) continue;
+        if (r.raw) parseWorkspacesFromPayload(r.raw);
+        const root = r.data && (r.data.response || r.data);
+        const summaries = root && (root.trajectorySummaries || root.summaries);
+        if (summaries && typeof summaries === 'object') {
+          for (const s of Object.values(summaries)) {
+            if (Array.isArray(s?.trajectoryMetadata?.workspaceUris)) s.trajectoryMetadata.workspaceUris.forEach(rememberKnownWorkspace);
+            if (Array.isArray(s?.workspaces)) s.workspaces.forEach(w => rememberKnownWorkspace(w?.workspaceFolderAbsoluteUri || w?.uri || w?.path));
+          }
+        }
+      }
+      return loadKnownWorkspaces();
+    }
+    if (window === window.top) {
+      window.addEventListener('message', async ev => {
+        if (!ev || !ev.data || ev.data.type !== 'AG_PROJECTS_REQUEST' || !ev.source) return;
+        try {
+          const workspaces = await rctFetchRemoteWorkspaces();
+          ev.source.postMessage({ type: 'AG_PROJECTS_RESPONSE', reqId: ev.data.reqId, ok: true, workspaces }, '*');
+        } catch {
+          ev.source.postMessage({ type: 'AG_PROJECTS_RESPONSE', reqId: ev.data.reqId, ok: false, workspaces: [] }, '*');
+        }
+      });
+    }
+    function requestRemoteWorkspacesViaBridge() {
+      return new Promise(resolve => {
+        try {
+          if (window === window.top) {
+            rctFetchRemoteWorkspaces().then(resolve).catch(() => resolve([]));
+            return;
+          }
+          const reqId = 'rproj_' + Math.random().toString(36).slice(2);
+          let done = false;
+          const finish = list => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(Array.isArray(list) ? list : []);
+          };
+          const onMsg = ev => {
+            if (ev && ev.data && ev.data.type === 'AG_PROJECTS_RESPONSE' && ev.data.reqId === reqId) finish(ev.data.workspaces || []);
+          };
+          const timer = setTimeout(() => finish([]), 3800);
+          window.addEventListener('message', onMsg);
+          window.top.postMessage({ type: 'AG_PROJECTS_REQUEST', reqId }, '*');
+        } catch { resolve([]); }
+      });
+    }
+
     function detectWorkspaceCandidates() {
       scanReactAndStorageForWorkspaces();
       const out = [];
@@ -623,7 +802,7 @@
             addNew: '+ New', archive: 'Archive', restore: 'Restore', del: 'Delete',
             confirmDel: name => `Remove "${name}" from Control Tower list?\n(You can also delete the conversation from its native menu.)`,
             modalTitle: 'New Control Tower', nameLbl: 'Control Tower Name', namePh: 'e.g. Antigravity',
-            wsLbl: 'Workspace Folder (Optional)', wsNone: 'No folder (optional)', pickFolder: 'Select Folder',
+            wsLbl: 'Workspace Folder (Optional)', wsNone: 'No folder (optional)', wsLoading: 'Loading remote projects…', pickFolder: 'Select Folder',
             cancel: 'Cancel', create: 'Create',
             threads: 'Threads', context: 'Context', open: 'Open', noThreads: 'No threads yet',
             ctxLabel: 'Shared Context', ctxPlaceholder: 'Enter shared project background, rules, or paths for this Control Tower and its threads...',
@@ -635,7 +814,7 @@
             addNew: '+ 새로 만들기', archive: '보관', restore: '복원', del: '삭제',
             confirmDel: name => `"${name}" 컨트롤 타워를 목록에서 제거할까요?\n(대화 자체 삭제는 기본 사이드바 메뉴에서도 가능합니다.)`,
             modalTitle: '새 컨트롤 타워 만들기', nameLbl: '컨트롤 타워 이름', namePh: '예: 안티그래비티',
-            wsLbl: '작업 폴더 (선택)', wsNone: '폴더 없음 (선택 안 함)', pickFolder: '폴더 선택',
+            wsLbl: '작업 폴더 (선택)', wsNone: '폴더 없음 (선택 안 함)', wsLoading: '원격 프로젝트 불러오는 중…', pickFolder: '폴더 선택',
             cancel: '취소', create: '생성',
             threads: '스레드', context: '컨텍스트', open: '열기', noThreads: '생성된 스레드 없음',
             ctxLabel: '공유 컨텍스트', ctxPlaceholder: '컨트롤 타워와 하위 스레드가 공유할 프로젝트 배경, 규칙, 경로 등을 입력하세요...',
@@ -729,17 +908,34 @@
       }
       wsRow.appendChild(wsClearB);
 
-      const cands = detectWorkspaceCandidates();
       const chipsWrap = document.createElement('div'); chipsWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
-      for (const cf of cands) {
-        const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'ag-rct-open-btn sec';
-        chip.style.cssText = 'height:24px;padding:0 8px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;';
-        chip.title = cf;
-        const parts = cf.replace(/[\\/]+$/, '').split(/[\\/]/);
-        chip.textContent = parts[parts.length - 1] || cf;
-        chip.addEventListener('click', () => { selectedWs = cf; syncWsDisp(); });
-        chipsWrap.appendChild(chip);
-      }
+      const renderChips = (list, isLoading) => {
+        while (chipsWrap.firstChild) chipsWrap.removeChild(chipsWrap.firstChild);
+        if (list.length > 0) {
+          for (const cf of list) {
+            const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'ag-rct-open-btn sec';
+            chip.style.cssText = 'height:24px;padding:0 8px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;';
+            chip.title = cf;
+            const parts = cf.replace(/[\\/]+$/, '').split(/[\\/]/);
+            chip.textContent = parts[parts.length - 1] || cf;
+            chip.addEventListener('click', () => { selectedWs = cf; syncWsDisp(); });
+            chipsWrap.appendChild(chip);
+          }
+        } else if (isLoading) {
+          const ld = document.createElement('span');
+          ld.style.cssText = 'font-size:11px;color:#94a3b8;';
+          ld.textContent = lbl.wsLoading;
+          chipsWrap.appendChild(ld);
+        }
+      };
+      const initialCands = detectWorkspaceCandidates();
+      renderChips(initialCands, initialCands.length === 0);
+      requestRemoteWorkspacesViaBridge().then(remoteList => {
+        if (Array.isArray(remoteList)) for (const w of remoteList) rememberKnownWorkspace(w);
+        if (bg.isConnected) renderChips(detectWorkspaceCandidates(), false);
+      }).catch(() => {
+        if (bg.isConnected) renderChips(detectWorkspaceCandidates(), false);
+      });
 
       const cLbl = document.createElement('div'); cLbl.className = 'ag-rct-ctx-lbl'; cLbl.textContent = lbl.ctxLabel;
       const cTa = document.createElement('textarea'); cTa.className = 'ag-rct-ctx-ta'; cTa.style.minHeight = '100px'; cTa.placeholder = lbl.ctxPlaceholder;
@@ -784,9 +980,7 @@
         }, 350);
       });
       acts.append(cancelB, createB);
-      box.append(ttl, nLbl, nInp, wsLbl, wsRow);
-      if (cands.length) box.appendChild(chipsWrap);
-      box.append(cLbl, cTa, acts);
+      box.append(ttl, nLbl, nInp, wsLbl, wsRow, chipsWrap, cLbl, cTa, acts);
       bg.appendChild(box);
       document.body.appendChild(bg);
       setTimeout(() => { try { nInp.focus(); } catch {} }, 40);
@@ -969,8 +1163,18 @@
       try {
         const origFetch = window.fetch;
         if (typeof origFetch === 'function') {
-          window.fetch = function (...args) {
-            const p = origFetch.apply(this, args);
+          rctOrigFetch = origFetch.bind(window);
+          window.fetch = function (input, init, ...rest) {
+            try {
+              const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+              const hdrs = {};
+              const rawH = (init && init.headers) || (input && input.headers);
+              if (rawH instanceof Headers) rawH.forEach((v, k) => { hdrs[k] = v; });
+              else if (Array.isArray(rawH)) rawH.forEach(([k, v]) => { hdrs[k] = v; });
+              else if (rawH && typeof rawH === 'object') Object.assign(hdrs, rawH);
+              rctInspectOutgoingProxy(urlStr, hdrs, init && init.body);
+            } catch {}
+            const p = origFetch.apply(this, [input, init, ...rest]);
             try {
               const snapProjId = getCurrentConvId();
               p.then(res => {
@@ -997,12 +1201,20 @@
       } catch {}
       try {
         const origOpen = XMLHttpRequest.prototype.open;
+        const origSetHdr = XMLHttpRequest.prototype.setRequestHeader;
         const origSend = XMLHttpRequest.prototype.send;
         XMLHttpRequest.prototype.open = function (m, u, ...rest) {
           this.__agSnapProjId = getCurrentConvId();
+          this.__agProxyUrl = typeof u === 'string' ? u : String(u || '');
+          this.__agProxyHeaders = {};
           return origOpen.call(this, m, u, ...rest);
         };
-        XMLHttpRequest.prototype.send = function (...args) {
+        XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+          if (this.__agProxyHeaders) this.__agProxyHeaders[k] = v;
+          return origSetHdr.call(this, k, v);
+        };
+        XMLHttpRequest.prototype.send = function (body, ...rest) {
+          try { rctInspectOutgoingProxy(this.__agProxyUrl, this.__agProxyHeaders, body); } catch {}
           this.addEventListener('load', () => {
             try {
               if (this.responseType === 'arraybuffer' && this.response instanceof ArrayBuffer && this.response.byteLength < 2_000_000) {
@@ -1015,7 +1227,7 @@
               }
             } catch {}
           });
-          return origSend.apply(this, args);
+          return origSend.apply(this, [body, ...rest]);
         };
       } catch {}
     }

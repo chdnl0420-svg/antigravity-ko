@@ -58,7 +58,13 @@
 
     const UUID_RE = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i;
     const CT_TAG_RE = /^(\[CT(?:-(?:보관|ARCHIVED))?\]\s*)/i;
+    const CT_TAG_ANY_RE = /(\[CT(?:-(?:보관|ARCHIVED))?\]\s*)/i;
     const CT_ARCHIVED_RE = /^\[CT-(?:보관|ARCHIVED)\]\s*/i;
+    function setRctDiag(state) {
+      try { if (document.documentElement?.dataset) document.documentElement.dataset.agRctState = String(state || ''); } catch {}
+    }
+    setRctDiag('init');
+    try { console.info('[AG-RCT] initialized', location.href); } catch {}
     const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
@@ -159,7 +165,9 @@
         }
       } catch {}
       const fullText = texts.length ? texts.join('') : (row.textContent || '').trim();
-      const tagM = CT_TAG_RE.exec(fullText) || (texts[0] ? CT_TAG_RE.exec(texts[0]) : null);
+      const tagM = CT_TAG_RE.exec(fullText)
+        || (texts.map(t => CT_TAG_RE.exec(t)).find(Boolean) || null)
+        || CT_TAG_ANY_RE.exec(fullText);
       let timeText = '';
       let titleParts = texts.slice();
       while (titleParts.length >= 2 && SHORTCUT_EXACT_RE.test(titleParts[titleParts.length - 1])) {
@@ -964,6 +972,7 @@
       hideControlTowerSystemBubbles();
 
       if (isRemoteDisconnected()) {
+        setRctDiag('disconnected');
         const gs = deepQueryAll('#ag-rct-group');
         for (let i = 0; i < gs.length; i++) gs[i].remove();
         domProjects = {};
@@ -988,7 +997,10 @@
       renderPane();
 
       const sidebar = findSidebarContainer();
-      if (!sidebar) return;
+      if (!sidebar) {
+        setRctDiag(`no-sidebar:${Object.keys(domProjects).length}`);
+        return;
+      }
       const sidebarRoot = sidebar.getRootNode ? sidebar.getRootNode() : document;
       if (sidebarRoot && sidebarRoot !== document) injectStyles(sidebarRoot);
 
@@ -1015,6 +1027,7 @@
         group.append(hdr, ls);
       }
       mountGroupForSidebar(group, sidebar);
+      setRctDiag(`mounted:${Object.keys(domProjects).length}`);
 
       const lbl = getCtLabels();
       const items = Object.values(domProjects).sort((a, b) => a.order - b.order);

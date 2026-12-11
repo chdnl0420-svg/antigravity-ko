@@ -1,5 +1,6 @@
 ;/* ==== Antigravity 한글화 패치: 대화 기반 후속 프롬프트 ==== */
 (function () {
+  try {
   const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
   if ((window !== window.top && !isRemoteWeb) || (!/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin) && !isRemoteWeb)) return;
   if (window.__agKoPromptPrediction) return;
@@ -169,6 +170,7 @@
   }, true);
 
   function start() {
+    if (!document.head || !document.body) { setTimeout(start, 30); return; }
     const style = document.createElement('style');
     style.textContent = `
       [data-ag-ko-prediction] > p.pointer-events-none { visibility: hidden; }
@@ -188,4 +190,7 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
+  } catch (e) {
+    try { console.warn('[ag-ko] prompt_prediction failed', e); } catch {}
+  }
 })();

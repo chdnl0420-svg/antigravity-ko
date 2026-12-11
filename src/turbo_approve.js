@@ -1,5 +1,6 @@
 ;/* ==== Antigravity 한글화 패치: 터보 모드에서 한 번만 허용 ==== */
 (function () {
+  try {
   const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
   if ((window !== window.top && !isRemoteWeb) || (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb)) return;
   if (window.__agKoTurboApprove) return;
@@ -11,7 +12,8 @@
   const TAKEOVER = '[data-testid="interaction-takeover-card"]';
   const ONCE = 'button[data-testid="inline-permission-scope-1"]:enabled';
   const OTHER_SCOPE = 'button:is([data-testid="inline-permission-scope-2"], [data-testid="inline-permission-scope-3"], [data-testid="inline-permission-scope-4"], [data-testid="inline-permission-scope-5"])';
-  const backgroundId = typeof process !== 'undefined' && process.argv.find(arg => arg.startsWith('--ag-ko-background-approval='))?.split('=')[1];
+  const argv = (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv : [];
+  const backgroundId = argv.find(arg => typeof arg === 'string' && arg.startsWith('--ag-ko-background-approval='))?.split('=')[1];
   const clicked = new WeakSet();
   let summaries = {};
   let frame = 0;
@@ -157,4 +159,7 @@
 
   checkOtherConversations();
   setInterval(checkOtherConversations, backgroundId ? 2000 : 6000);
+  } catch (e) {
+    try { console.warn('[ag-ko] turbo_approve failed', e); } catch {}
+  }
 })();

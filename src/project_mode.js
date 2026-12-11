@@ -16,6 +16,11 @@
     if (!ipc) return;
 
     const UUID_PATH_RE = /^\/c\/([a-f0-9-]{36})(?:\/|$)/i;
+    const CT_TAG_RE = /^(\[CT(?:-(?:보관|ARCHIVED))?\]\s*)/i;
+    const CT_ARCHIVED_RE = /^\[CT-(?:보관|ARCHIVED)\]\s*/i;
+    function stripCtTag(s) {
+      return String(s || '').replace(CT_TAG_RE, '').trim();
+    }
     const WIDTH_KEY = 'ag_ko_proj_pane_width';
     const COLLAPSED_KEY = 'ag_ko_proj_pane_collapsed';
 
@@ -1631,24 +1636,121 @@
           };
     }
 
+    function setNativeInputValue(input, nextVal) {
+      try {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(input, nextVal);
+        else input.value = nextVal;
+      } catch {
+        input.value = nextVal;
+      }
+      try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
+    }
+
+    function guardRenameInput(input) {
+      if (!input || input.tagName !== 'INPUT' || input.dataset.agCtRenameBound === '1') return;
+      if (input.closest && input.closest('#ag-ko-project-pane, .ag-proj-modal-backdrop')) return;
+      const raw = String(input.value || '');
+      const m = CT_TAG_RE.exec(raw);
+      if (!m) return;
+      input.dataset.agCtRenameBound = '1';
+      input.dataset.agCtPrefix = m[1];
+      setNativeInputValue(input, raw.slice(m[1].length));
+
+      const restorePrefix = () => {
+        const pfx = input.dataset.agCtPrefix || '';
+        if (!pfx) return;
+        const cur = String(input.value || '').trim();
+        if (!cur || CT_TAG_RE.test(cur)) return;
+        setNativeInputValue(input, pfx + cur);
+      };
+      input.addEventListener('keydown', ev => {
+        if (ev.key === 'Escape') {
+          delete input.dataset.agCtPrefix;
+        } else if (ev.key === 'Enter') {
+          restorePrefix();
+        }
+      }, true);
+      input.addEventListener('blur', () => {
+        restorePrefix();
+      }, true);
+    }
+
+    function stripTagFromTextNodes(rootEl) {
+      if (!rootEl) return;
+      try {
+        const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const v = node.nodeValue || '';
+          if (CT_TAG_RE.test(v.trimStart())) {
+            node.nodeValue = v.replace(/^(\s*)\[CT(?:-(?:보관|ARCHIVED))?\]\s*/i, '$1');
+          }
+        }
+      } catch {}
+    }
+
+    function scanDomControlTowersAndSanitize() {
+      // 1) 사이드바 대화 행에서 [CT] / [CT-보관] 태그 스캔 및 화면 표시 태그 제거
+      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const cid = row.getAttribute('data-cascade-id') || '';
+        if (!cid) continue;
+        const txt = (row.textContent || '').trim();
+        const m = CT_TAG_RE.exec(txt);
+        if (m) {
+          row.dataset.agCtTag = m[1];
+          const clean = stripCtTag(txt);
+          const isArch = CT_ARCHIVED_RE.test(m[1]);
+          if (!projectsMap[cid]) {
+            projectsMap[cid] = { id: cid, title: clean || '컨트롤 타워', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
+          } else {
+            if (clean) projectsMap[cid].title = clean;
+            projectsMap[cid].archived = isArch;
+          }
+          stripTagFromTextNodes(row);
+        } else if (row.dataset.agCtTag && !projectsMap[cid]) {
+          const isArch = CT_ARCHIVED_RE.test(row.dataset.agCtTag);
+          projectsMap[cid] = { id: cid, title: stripCtTag(txt) || '컨트롤 타워', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
+        }
+      }
+      // 2) 상단 대화 헤더 및 document.title에서 [CT] / [CT-보관] 기호 숨김
+      const headers = document.querySelectorAll('[data-main-content-header="true"], header, h1, h2, [data-testid="conversation-title"]');
+      for (let i = 0; i < headers.length; i++) {
+        if (headers[i].closest && headers[i].closest('#ag-ko-ct-group, #ag-ko-project-pane')) continue;
+        stripTagFromTextNodes(headers[i]);
+      }
+      if (document.title && CT_TAG_RE.test(document.title)) {
+        document.title = stripCtTag(document.title);
+      }
+      // 3) 기본 이름 바꾸기(Rename) 입력창 태그 자동 숨김·저장 시 복원
+      const inputs = document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="file"])');
+      for (let i = 0; i < inputs.length; i++) {
+        guardRenameInput(inputs[i]);
+      }
+    }
+
     async function toggleArchiveProject(proj) {
       const nextArchived = !proj.archived;
-      const res = await ipc.invoke('ag-ko-proj-archive', { id: proj.id, archived: nextArchived });
+      const res = await ipc.invoke('ag-ko-proj-archive', { id: proj.id, title: proj.title, archived: nextArchived });
       if (res?.ok && res.project) {
         projectsMap[proj.id] = res.project;
         openActionProjId = '';
         if (nextArchived) archivedExpanded = true;
         lastSidebarGroupSig = '';
-        styleSidebar();
+        styleSidebar(true);
       }
     }
 
     async function deleteProject(proj) {
       const lbl = getCtLabels();
       if (!window.confirm(lbl.confirmDel(proj.title || lbl.ct))) return;
-      const res = await ipc.invoke('ag-ko-proj-delete', { id: proj.id });
+      const res = await ipc.invoke('ag-ko-proj-delete', { id: proj.id, title: proj.title });
       if (res?.ok) {
         delete projectsMap[proj.id];
+        const origRow = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${proj.id}"]`);
+        if (origRow) delete origRow.dataset.agCtTag;
         openActionProjId = '';
         if (activeProjectId === proj.id) {
           activeProjectId = '';
@@ -1657,7 +1759,7 @@
           renderPane();
         }
         lastSidebarGroupSig = '';
-        styleSidebar();
+        styleSidebar(true);
         void refreshProjects();
       }
     }
@@ -1864,6 +1966,7 @@
 
     function styleSidebar(forceRebuild) {
       injectStyles();
+      scanDomControlTowersAndSanitize();
       renderControlTowerGroup(Boolean(forceRebuild));
       hideControlTowerSystemBubbles();
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
@@ -1946,6 +2049,11 @@
       }
     }
 
+    document.addEventListener('focusin', ev => {
+      if (ev && ev.target && ev.target.tagName === 'INPUT') {
+        guardRenameInput(ev.target);
+      }
+    }, true);
     document.addEventListener('click', () => {
       if (dropdownOpen) {
         dropdownOpen = false;

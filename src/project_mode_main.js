@@ -7,6 +7,17 @@ const os = require('node:os');
 const https = require('node:https');
 
 const UUID_RE = /^[a-f0-9-]{36}$/i;
+const CT_TAG = '[CT] ';
+const CT_ARCHIVE_TAG = '[CT-보관] ';
+const CT_TAG_RE = /^\[CT(?:-(?:보관|ARCHIVED))?\]\s*/i;
+const CT_ARCHIVED_RE = /^\[CT-(?:보관|ARCHIVED)\]\s*/i;
+function stripCtTag(title) {
+  return String(title || '').replace(CT_TAG_RE, '').trim();
+}
+function formatCtTitle(title, archived) {
+  const clean = stripCtTag(title) || '컨트롤 타워';
+  return (archived ? CT_ARCHIVE_TAG : CT_TAG) + clean;
+}
 const threadViews = new Map(); // ownerWinId -> { win, view, attached, loadedId, lastRectKey }
 
 function getStorePath() {
@@ -80,9 +91,37 @@ function exportLsEndpointIfReady() {
   } catch {}
 }
 
+let ctTagMigrationDone = false;
+async function migrateExistingControlTowerTags() {
+  if (ctTagMigrationDone) return;
+  const info = getLsInfo();
+  if (!info.port || !info.csrf) return;
+  ctTagMigrationDone = true;
+  try {
+    const store = loadStore();
+    for (const proj of Object.values(store.projects || {})) {
+      if (!proj || !UUID_RE.test(proj.id)) continue;
+      try {
+        const resp = await callLocalLs('product.v1.ConversationService', 'GetConversation', { conversationId: proj.id }, 4000);
+        const curTitle = String(resp?.annotations?.title || resp?.conversation?.annotations?.title || '').trim();
+        if (curTitle && !CT_TAG_RE.test(curTitle)) {
+          await callLocalLs('product.v1.ConversationService', 'UpdateConversation', {
+            conversationId: proj.id,
+            annotations: { title: formatCtTitle(proj.title || curTitle, Boolean(proj.archived)) },
+          }, 5000);
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
 app.whenReady().then(() => {
   setTimeout(exportLsEndpointIfReady, 1500);
-  const t = setInterval(exportLsEndpointIfReady, 8000);
+  setTimeout(() => { void migrateExistingControlTowerTags(); }, 5000);
+  const t = setInterval(() => {
+    exportLsEndpointIfReady();
+    if (!ctTagMigrationDone) void migrateExistingControlTowerTags();
+  }, 8000);
   if (t.unref) t.unref();
 });
 
@@ -349,7 +388,7 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
 
 ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
   if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
-  const title = String(payload?.title || '').trim();
+  const title = stripCtTag(payload?.title || '');
   const context = String(payload?.context || '').trim();
   const lang = normalizeAppLang(payload?.lang);
   const instructions = String(payload?.instructions || '').trim() || defaultControlTowerInstructions(title || (lang === 'en' ? 'Control Tower' : '컨트롤 타워'), lang);
@@ -358,7 +397,7 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
 
   try {
     const reqBody = {
-      title,
+      title: formatCtTitle(title, false),
       tags: ['ag-project'],
       prompt: [{ text: buildControlTowerPrompt(title, context, instructions, lang) }],
     };
@@ -378,6 +417,7 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
       context,
       instructions,
       lang,
+      archived: false,
       createdAt: new Date().toISOString(),
       manualThreads: [],
       lastSelectedThreadId: '',
@@ -395,15 +435,24 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
   const id = String(payload?.id || '').trim();
   if (!UUID_RE.test(id)) return { ok: false };
   const store = loadStore();
-  const proj = store.projects[id];
-  if (!proj) return { ok: false };
+  let proj = store.projects[id];
+  if (!proj) {
+    proj = {
+      id,
+      title: stripCtTag(payload?.title || '') || '컨트롤 타워',
+      context: '',
+      archived: Boolean(payload?.archived),
+      createdAt: new Date().toISOString(),
+      manualThreads: [],
+      lastSelectedThreadId: '',
+    };
+    store.projects[id] = proj;
+  }
 
-  if (typeof payload.title === 'string' && payload.title.trim()) {
-    proj.title = payload.title.trim();
-    callLocalLs('product.v1.ConversationService', 'UpdateConversation', {
-      conversationId: id,
-      annotations: { title: proj.title },
-    }).catch(() => {});
+  let titleChanged = false;
+  if (typeof payload.title === 'string' && stripCtTag(payload.title)) {
+    proj.title = stripCtTag(payload.title);
+    titleChanged = true;
   }
   if (typeof payload.context === 'string') {
     proj.context = payload.context;
@@ -420,6 +469,13 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
   if (typeof payload.archived === 'boolean') {
     proj.archived = payload.archived;
     proj.archivedAt = proj.archived ? new Date().toISOString() : '';
+    titleChanged = true;
+  }
+  if (titleChanged) {
+    callLocalLs('product.v1.ConversationService', 'UpdateConversation', {
+      conversationId: id,
+      annotations: { title: formatCtTitle(proj.title, Boolean(proj.archived)) },
+    }).catch(() => {});
   }
   saveStore(store);
   return { ok: true, project: proj };
@@ -430,10 +486,24 @@ ipcMain.handle('ag-ko-proj-archive', async (event, payload) => {
   const id = String(payload?.id || '').trim();
   if (!UUID_RE.test(id)) return { ok: false, error: 'INVALID_ID' };
   const store = loadStore();
-  const proj = store.projects[id];
-  if (!proj) return { ok: false, error: 'NOT_FOUND' };
+  let proj = store.projects[id];
+  if (!proj) {
+    proj = {
+      id,
+      title: stripCtTag(payload?.title || '') || '컨트롤 타워',
+      context: '',
+      createdAt: new Date().toISOString(),
+      manualThreads: [],
+      lastSelectedThreadId: '',
+    };
+    store.projects[id] = proj;
+  }
   proj.archived = Boolean(payload?.archived);
   proj.archivedAt = proj.archived ? new Date().toISOString() : '';
+  await callLocalLs('product.v1.ConversationService', 'UpdateConversation', {
+    conversationId: id,
+    annotations: { title: formatCtTitle(proj.title, proj.archived) },
+  }).catch(() => {});
   saveStore(store);
   return { ok: true, project: proj };
 });
@@ -441,7 +511,15 @@ ipcMain.handle('ag-ko-proj-archive', async (event, payload) => {
 ipcMain.handle('ag-ko-proj-delete', async (event, payload) => {
   if (!isValidHubSender(event)) return { ok: false };
   const id = String(payload?.id || '').trim();
+  if (!UUID_RE.test(id)) return { ok: false, error: 'INVALID_ID' };
   const store = loadStore();
+  const prevTitle = stripCtTag(store.projects[id]?.title || payload?.title || '');
+  if (prevTitle) {
+    await callLocalLs('product.v1.ConversationService', 'UpdateConversation', {
+      conversationId: id,
+      annotations: { title: prevTitle },
+    }).catch(() => {});
+  }
   if (store.projects[id]) {
     delete store.projects[id];
     saveStore(store);
@@ -981,7 +1059,16 @@ ipcMain.handle('ag-ko-proj-usage', async (event, payload) => {
   if (!UUID_RE.test(convId)) return { isControlTower: false };
 
   const store = loadStore();
-  const proj = findProjectForConversation(store, convId);
+  let proj = findProjectForConversation(store, convId);
+  if (!proj || !proj.id) {
+    try {
+      const c = await callLocalLs('product.v1.ConversationService', 'GetConversation', { conversationId: convId }, 3000);
+      const rawTitle = String(c?.annotations?.title || c?.conversation?.annotations?.title || '').trim();
+      if (CT_TAG_RE.test(rawTitle)) {
+        proj = { id: convId, title: stripCtTag(rawTitle), manualThreads: [] };
+      }
+    } catch {}
+  }
   if (!proj || !proj.id) return { isControlTower: false };
 
   const cutoffMs = Date.now() - windowDays * 24 * 60 * 60 * 1000;

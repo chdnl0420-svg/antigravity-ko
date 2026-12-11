@@ -102,14 +102,6 @@
         let res = null;
         if (!isRemoteWeb && ipc) {
           res = await ipc.invoke('ag-ko-proj-usage', { conversationId: convId, windowDays: 7 });
-        } else if (isRemoteWeb) {
-          const cfg = getRemoteMediaCfg();
-          if (cfg && cfg.url) {
-            const baseUrl = String(cfg.url).trim().replace(/\/+$/, '');
-            const url = `${baseUrl}/api/projects/usage?conversationId=${encodeURIComponent(convId)}&days=7&token=${encodeURIComponent(cfg.token || '')}`;
-            const r = await fetch(url);
-            if (r.ok) res = await r.json();
-          }
         }
         if (ctUsageConvId === convId) {
           ctUsage = (res && res.isControlTower) ? res : null;

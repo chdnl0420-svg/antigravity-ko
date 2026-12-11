@@ -5,55 +5,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-function getRemoteMediaCfgPath() {
-  try { return path.join(app.getPath('userData'), 'ko-remote-media.json'); }
-  catch { return path.join(os.homedir(), '.ag-ko-remote-media.json'); }
-}
-
-function readLocalMediaServerCfg() {
-  const candidates = [];
-  if (process.env.AG_MEDIA_SERVER_DIR) candidates.push(path.join(process.env.AG_MEDIA_SERVER_DIR, 'config.json'));
-  try { candidates.push(path.join(app.getPath('userData'), 'ko-media-server', 'config.json')); } catch {}
-  candidates.push(path.join(os.homedir(), 'AntiGravityApp', 'media-server', 'config.json'));
-  for (const cp of candidates) {
-    try {
-      if (!fs.existsSync(cp)) continue;
-      const c = JSON.parse(fs.readFileSync(cp, 'utf8'));
-      if (c && c.token) {
-        const port = Number(c.port || 47821);
-        return { url: `http://127.0.0.1:${port}`, token: String(c.token) };
-      }
-    } catch {}
-  }
-  return null;
-}
-
-function readMediaHostsCache() {
-  try {
-    const p = path.join(app.getPath('userData'), 'ko-media-hosts.json');
-    if (fs.existsSync(p)) {
-      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
-  return {};
-}
-
-function readRemoteMediaCfg() {
-  const hosts = readMediaHostsCache();
-  try {
-    const p = getRemoteMediaCfgPath();
-    if (fs.existsSync(p)) {
-      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-      const url = String(parsed?.url || '').trim().replace(/\/+$/, '');
-      const token = String(parsed?.token || '').trim();
-      if (url) return { url, token, hosts };
-    }
-  } catch {}
-  const local = readLocalMediaServerCfg();
-  return local ? { ...local, hosts } : (Object.keys(hosts).length ? { url: '', token: '', hosts } : null);
-}
-
 function isRemoteControlSender(event) {
   for (const entry of remoteViews.values()) {
     if (!entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender) return true;
@@ -61,46 +12,8 @@ function isRemoteControlSender(event) {
   return false;
 }
 
-ipcMain.handle('ag-ko-get-remote-media-cfg', (event) => {
-  if (isRemoteControlSender(event)) return readRemoteMediaCfg();
-  if (isValidHubSender(event)) return readLocalMediaServerCfg() || readRemoteMediaCfg();
-  return null;
-});
-
-function broadcastMediaCfgToAllRemoteViews(cfg) {
-  const js = `(() => {
-    try {
-      window.__agKoRemoteMediaCfg = ${JSON.stringify(cfg || null)};
-      window.postMessage({ type: 'AG_KO_REMOTE_MEDIA_CFG', cfg: window.__agKoRemoteMediaCfg }, '*');
-    } catch {}
-  })();`;
-  for (const entry of remoteViews.values()) {
-    try {
-      if (entry.view.webContents.isDestroyed()) continue;
-      const frames = entry.view.webContents.mainFrame?.framesInSubtree || [];
-      for (const f of frames) {
-        if (!f || f.isDestroyed()) continue;
-        f.executeJavaScript(js, true).catch(() => {});
-      }
-    } catch {}
-  }
-}
-
-ipcMain.handle('ag-ko-set-remote-media-cfg', (event, payload) => {
-  if (!isRemoteControlSender(event) && !isValidHubSender(event)) return false;
-  const url = String(payload?.url || '').trim().replace(/\/+$/, '');
-  const token = String(payload?.token || '').trim();
-  const cfg = url ? { url, token } : null;
-  const p = getRemoteMediaCfgPath();
-  try {
-    if (cfg) fs.writeFileSync(p, JSON.stringify(cfg, null, 2), 'utf8');
-    else if (fs.existsSync(p)) fs.unlinkSync(p);
-    broadcastMediaCfgToAllRemoteViews(cfg);
-    return true;
-  } catch {
-    return false;
-  }
-});
+ipcMain.handle('ag-ko-get-remote-media-cfg', () => null);
+ipcMain.handle('ag-ko-set-remote-media-cfg', () => false);
 
 const remoteViews = new Map(); // ownerWinId -> { win, view, attached, loadedUrl }
 let cachedRemotePreloadSource = null;
@@ -467,7 +380,7 @@ function ensureRemoteView(ownerWin) {
       frame.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
       frame.executeJavaScript(NO_STRIKE_MAIN_WORLD_JS, true).catch(() => {});
       frame.executeJavaScript(MEDIA_PROBE_MAIN_WORLD_JS, true).catch(() => {});
-      const cfgPrefix = `window.__agKoRemoteMediaCfg = ${JSON.stringify(readRemoteMediaCfg())};\n`;
+      const cfgPrefix = '';
       const src = getRemotePreloadSource();
       if (src) frame.executeJavaScript(cfgPrefix + src, true).catch(() => {});
     } catch {}

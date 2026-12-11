@@ -17,9 +17,12 @@
         const st = document.createElement('style');
         st.id = 'ag-rct-embed-clean';
         st.textContent = `
-          #ag-rct-pane, #ag-rct-expand, #ag-rct-group,
-          [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], aside, nav[aria-label*="sidebar" i] {
+          #ag-rct-pane, #ag-rct-expand, #ag-rct-group {
             display: none !important;
+          }
+          [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], aside, nav[aria-label*="sidebar" i] {
+            position: fixed !important; left: -9999px !important; top: 0 !important;
+            width: 260px !important; height: 100vh !important; opacity: 0 !important; pointer-events: none !important;
           }
           html, body { overflow-x: hidden !important; }
         `;
@@ -68,14 +71,40 @@
     const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
-    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v1';
+    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v2';
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
     const HIDDEN_CTS_KEY = 'ag_ct_hidden_v1';
     const RECENT_FOLDERS_KEY = 'ag_ct_recent_folders_v1';
+    const KNOWN_WORKSPACES_KEY = 'ag_ct_known_workspaces_v1';
+    try { localStorage.removeItem('ag_rct_threads_cache_v1'); } catch {}
     let ipc = null;
     try { ipc = require('electron').ipcRenderer; } catch {}
+    function loadKnownWorkspaces() {
+      try {
+        const raw = localStorage.getItem(KNOWN_WORKSPACES_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 12) : [];
+      } catch { return []; }
+    }
+    function rememberKnownWorkspace(ws) {
+      const f = String(ws || '').trim();
+      if (!f || f.length > 180 || /^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(f)) return;
+      const next = [f, ...loadKnownWorkspaces().filter(x => x.toLowerCase() !== f.toLowerCase())].slice(0, 12);
+      try { localStorage.setItem(KNOWN_WORKSPACES_KEY, JSON.stringify(next)); } catch {}
+    }
+    function parseWorkspacesFromPayload(text) {
+      if (!text || text.length < 20 || text.length > 2_000_000) return;
+      if (!/workspace|rootPath|projectPath|ListProjects|workspaceUri/i.test(text)) return;
+      const re = /"(?:workspaceUri|workspacePath|rootPath|projectPath)"\s*:\s*"([^"\\]{2,180})"/gi;
+      let m;
+      let n = 0;
+      while ((m = re.exec(text)) !== null && n < 12) {
+        const val = decodeURIComponent(m[1].replace(/^file:\/\/\/?/i, '')).trim();
+        if (val) { rememberKnownWorkspace(val); n++; }
+      }
+    }
     function loadRecentFolders() {
       try {
         const raw = localStorage.getItem(RECENT_FOLDERS_KEY);
@@ -88,6 +117,7 @@
       if (!f) return;
       const next = [f, ...loadRecentFolders().filter(x => x.toLowerCase() !== f.toLowerCase())].slice(0, 5);
       try { localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(next)); } catch {}
+      rememberKnownWorkspace(f);
     }
     function detectWorkspaceCandidates() {
       const out = [];
@@ -101,6 +131,7 @@
         out.push(s);
       };
       for (const rf of loadRecentFolders()) add(rf);
+      for (const kw of loadKnownWorkspaces()) add(kw);
       try {
         const btns = deepQueryAll('button, [role="button"]');
         for (let i = 0; i < btns.length; i++) {
@@ -108,14 +139,18 @@
           if (b.closest && b.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal')) continue;
           const al = String(b.getAttribute?.('aria-label') || '');
           const tx = String(b.textContent || '').replace(/[▾▼⌄∨]/g, '').trim();
-          if (/project|workspace|folder|프로젝트|폴더/i.test(al) && tx && tx.length <= 80) add(tx);
+          if (/project|workspace|folder|프로젝트|폴더/i.test(al) && tx && tx.length <= 80) {
+            add(tx);
+            rememberKnownWorkspace(tx);
+          }
         }
       } catch {}
-      return out.slice(0, 8);
+      return out.slice(0, 10);
     }
     const EXACT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const SUBAGENT_CARD_STATUS_RE = /(?:시작됨|완료됨|실행 중|작업 중|Started|Completed|Running|Parent Agent)/i;
     const IGNORE_THREAD_LABEL_RE = /(?:타이머|\btimer\b|개\s*스레드\s*실행|subagents?\s*running|스레드\s*결과\s*대기|Waiting\s+for\s+subagent)/i;
+    const CHAT_REPLY_NOISE_RE = /(?:네,\s*알겠습니다|알겠습니다|완료했습니다|진행하겠습니다|수정했습니다|확인했습니다|드립니다\.|합니다\.|있습니다\.)/i;
     const COLLAPSED_KEY = 'ag_ko_remote_proj_collapsed';
     const PANE_W = 400;
 
@@ -295,12 +330,12 @@
       const isDomSynthetic = String(threadId).startsWith('dom-thread:');
       if (!isDomSynthetic && (!UUID_RE.test(projId) || !UUID_RE.test(threadId))) return false;
       const cleanTitle = stripCtTag(title || '') || '';
-      if (cleanTitle && IGNORE_THREAD_LABEL_RE.test(cleanTitle)) return false;
+      if (cleanTitle && (IGNORE_THREAD_LABEL_RE.test(cleanTitle) || CHAT_REPLY_NOISE_RE.test(cleanTitle))) return false;
       if (domEl) domThreadEls[threadId] = domEl;
       const bucket = threadsByProject[projId] || (threadsByProject[projId] = {});
       const prev = bucket[threadId];
       const finalTitle = cleanTitle || prev?.title || '스레드';
-      if (IGNORE_THREAD_LABEL_RE.test(finalTitle)) return false;
+      if (IGNORE_THREAD_LABEL_RE.test(finalTitle) || CHAT_REPLY_NOISE_RE.test(finalTitle)) return false;
       const nextState = runState || prev?.runState || 'RUN_STATE_IDLE';
       if (prev && prev.title === finalTitle && prev.runState === nextState) return false;
       bucket[threadId] = { id: threadId, title: finalTitle, runState: nextState, seenAt: prev?.seenAt || Date.now(), isDom: isDomSynthetic };
@@ -333,20 +368,22 @@
         return '';
       }
       const keys = Object.keys(obj);
-      const priority = [];
-      const rest = [];
       for (let i = 0; i < keys.length && i < 50; i++) {
         const k = keys[i];
         if (k === 'children' || k === '_owner' || k === 'stateNode' || k === 'return' || k === 'sibling' || k === 'child' || k === 'parentNode' || k === 'alternate') continue;
-        if (/conversation|cascade|subagent|thread|child|session|trajectory|href|url|path|id$/i.test(k)) priority.push(k);
-        else rest.push(k);
-      }
-      const ordered = priority.concat(rest);
-      for (let i = 0; i < ordered.length && i < 40; i++) {
         let v;
-        try { v = obj[ordered[i]]; } catch { continue; }
-        const hit = extractUuidFromObject(v, ex, depth + 1, seen);
-        if (hit) return hit;
+        try { v = obj[k]; } catch { continue; }
+        if (typeof v === 'string') {
+          if (/^(?:conversationId|cascadeId|subagentConversationId|childConversationId|threadId|href|url|to|path)$/i.test(k)) {
+            const hit = extractUuidFromObject(v, ex, depth + 1, seen);
+            if (hit) return hit;
+          }
+        } else if (v && typeof v === 'object') {
+          if (/subagent|conversation|cascade|thread|child|item|data|meta|props|step|tool/i.test(k)) {
+            const hit = extractUuidFromObject(v, ex, depth + 1, seen);
+            if (hit) return hit;
+          }
+        }
       }
       return '';
     }
@@ -843,12 +880,14 @@
                 const ct = String(res.headers?.get('content-type') || '').toLowerCase();
                 if (ct.includes('json') || ct.includes('text') || ct.includes('stream')) {
                   res.clone().text().then(txt => {
+                    parseWorkspacesFromPayload(txt);
                     if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
                   }).catch(() => {});
                 } else if (ct.includes('proto') || ct.includes('connect') || ct.includes('grpc') || ct.includes('octet-stream')) {
                   res.clone().arrayBuffer().then(buf => {
                     if (!buf || buf.byteLength > 2_000_000) return;
                     const txt = new TextDecoder('latin1').decode(buf);
+                    parseWorkspacesFromPayload(txt);
                     if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
                   }).catch(() => {});
                 }
@@ -887,7 +926,7 @@
       const links = view.querySelectorAll('a[href*="/c/"], [data-cascade-id]');
       for (let i = 0; i < links.length; i++) {
         const el = links[i];
-        if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane')) continue;
+        if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane, [data-markdown-root]')) continue;
         const raw = el.getAttribute('data-cascade-id') || el.getAttribute('href') || '';
         const m = UUID_RE.exec(raw);
         if (!m || m[1].toLowerCase() === projId.toLowerCase()) continue;
@@ -895,7 +934,7 @@
         if (recordThread(projId, m[1], title, '', el)) changed = true;
       }
 
-      const cards = view.querySelectorAll('pre, code, [data-testid*="subagent" i], [data-testid*="tool" i]');
+      const cards = view.querySelectorAll('pre, code, [data-testid*="subagent" i]');
       for (let i = 0; i < cards.length; i++) {
         const txt = cards[i].textContent || '';
         if (txt.includes('conversationId') || txt.includes('subagent')) {
@@ -906,7 +945,8 @@
       const prevBucket = threadsByProject[projId];
       if (prevBucket) {
         for (const k of Object.keys(prevBucket)) {
-          if (IGNORE_THREAD_LABEL_RE.test(prevBucket[k]?.title || '')) {
+          const t = prevBucket[k]?.title || '';
+          if (IGNORE_THREAD_LABEL_RE.test(t) || CHAT_REPLY_NOISE_RE.test(t)) {
             delete prevBucket[k];
             changed = true;
           }
@@ -917,21 +957,22 @@
       let domIdx = 0;
       for (let i = 0; i < clickables.length; i++) {
         const el = clickables[i];
-        if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane, header, nav, aside')) continue;
+        if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane, header, nav, aside, [data-markdown-root], [data-testid="user-message-bubble"], [data-testid="user-message-content"]')) continue;
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!txt || txt.length < 2 || txt.length > 220) continue;
-        if (IGNORE_THREAD_LABEL_RE.test(txt)) continue;
+        if (!txt || txt.length < 2 || txt.length > 120) continue;
+        if (IGNORE_THREAD_LABEL_RE.test(txt) || CHAT_REPLY_NOISE_RE.test(txt)) continue;
         const hasGlyph = txt.includes('∷');
-        const hasStatus = SUBAGENT_CARD_STATUS_RE.test(txt);
-        if (!hasGlyph && !(hasStatus && el.closest && el.closest('[data-testid*="subagent" i], [data-testid*="tool" i], [data-testid="agent-response"]'))) continue;
+        const inSubagentNode = Boolean(el.closest && el.closest('[data-testid*="subagent" i]'));
+        if (!hasGlyph && !(inSubagentNode && SUBAGENT_CARD_STATUS_RE.test(txt))) continue;
         const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-        if (r && (r.height > 180 || r.width < 60)) continue;
+        if (r && (r.height > 140 || r.width < 60)) continue;
         if (seenCards.some(prev => prev.contains(el) || el.contains(prev))) continue;
         seenCards.push(el);
 
         const rawId = el.getAttribute('data-cascade-id') || el.getAttribute('href') || el.querySelector?.('a[href*="/c/"]')?.getAttribute('href') || '';
         const idM = UUID_RE.exec(rawId);
         const reactUuid = (idM && idM[1].toLowerCase() !== projId.toLowerCase()) ? idM[1] : extractUuidFromElement(el, projId);
+        if (!reactUuid) continue;
         const runState = /(?:실행 중|작업 중|시작됨|Running|Started)/i.test(txt) && !/(?:완료됨|Completed)/i.test(txt)
           ? 'RUN_STATE_RUNNING'
           : 'RUN_STATE_IDLE';
@@ -941,10 +982,9 @@
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 72) || `스레드 ${domIdx + 1}`;
-        if (IGNORE_THREAD_LABEL_RE.test(cleanCardTitle)) continue;
-        const tid = reactUuid || `dom-thread:${domIdx}:${cleanCardTitle.slice(0, 24)}`;
+        if (IGNORE_THREAD_LABEL_RE.test(cleanCardTitle) || CHAT_REPLY_NOISE_RE.test(cleanCardTitle)) continue;
         domIdx++;
-        if (recordThread(projId, tid, cleanCardTitle, runState, el)) changed = true;
+        if (recordThread(projId, reactUuid, cleanCardTitle, runState, el)) changed = true;
       }
 
       const bucket = threadsByProject[projId];
@@ -1107,13 +1147,17 @@
       root.appendChild(st);
     }
 
-    let paneEl = null, expandEl = null, tabThreadsBtn = null, tabContextBtn = null, tbarEl = null, selDot = null, selTitle = null, openBtn = null, ddEl = null, bodyEl = null;
+    let paneEl = null, expandEl = null, tabThreadsBtn = null, tabContextBtn = null, tbarEl = null, selDot = null, selTitle = null, ddEl = null, bodyEl = null;
     let threadFrameEl = null, threadFrameConvId = '', threadFrameFallback = false, ctxRenderedKey = '';
 
     function buildThreadEmbedUrl(convId) {
       try {
         const u = new URL(location.href);
-        if (/^\/c\/[a-f0-9-]{36}/i.test(u.pathname)) u.pathname = '/';
+        if (/^\/c\/[a-f0-9-]{36}/i.test(u.pathname)) {
+          u.pathname = `/c/${convId}`;
+        } else if (u.searchParams.has('p')) {
+          u.searchParams.set('p', `c/${convId}`);
+        }
         u.searchParams.delete('ag_ct_embed');
         u.hash = `ag_ct_embed=${encodeURIComponent(convId)}`;
         return u.toString();
@@ -1173,11 +1217,8 @@
         renderDropdown();
       });
 
-      openBtn = document.createElement('button'); openBtn.type = 'button'; openBtn.className = 'ag-rct-open-btn'; openBtn.textContent = lbl.open;
-      openBtn.addEventListener('click', () => { if (selectedThreadId) openRemoteConv(selectedThreadId); });
-
       ddEl = document.createElement('div'); ddEl.className = 'ag-rct-dd'; ddEl.style.display = 'none';
-      tbarEl.append(selBtn, openBtn, ddEl);
+      tbarEl.append(selBtn, ddEl);
 
       bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
       paneEl.append(tabRow, tbarEl, bodyEl);
@@ -1301,7 +1342,6 @@
         selDot.style.display = 'inline-block';
         selDot.className = 'ag-rct-dot ' + (cur.runState === 'RUN_STATE_RUNNING' ? 'running' : 'idle');
         selTitle.textContent = cur.title || '스레드';
-        openBtn.style.display = 'inline-flex';
         if (!threadFrameFallback) {
           if (!threadFrameEl || threadFrameConvId !== cur.id || threadFrameEl.parentNode !== bodyEl) {
             while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
@@ -1336,7 +1376,7 @@
       } else {
         threadFrameEl = null; threadFrameConvId = '';
         while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
-        selDot.style.display = 'none'; selTitle.textContent = lbl.noThreads; openBtn.style.display = 'none';
+        selDot.style.display = 'none'; selTitle.textContent = lbl.noThreads;
         const emp = document.createElement('div');
         emp.style.cssText = 'margin:auto;padding:24px;text-align:center;color:#94a3b8;font-size:12px;line-height:1.6;white-space:pre-line;';
         emp.textContent = '컨트롤 타워에 작업을 지시하면\n생성된 스레드가 여기에 자동으로 표시됩니다.';

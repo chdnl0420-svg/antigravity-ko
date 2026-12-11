@@ -70,15 +70,18 @@
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
     const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v1';
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
+    const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const SUBAGENT_CARD_STATUS_RE = /(?:시작됨|완료됨|실행 중|작업 중|Started|Completed|Running|Parent Agent)/i;
     const COLLAPSED_KEY = 'ag_ko_remote_proj_collapsed';
     const PANE_W = 400;
 
     let domProjects = {}; // id -> { id, title, timeText, archived, order }
     let knownCts = {}; // id -> { id, title, seenAt }
+    let ctxByProject = {}; // id -> shared context string
     let threadsByProject = {};
     const domThreadEls = {}; // threadId -> live DOM element
     let activeProjectId = '';
+    let activePaneTab = 'threads'; // 'threads' | 'context'
     let selectedThreadId = '';
     let paneCollapsed = false;
     let dropdownOpen = false;
@@ -102,6 +105,101 @@
         if (parsed && typeof parsed === 'object') knownCts = parsed;
       }
     } catch {}
+    try {
+      const rawCtx = localStorage.getItem(CTX_CACHE_KEY);
+      if (rawCtx) {
+        const parsed = JSON.parse(rawCtx);
+        if (parsed && typeof parsed === 'object') ctxByProject = parsed;
+      }
+    } catch {}
+
+    function saveContextFor(convId, text) {
+      if (!convId) return;
+      ctxByProject[convId] = String(text || '');
+      try { localStorage.setItem(CTX_CACHE_KEY, JSON.stringify(ctxByProject)); } catch {}
+    }
+
+    function extractContextFromDom() {
+      try {
+        const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+          const txt = String(bubbles[i].textContent || '').trim();
+          if (!txt) continue;
+          const m = /(?:\[공유 컨텍스트\]|\[Shared Context\]|\[컨트롤 타워 & 스레드 공통 지침 업데이트\]|\[Control Tower & Thread Shared Instructions Update\])\s*([\s\S]+)/i.exec(txt);
+          if (m && m[1]) {
+            const body = m[1]
+              .replace(/^(?:\[공유 컨텍스트\]|\[Shared Context\])\s*/i, '')
+              .replace(/\n\n\[(?:공통 지침|Shared Instructions|주의|Note)\][\s\S]*$/i, '')
+              .trim();
+            if (body) return body;
+          }
+        }
+      } catch {}
+      return '';
+    }
+
+    function getEffectiveContext(convId) {
+      if (convId && typeof ctxByProject[convId] === 'string' && ctxByProject[convId].trim()) {
+        return ctxByProject[convId];
+      }
+      return extractContextFromDom();
+    }
+
+    function buildContextUpdateMessage(text, isEn) {
+      const body = String(text || '').trim();
+      return isEn
+        ? `[Control Tower & Thread Shared Instructions Update]\n\n[Shared Context]\n${body}`
+        : `[컨트롤 타워 & 스레드 공통 지침 업데이트]\n\n[공유 컨텍스트]\n${body}`;
+    }
+
+    function sendMessageToCurrentChat(message) {
+      try {
+        const editors = document.querySelectorAll(
+          '[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-lexical-editor="true"][contenteditable="true"], [contenteditable="true"][role="textbox"], textarea'
+        );
+        let input = null;
+        for (let i = 0; i < editors.length; i++) {
+          const el = editors[i];
+          if (el.closest && el.closest('#ag-rct-pane, #ag-rct-group')) continue;
+          const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          if (r && r.width > 0 && r.height > 0) { input = el; break; }
+        }
+        if (!input) return false;
+        input.focus();
+        if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
+          const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+          if (setter) setter.call(input, message);
+          else input.value = message;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+          try {
+            const sel = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(input);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } catch {}
+          if (!document.execCommand || !document.execCommand('insertText', false, message)) {
+            input.textContent = message;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+        setTimeout(() => {
+          const box = input.closest('[data-testid="agent-input-box"], form') || document;
+          const sendBtn = box.querySelector('button[data-testid="send-button"]:not(:disabled), button[aria-label*="Send" i]:not(:disabled), button[aria-label*="전송"]:not(:disabled), button[type="submit"]:not(:disabled)');
+          if (sendBtn) {
+            sendBtn.click();
+          } else {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+          }
+        }, 90);
+        return true;
+      } catch {
+        return false;
+      }
+    }
 
     let saveCacheTimer = null;
     function scheduleSaveThreadsCache() {
@@ -249,8 +347,20 @@
     function getCtLabels() {
       const isEn = detectAppLang() === 'en';
       return isEn
-        ? { ct: 'Control Tower', archived: 'Archived', emptyAll: 'No Control Towers yet', emptyActive: 'No active Control Towers', threads: 'Threads', open: 'Open', noThreads: 'No threads yet' }
-        : { ct: '컨트롤 타워', archived: '보관됨', emptyAll: '생성된 컨트롤 타워가 없습니다', emptyActive: '활성 컨트롤 타워가 없습니다', threads: '스레드', open: '열기', noThreads: '생성된 스레드 없음' };
+        ? {
+            ct: 'Control Tower', archived: 'Archived', emptyAll: 'No Control Towers yet', emptyActive: 'No active Control Towers',
+            threads: 'Threads', context: 'Context', open: 'Open', noThreads: 'No threads yet',
+            ctxLabel: 'Shared Context', ctxPlaceholder: 'Enter shared project background, rules, or paths for this Control Tower and its threads...',
+            save: 'Save', saveApply: 'Save & Apply to Control Tower',
+            saved: 'Saved locally.', applied: 'Saved and applied to Control Tower.', applyFailed: 'Saved locally, but chat input was not found.',
+          }
+        : {
+            ct: '컨트롤 타워', archived: '보관됨', emptyAll: '생성된 컨트롤 타워가 없습니다', emptyActive: '활성 컨트롤 타워가 없습니다',
+            threads: '스레드', context: '컨텍스트', open: '열기', noThreads: '생성된 스레드 없음',
+            ctxLabel: '공유 컨텍스트', ctxPlaceholder: '컨트롤 타워와 하위 스레드가 공유할 프로젝트 배경, 규칙, 경로 등을 입력하세요...',
+            save: '저장', saveApply: '저장 및 컨트롤 타워에 적용',
+            saved: '로컬에 저장되었습니다.', applied: '저장 후 컨트롤 타워에 적용했습니다.', applyFailed: '로컬에 저장되었으나 채팅 입력창을 찾지 못했습니다.',
+          };
     }
 
     function getCurrentConvId() {
@@ -629,23 +739,34 @@
           border-left: 1px solid rgba(148, 163, 184, 0.16) !important; box-shadow: -8px 0 28px rgba(0, 0, 0, 0.35) !important; color: #e2e8f0 !important; box-sizing: border-box !important;
         }
         #ag-rct-pane.open { display: flex !important; }
-        .ag-rct-tbar { position: relative !important; display: flex !important; align-items: center !important; gap: 6px !important; height: 42px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #111520 !important; flex-shrink: 0 !important; }
+        .ag-rct-tabs { display: flex !important; align-items: center !important; gap: 4px !important; height: 38px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #0f131d !important; flex-shrink: 0 !important; user-select: none !important; }
+        .ag-rct-tab { display: inline-flex !important; align-items: center !important; gap: 5px !important; height: 26px !important; padding: 0 10px !important; border-radius: 6px !important; border: 1px solid transparent !important; background: transparent !important; color: #94a3b8 !important; font-size: 12px !important; font-weight: 500 !important; cursor: pointer !important; }
+        .ag-rct-tab.active { background: rgba(99, 102, 241, 0.2) !important; border-color: rgba(129, 140, 248, 0.38) !important; color: #e0e7ff !important; font-weight: 600 !important; }
+        .ag-rct-spacer { flex: 1 1 auto !important; }
+        .ag-rct-tbar { position: relative !important; display: flex !important; align-items: center !important; gap: 6px !important; height: 40px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #111520 !important; flex-shrink: 0 !important; }
         .ag-rct-select { display: flex !important; align-items: center !important; gap: 7px !important; flex: 1 1 auto !important; min-width: 0 !important; height: 28px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.2) !important; background: rgba(255, 255, 255, 0.04) !important; color: #f1f5f9 !important; font-size: 12px !important; cursor: pointer !important; }
         .ag-rct-open-btn { height: 26px !important; padding: 0 9px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; flex-shrink: 0 !important; }
+        .ag-rct-open-btn.primary { border-color: transparent !important; background: #4f46e5 !important; color: #fff !important; height: 30px !important; padding: 0 12px !important; font-size: 12px !important; }
+        .ag-rct-open-btn.sec { border-color: rgba(148, 163, 184, 0.25) !important; background: transparent !important; color: #cbd5e1 !important; height: 30px !important; padding: 0 12px !important; font-size: 12px !important; }
         .ag-rct-icon { width: 26px !important; height: 26px !important; border-radius: 6px !important; border: none !important; background: transparent !important; color: #94a3b8 !important; font-size: 14px !important; cursor: pointer !important; flex-shrink: 0 !important; }
-        .ag-rct-dd { position: absolute !important; top: 42px !important; left: 8px !important; right: 8px !important; max-height: 260px !important; overflow-y: auto !important; background: #141926 !important; border: 1px solid rgba(129, 140, 248, 0.32) !important; border-radius: 10px !important; padding: 6px !important; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6) !important; z-index: 20 !important; }
+        .ag-rct-dd { position: absolute !important; top: 40px !important; left: 8px !important; right: 8px !important; max-height: 260px !important; overflow-y: auto !important; background: #141926 !important; border: 1px solid rgba(129, 140, 248, 0.32) !important; border-radius: 10px !important; padding: 6px !important; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6) !important; z-index: 20 !important; }
         .ag-rct-dd-item { display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; padding: 7px 9px !important; border-radius: 7px !important; border: none !important; background: transparent !important; color: #e2e8f0 !important; font-size: 12px !important; cursor: pointer !important; text-align: left !important; }
         .ag-rct-dd-item.selected { background: rgba(99, 102, 241, 0.22) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-body { flex: 1 1 auto !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; overflow: hidden !important; background: #0d1017 !important; }
         .ag-rct-frame { width: 100% !important; height: 100% !important; flex: 1 1 auto !important; border: none !important; background: #0d1017 !important; display: block !important; }
+        .ag-rct-ctx-wrap { flex: 1 1 auto !important; display: flex !important; flex-direction: column !important; gap: 10px !important; padding: 14px !important; overflow-y: auto !important; box-sizing: border-box !important; }
+        .ag-rct-ctx-lbl { font-size: 11.5px !important; font-weight: 600 !important; color: #94a3b8 !important; }
+        .ag-rct-ctx-ta { flex: 1 1 auto !important; min-height: 180px !important; width: 100% !important; padding: 10px 12px !important; border-radius: 8px !important; border: 1px solid rgba(148, 163, 184, 0.22) !important; background: #141926 !important; color: #f1f5f9 !important; font-size: 12.5px !important; font-family: inherit !important; line-height: 1.5 !important; resize: vertical !important; box-sizing: border-box !important; }
+        .ag-rct-ctx-acts { display: flex !important; align-items: center !important; justify-content: flex-end !important; gap: 8px !important; flex-wrap: wrap !important; }
+        .ag-rct-ctx-msg { font-size: 11px !important; color: #86efac !important; min-height: 15px !important; }
         #ag-rct-expand { position: fixed !important; top: 50% !important; right: 0 !important; transform: translateY(-50%) !important; z-index: 9501 !important; display: none !important; padding: 12px 6px !important; border-radius: 8px 0 0 8px !important; border: 1px solid rgba(129, 140, 248, 0.4) !important; border-right: none !important; background: #141926 !important; color: #c7d2fe !important; font-size: 12px !important; font-weight: 600 !important; writing-mode: vertical-rl !important; cursor: pointer !important; }
         #ag-rct-expand.visible { display: flex !important; }
       `;
       root.appendChild(st);
     }
 
-    let paneEl = null, expandEl = null, selDot = null, selTitle = null, openBtn = null, ddEl = null, bodyEl = null;
-    let threadFrameEl = null, threadFrameConvId = '', threadFrameFallback = false;
+    let paneEl = null, expandEl = null, tabThreadsBtn = null, tabContextBtn = null, tbarEl = null, selDot = null, selTitle = null, openBtn = null, ddEl = null, bodyEl = null;
+    let threadFrameEl = null, threadFrameConvId = '', threadFrameFallback = false, ctxRenderedKey = '';
 
     function buildThreadEmbedUrl(convId) {
       try {
@@ -683,7 +804,21 @@
       paneEl = document.createElement('div');
       paneEl.id = 'ag-rct-pane'; paneEl.setAttribute('data-ag-ko-skip', '1');
 
-      const tbar = document.createElement('div'); tbar.className = 'ag-rct-tbar';
+      const tabRow = document.createElement('div'); tabRow.className = 'ag-rct-tabs';
+      tabThreadsBtn = document.createElement('button'); tabThreadsBtn.type = 'button'; tabThreadsBtn.className = 'ag-rct-tab active';
+      tabThreadsBtn.textContent = `${lbl.threads} 0`;
+      tabThreadsBtn.addEventListener('click', () => { activePaneTab = 'threads'; dropdownOpen = false; ctxRenderedKey = ''; renderPane(); });
+
+      tabContextBtn = document.createElement('button'); tabContextBtn.type = 'button'; tabContextBtn.className = 'ag-rct-tab';
+      tabContextBtn.textContent = lbl.context;
+      tabContextBtn.addEventListener('click', () => { activePaneTab = 'context'; dropdownOpen = false; renderPane(); });
+
+      const sp = document.createElement('span'); sp.className = 'ag-rct-spacer';
+      const colB = document.createElement('button'); colB.type = 'button'; colB.className = 'ag-rct-icon'; colB.textContent = '◧';
+      colB.addEventListener('click', () => { paneCollapsed = true; try { localStorage.setItem(COLLAPSED_KEY, '1'); } catch {} renderPane(); });
+      tabRow.append(tabThreadsBtn, tabContextBtn, sp, colB);
+
+      tbarEl = document.createElement('div'); tbarEl.className = 'ag-rct-tbar';
       const selBtn = document.createElement('button'); selBtn.type = 'button'; selBtn.className = 'ag-rct-select';
       selDot = document.createElement('span'); selDot.className = 'ag-rct-dot idle';
       selTitle = document.createElement('span'); selTitle.className = 'ag-rct-item-name'; selTitle.textContent = lbl.noThreads;
@@ -699,20 +834,60 @@
       openBtn = document.createElement('button'); openBtn.type = 'button'; openBtn.className = 'ag-rct-open-btn'; openBtn.textContent = lbl.open;
       openBtn.addEventListener('click', () => { if (selectedThreadId) openRemoteConv(selectedThreadId); });
 
-      const colB = document.createElement('button'); colB.type = 'button'; colB.className = 'ag-rct-icon'; colB.textContent = '◧';
-      colB.addEventListener('click', () => { paneCollapsed = true; try { localStorage.setItem(COLLAPSED_KEY, '1'); } catch {} renderPane(); });
-
       ddEl = document.createElement('div'); ddEl.className = 'ag-rct-dd'; ddEl.style.display = 'none';
-      tbar.append(selBtn, openBtn, colB, ddEl);
+      tbarEl.append(selBtn, openBtn, ddEl);
 
       bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
-      paneEl.append(tbar, bodyEl);
+      paneEl.append(tabRow, tbarEl, bodyEl);
       document.body.appendChild(paneEl);
 
       expandEl = document.createElement('button');
       expandEl.id = 'ag-rct-expand'; expandEl.type = 'button'; expandEl.textContent = `${lbl.threads} 0`;
       expandEl.addEventListener('click', () => { paneCollapsed = false; try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {} renderPane(); });
       document.body.appendChild(expandEl);
+    }
+
+    function renderContextBody(lbl) {
+      const key = `${activeProjectId}:${detectAppLang()}`;
+      if (ctxRenderedKey === key && bodyEl.querySelector('.ag-rct-ctx-wrap')) return;
+      ctxRenderedKey = key;
+      threadFrameEl = null; threadFrameConvId = '';
+      while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+
+      const wrap = document.createElement('div'); wrap.className = 'ag-rct-ctx-wrap';
+      const lab = document.createElement('div'); lab.className = 'ag-rct-ctx-lbl'; lab.textContent = lbl.ctxLabel;
+      const ta = document.createElement('textarea'); ta.className = 'ag-rct-ctx-ta';
+      ta.placeholder = lbl.ctxPlaceholder;
+      ta.value = getEffectiveContext(activeProjectId);
+
+      const msg = document.createElement('div'); msg.className = 'ag-rct-ctx-msg';
+      const acts = document.createElement('div'); acts.className = 'ag-rct-ctx-acts';
+
+      const saveBtn = document.createElement('button'); saveBtn.type = 'button'; saveBtn.className = 'ag-rct-open-btn sec';
+      saveBtn.textContent = lbl.save;
+      saveBtn.addEventListener('click', () => {
+        saveContextFor(activeProjectId, ta.value);
+        msg.style.color = '#86efac';
+        msg.textContent = lbl.saved;
+      });
+
+      const applyBtn = document.createElement('button'); applyBtn.type = 'button'; applyBtn.className = 'ag-rct-open-btn primary';
+      applyBtn.textContent = lbl.saveApply;
+      applyBtn.addEventListener('click', () => {
+        saveContextFor(activeProjectId, ta.value);
+        const sent = sendMessageToCurrentChat(buildContextUpdateMessage(ta.value, detectAppLang() === 'en'));
+        if (sent) {
+          msg.style.color = '#86efac';
+          msg.textContent = lbl.applied;
+        } else {
+          msg.style.color = '#fca5a5';
+          msg.textContent = lbl.applyFailed;
+        }
+      });
+
+      acts.append(saveBtn, applyBtn);
+      wrap.append(lab, ta, msg, acts);
+      bodyEl.appendChild(wrap);
     }
 
     function renderDropdown() {
@@ -760,6 +935,20 @@
       paneEl.classList.add('open');
       expandEl.classList.remove('visible');
       document.documentElement.classList.add('ag-rct-pane-open');
+      if (tabThreadsBtn) {
+        tabThreadsBtn.textContent = `${lbl.threads} ${list.length}`;
+        tabThreadsBtn.classList.toggle('active', activePaneTab === 'threads');
+      }
+      if (tabContextBtn) {
+        tabContextBtn.textContent = lbl.context;
+        tabContextBtn.classList.toggle('active', activePaneTab === 'context');
+      }
+      if (tbarEl) tbarEl.style.display = activePaneTab === 'threads' ? 'flex' : 'none';
+      if (activePaneTab === 'context') {
+        renderContextBody(lbl);
+        return;
+      }
+      ctxRenderedKey = '';
 
       const cur = list.find(t => t.id === selectedThreadId) || list[0] || null;
       if (cur && cur.id !== selectedThreadId) {

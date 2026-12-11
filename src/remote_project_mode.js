@@ -200,8 +200,20 @@
       return m ? m[1] : '';
     }
 
+    function hasConnectedStatusDot(el) {
+      if (!el) return false;
+      if (/[●•]/.test(String(el.textContent || ''))) return true;
+      try {
+        const dot = el.querySelector('[class*="rounded-full"][class*="bg-green"], [class*="rounded-full"][class*="bg-emerald"], [class*="bg-green-"], [class*="bg-emerald-"], [data-status="connected"]');
+        if (dot) return true;
+      } catch {}
+      return false;
+    }
+
     function isRemoteDisconnected() {
       try {
+        // 사이드바에 원격 대화 행이 1개 이상 렌더링되어 있으면 확실히 연결된 상태
+        if (document.querySelector('[data-testid="conversation-row-sidebar"]')) return false;
         const btns = document.querySelectorAll('button, [role="button"]');
         let sawCloudIdle = false;
         for (let i = 0; i < btns.length; i++) {
@@ -212,7 +224,7 @@
           const t = String(b.textContent || '').replace(/^[\s•●·○◉☁]+/, '').replace(/[\s✓✔⌄∨v▾▼▽❯›⌵﹀^]+$/, '').trim();
           if (!t || t.length > 60) continue;
           if (CLOUD_DISCONNECTED_RE.test(t)) sawCloudIdle = true;
-          else if (/[●•]/.test(String(b.textContent || ''))) return false;
+          else if (hasConnectedStatusDot(b)) return false;
         }
         return sawCloudIdle;
       } catch {}
@@ -684,12 +696,34 @@
       }
     }
 
+    function collectSidebarRows() {
+      const direct = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+      if (direct.length) return Array.from(direct);
+      const fallback = document.querySelectorAll('[data-testid="conversation-row-sidebar"]');
+      if (fallback.length) return Array.from(fallback);
+      const sidebar = findSidebarContainer();
+      if (sidebar) {
+        const links = sidebar.querySelectorAll('a[href*="/c/"]');
+        if (links.length) return Array.from(links);
+      }
+      return [];
+    }
+
+    function getRowConvId(row) {
+      if (!row) return '';
+      const direct = row.getAttribute('data-cascade-id') || '';
+      if (UUID_RE.test(direct)) return direct;
+      const href = row.getAttribute('href') || row.querySelector('a[href*="/c/"]')?.getAttribute('href') || '';
+      const m = UUID_RE.exec(href);
+      return m ? m[1] : '';
+    }
+
     function scanSidebarForControlTowers() {
       const next = {};
-      const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+      const rows = collectSidebarRows();
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
-        const cid = row.getAttribute('data-cascade-id') || '';
+        const cid = getRowConvId(row);
         if (!cid) continue;
         const meta = extractRowMeta(row);
         if (meta.tag) {
@@ -718,7 +752,7 @@
       for (let i = 0; i < inputs.length; i++) guardRenameInput(inputs[i]);
 
       for (let i = 0; i < rows.length; i++) {
-        const cid = rows[i].getAttribute('data-cascade-id') || '';
+        const cid = getRowConvId(rows[i]);
         if (domProjects[cid] && !isVirtualizedSidebarRow(rows[i])) rows[i].classList.add('ag-rct-hidden');
         else rows[i].classList.remove('ag-rct-hidden');
       }

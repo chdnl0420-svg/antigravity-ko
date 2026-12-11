@@ -9,9 +9,20 @@ const { spawn } = require('node:child_process');
 
 const STATE_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'computer-use');
 const STATE_FILE = path.join(STATE_DIR, 'worker.json');
+const SETTINGS_FILE = path.join(STATE_DIR, 'settings.json');
 const WORKER_SCRIPT = fs.existsSync(path.join(STATE_DIR, 'computer_use_worker.ps1'))
   ? path.join(STATE_DIR, 'computer_use_worker.ps1')
   : path.join(__dirname, 'computer_use_worker.ps1');
+
+function isComputerUseEnabled() {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+      if (parsed && typeof parsed.enabled === 'boolean') return parsed.enabled;
+    }
+  } catch {}
+  return true; // 기본 ON
+}
 
 function readWorkerState() {
   try {
@@ -111,6 +122,13 @@ async function ensureWorker() {
 }
 
 async function callWorker(action, params = {}) {
+  if (!isComputerUseEnabled()) {
+    return {
+      ok: false,
+      error: 'DISABLED',
+      message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.',
+    };
+  }
   const st = await ensureWorker();
   return httpRequestJson(st.port, 'POST', '/action', st.token, { action, params }, 25000);
 }

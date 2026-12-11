@@ -2198,12 +2198,125 @@
       } catch {}
     }
 
+    let cuSettingBusy = false;
+    function injectComputerUseSettingToggle() {
+      try {
+        const isSettingsRoute = /\/settings(?:\/|$|\?)/i.test(location.pathname || '');
+        const containers = [];
+        if (isSettingsRoute) {
+          const main = document.querySelector('main, [role="main"]');
+          if (main) containers.push(main);
+        }
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        for (let i = 0; i < dialogs.length; i++) {
+          const d = dialogs[i];
+          if (d.closest('#ag-ko-ct-group, #ag-ko-proj-pane, .ag-proj-modal-bg')) continue;
+          const h = d.querySelector('h1, h2, h3');
+          const ht = (h?.textContent || '').trim();
+          if (/^(?:설정|환경설정|Settings|Preferences)$/i.test(ht) || d.querySelector('[role="switch"]')) {
+            containers.push(d);
+          }
+        }
+        for (let i = 0; i < containers.length; i++) {
+          const root = containers[i];
+          if (!root || root.querySelector('[data-ag-cu-setting="1"]')) continue;
+          // 설정 본문(스위치나 섹션 리스트가 있는 영역) 탐색
+          const firstSwitch = root.querySelector('[role="switch"], input[type="checkbox"]');
+          const host = (firstSwitch && (firstSwitch.closest('section, [class*="space-y-"], [class*="flex-col"]') || firstSwitch.parentElement?.parentElement))
+            || root.querySelector('[class*="overflow-y-auto"], section')
+            || root;
+          if (!host || host.querySelector('[data-ag-cu-setting="1"]')) continue;
+
+          const isEn = detectAppLang() === 'en';
+          const card = document.createElement('div');
+          card.setAttribute('data-ag-cu-setting', '1');
+          card.setAttribute('data-ag-ko-skip', '1');
+          card.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;margin:8px 0 12px;border-radius:10px;border:1px solid rgba(129,140,248,0.28);background:rgba(99,102,241,0.08);box-sizing:border-box;';
+
+          const left = document.createElement('div');
+          left.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;';
+          const titleRow = document.createElement('div');
+          titleRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#e2e8f0;';
+          const titleTxt = document.createElement('span');
+          titleTxt.textContent = isEn ? 'Computer Use' : '컴퓨터 사용';
+          const badge = document.createElement('span');
+          badge.style.cssText = 'font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgba(148,163,184,0.18);color:#cbd5e1;';
+          badge.textContent = isEn ? 'Checking...' : '확인 중...';
+          titleRow.append(titleTxt, badge);
+
+          const desc = document.createElement('div');
+          desc.style.cssText = 'font-size:11.5px;line-height:1.45;color:#94a3b8;';
+          desc.textContent = isEn
+            ? 'Run background worker so AI can view screens and control mouse/keyboard/windows (press Esc anytime to stop).'
+            : 'AI가 화면을 보고 마우스·키보드·창을 제어할 수 있도록 백그라운드 워커를 실행합니다. (Esc 키로 언제든 긴급 중지)';
+          left.append(titleRow, desc);
+
+          const toggle = document.createElement('button');
+          toggle.type = 'button';
+          toggle.setAttribute('role', 'switch');
+          toggle.setAttribute('aria-checked', 'true');
+          toggle.style.cssText = 'position:relative;width:40px;height:22px;border-radius:999px;border:none;background:#22c55e;cursor:pointer;flex-shrink:0;transition:background 150ms ease;padding:0;';
+          const knob = document.createElement('span');
+          knob.style.cssText = 'position:absolute;top:3px;left:21px;width:16px;height:16px;border-radius:50%;background:#ffffff;transition:left 150ms ease;';
+          toggle.appendChild(knob);
+
+          const applyVisual = (st) => {
+            const on = st?.enabled !== false;
+            toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+            toggle.style.background = on ? '#22c55e' : '#475569';
+            knob.style.left = on ? '21px' : '3px';
+            if (!on) {
+              badge.textContent = isEn ? 'Off' : '꺼짐';
+              badge.style.background = 'rgba(148,163,184,0.18)';
+              badge.style.color = '#94a3b8';
+            } else if (st?.running && st?.elevated) {
+              badge.textContent = isEn ? 'Running (Admin)' : '실행 중 (관리자)';
+              badge.style.background = 'rgba(34,197,94,0.2)';
+              badge.style.color = '#86efac';
+            } else if (st?.running) {
+              badge.textContent = isEn ? 'Running' : '실행 중';
+              badge.style.background = 'rgba(59,130,246,0.22)';
+              badge.style.color = '#93c5fd';
+            } else {
+              badge.textContent = isEn ? 'On (Standby)' : '켜짐 (대기)';
+              badge.style.background = 'rgba(99,102,241,0.22)';
+              badge.style.color = '#c7d2fe';
+            }
+          };
+
+          toggle.addEventListener('click', async ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (cuSettingBusy) return;
+            cuSettingBusy = true;
+            const next = toggle.getAttribute('aria-checked') !== 'true';
+            toggle.disabled = true;
+            badge.textContent = isEn ? (next ? 'Starting...' : 'Stopping...') : (next ? '시작 중...' : '종료 중...');
+            try {
+              const res = await ipc.invoke('ag-ko-computer-use-set-enabled', next);
+              applyVisual(res || { enabled: next, running: false, elevated: false });
+            } catch {
+              applyVisual({ enabled: next, running: false, elevated: false });
+            } finally {
+              toggle.disabled = false;
+              cuSettingBusy = false;
+            }
+          });
+
+          card.append(left, toggle);
+          host.insertBefore(card, host.firstChild);
+          ipc.invoke('ag-ko-computer-use-get-settings').then(applyVisual).catch(() => applyVisual({ enabled: true, running: false, elevated: false }));
+        }
+      } catch {}
+    }
+
     function styleSidebar(forceRebuild) {
       injectStyles();
       scanDomControlTowersAndSanitize();
       renderControlTowerGroup(Boolean(forceRebuild));
       hideControlTowerSystemBubbles();
       injectQuickShareMenuItem();
+      injectComputerUseSettingToggle();
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];

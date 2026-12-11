@@ -1,6 +1,6 @@
 'use strict';
 
-const { app } = require('electron');
+const { app, ipcMain } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -9,11 +9,28 @@ const os = require('node:os');
 
 const RUNTIME_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'computer-use');
 const STATE_FILE = path.join(RUNTIME_DIR, 'worker.json');
+const SETTINGS_FILE = path.join(RUNTIME_DIR, 'settings.json');
 const WORKER_DST = path.join(RUNTIME_DIR, 'computer_use_worker.ps1');
 const MCP_DST = path.join(RUNTIME_DIR, 'computer_use_mcp.js');
 
 let workerChild = null;
 let startInFlight = false;
+
+function loadSettings() {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+      if (parsed && typeof parsed.enabled === 'boolean') return { enabled: parsed.enabled };
+    }
+  } catch {}
+  return { enabled: true }; // 기본 ON
+}
+
+function saveSettings(next) {
+  const obj = { enabled: next?.enabled !== false };
+  atomicWriteJson(SETTINGS_FILE, obj);
+  return obj;
+}
 
 function atomicWriteJson(filePath, obj) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -204,11 +221,54 @@ function stopBackgroundWorker() {
   }
 }
 
+function isValidLocalSettingsSender(event) {
+  const frame = event.senderFrame;
+  if (!frame || frame.parent) return false;
+  try {
+    const u = new URL(frame.url);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  } catch { return false; }
+}
+
+if (ipcMain && typeof ipcMain.handle === 'function') {
+  ipcMain.handle('ag-ko-computer-use-get-settings', async (event) => {
+    if (!isValidLocalSettingsSender(event)) return { enabled: true, running: false, elevated: false };
+    const cfg = loadSettings();
+    const running = await checkExistingWorkerAlive();
+    const st = running ? readWorkerState() : null;
+    return {
+      enabled: cfg.enabled,
+      running,
+      elevated: Boolean(st && st.elevated),
+    };
+  });
+
+  ipcMain.handle('ag-ko-computer-use-set-enabled', async (event, enabled) => {
+    if (!isValidLocalSettingsSender(event)) return { ok: false };
+    const cfg = saveSettings({ enabled: Boolean(enabled) });
+    if (cfg.enabled) {
+      await startBackgroundWorker();
+    } else {
+      stopBackgroundWorker();
+    }
+    const running = await checkExistingWorkerAlive();
+    const st = running ? readWorkerState() : null;
+    return {
+      ok: true,
+      enabled: cfg.enabled,
+      running,
+      elevated: Boolean(st && st.elevated),
+    };
+  });
+}
+
 function init() {
   if (process.platform !== 'win32') return;
   try { syncRuntimeFiles(); } catch (e) { console.warn('[ag-ko] computer_use sync failed:', e && e.message); }
   try { ensureMcpConfigRegistered(); } catch (e) { console.warn('[ag-ko] computer_use mcp register failed:', e && e.message); }
-  void startBackgroundWorker();
+  if (loadSettings().enabled) {
+    void startBackgroundWorker();
+  }
   app.on('before-quit', stopBackgroundWorker);
 }
 
@@ -218,6 +278,8 @@ if (app && typeof app.isReady === 'function') {
 }
 
 module.exports = {
+  loadSettings,
+  saveSettings,
   buildRunAsCommand,
   syncRuntimeFiles,
   ensureMcpConfigRegistered,

@@ -2282,6 +2282,27 @@
       }
     }
 
+    let composerEl = null, composerTa = null, composerSendBtn = null, composerErrEl = null, composerBoundTid = '', isSending = false;
+    function syncComposerSendBtn() {
+      if (!composerSendBtn || !composerTa) return;
+      const locked = isSending || !composerTa.value.trim();
+      composerSendBtn.disabled = locked;
+      composerSendBtn.style.opacity = locked ? '0.45' : '1';
+    }
+    function syncComposerSlot(visible, tid) {
+      if (!composerEl || !composerTa) return;
+      const show = Boolean(visible && tid);
+      composerEl.style.display = show ? 'flex' : 'none';
+      if (!show) return;
+      if (composerBoundTid !== tid) {
+        composerBoundTid = tid;
+        composerTa.value = rctThreadDrafts.get(tid) || '';
+        composerTa.style.height = 'auto';
+        if (composerErrEl) composerErrEl.style.display = 'none';
+        syncComposerSendBtn();
+      }
+    }
+
     function ensurePane() {
       if (paneEl && paneEl.isConnected) return;
       if (!document.body) return;
@@ -2322,7 +2343,71 @@
       tbarEl.append(selBtn, ddEl);
 
       bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
-      paneEl.append(tabRow, tbarEl, bodyEl);
+
+      // 영구 하단 고정 스레드 입력 슬롯 (3.5초 자동 새로고침 시 파괴되지 않아 포커스·한글 조합 유지)
+      composerEl = document.createElement('div');
+      composerEl.className = 'ag-rct-composer';
+      composerEl.style.cssText = 'display:none;flex:0 0 auto;border-top:1px solid rgba(148,163,184,0.16);padding:8px 10px;background:#111827;flex-direction:column;gap:4px;';
+      const compRow = document.createElement('div');
+      compRow.style.cssText = 'display:flex;align-items:flex-end;gap:6px;';
+      composerTa = document.createElement('textarea');
+      composerTa.rows = 1;
+      composerTa.placeholder = '스레드에 메시지 보내기…';
+      composerTa.style.cssText = 'flex:1 1 auto;min-width:0;max-height:96px;resize:none;padding:7px 9px;border-radius:9px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#f1f5f9;font-size:12.5px;line-height:1.4;outline:none;font-family:inherit;box-sizing:border-box;';
+      composerSendBtn = document.createElement('button');
+      composerSendBtn.type = 'button';
+      composerSendBtn.textContent = '→';
+      composerSendBtn.setAttribute('aria-label', '스레드에 메시지 전송');
+      composerSendBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
+      composerErrEl = document.createElement('div');
+      composerErrEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;padding:0 2px;';
+      syncComposerSendBtn();
+      composerTa.addEventListener('input', () => {
+        if (composerBoundTid) rctThreadDrafts.set(composerBoundTid, composerTa.value);
+        composerTa.style.height = 'auto';
+        composerTa.style.height = Math.min(96, composerTa.scrollHeight) + 'px';
+        composerErrEl.style.display = 'none';
+        syncComposerSendBtn();
+      });
+      const doSend = async () => {
+        if (isSending) return;
+        const tid = composerBoundTid;
+        const msg = composerTa.value.trim();
+        if (!tid || !msg) return;
+        isSending = true;
+        composerErrEl.style.display = 'none';
+        syncComposerSendBtn();
+        try {
+          const res = await requestRemoteThreadSendViaBridge(tid, msg);
+          if (res && res.ok) {
+            if (composerBoundTid === tid) {
+              composerTa.value = '';
+              composerTa.style.height = 'auto';
+            }
+            rctThreadDrafts.delete(tid);
+            const detTitle = rctThreadDetailCache.get(tid)?.data?.title || '스레드';
+            if (activeProjectId) recordThread(activeProjectId, tid, detTitle, 'RUN_STATE_RUNNING');
+            setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 650);
+          } else {
+            composerErrEl.textContent = res?.error || '메시지를 전송하지 못했습니다.';
+            composerErrEl.style.display = 'block';
+          }
+        } finally {
+          isSending = false;
+          syncComposerSendBtn();
+        }
+      };
+      composerTa.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          void doSend();
+        }
+      });
+      composerSendBtn.addEventListener('click', () => { void doSend(); });
+      compRow.append(composerTa, composerSendBtn);
+      composerEl.append(compRow, composerErrEl);
+
+      paneEl.append(tabRow, tbarEl, bodyEl, composerEl);
       document.body.appendChild(paneEl);
 
       expandEl = document.createElement('button');
@@ -2429,6 +2514,7 @@
       }
       if (tbarEl) tbarEl.style.display = activePaneTab === 'threads' ? 'flex' : 'none';
       if (activePaneTab === 'context') {
+        syncComposerSlot(false, '');
         renderContextBody(lbl);
         return;
       }
@@ -2459,6 +2545,7 @@
           }, 3500);
         }
 
+        syncComposerSlot(true, cur.id);
         const items = detState?.data?.items || [];
         const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${items[items.length - 1]?.text?.slice(0, 40) || ''}|${detState?.error || ''}`;
         if (bodyEl.dataset.agDetailSig !== sig) {
@@ -2537,69 +2624,12 @@
             }
           }
 
-          const composer = document.createElement('div');
-          composer.style.cssText = 'flex:0 0 auto;border-top:1px solid rgba(148,163,184,0.16);padding:8px 10px;background:#111827;display:flex;flex-direction:column;gap:4px;';
-          const compRow = document.createElement('div');
-          compRow.style.cssText = 'display:flex;align-items:flex-end;gap:6px;';
-          const ta = document.createElement('textarea');
-          ta.rows = 1;
-          ta.placeholder = '스레드에 메시지 보내기…';
-          ta.value = rctThreadDrafts.get(cur.id) || '';
-          ta.style.cssText = 'flex:1 1 auto;min-width:0;max-height:96px;resize:none;padding:7px 9px;border-radius:9px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#f1f5f9;font-size:12.5px;line-height:1.4;outline:none;font-family:inherit;box-sizing:border-box;';
-          const sendBtn = document.createElement('button');
-          sendBtn.type = 'button';
-          sendBtn.textContent = '→';
-          sendBtn.setAttribute('aria-label', '스레드에 메시지 전송');
-          sendBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
-          const errEl = document.createElement('div');
-          errEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;padding:0 2px;';
-          const syncSendBtn = () => {
-            const empty = !ta.value.trim();
-            sendBtn.disabled = empty;
-            sendBtn.style.opacity = empty ? '0.45' : '1';
-          };
-          syncSendBtn();
-          ta.addEventListener('input', () => {
-            rctThreadDrafts.set(cur.id, ta.value);
-            ta.style.height = 'auto';
-            ta.style.height = Math.min(96, ta.scrollHeight) + 'px';
-            errEl.style.display = 'none';
-            syncSendBtn();
-          });
-          const doSend = async () => {
-            const msg = ta.value.trim();
-            if (!msg || sendBtn.disabled) return;
-            sendBtn.disabled = true;
-            sendBtn.style.opacity = '0.5';
-            errEl.style.display = 'none';
-            const res = await requestRemoteThreadSendViaBridge(cur.id, msg);
-            if (res && res.ok) {
-              ta.value = '';
-              ta.style.height = 'auto';
-              rctThreadDrafts.delete(cur.id);
-              if (activeProjectId) recordThread(activeProjectId, cur.id, detState?.data?.title || cur.title || '스레드', 'RUN_STATE_RUNNING');
-              setTimeout(() => rctEnsureThreadDetailLoaded(cur.id, true), 650);
-            } else {
-              errEl.textContent = res?.error || '메시지를 전송하지 못했습니다.';
-              errEl.style.display = 'block';
-            }
-            syncSendBtn();
-          };
-          ta.addEventListener('keydown', ev => {
-            if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
-              ev.preventDefault();
-              void doSend();
-            }
-          });
-          sendBtn.addEventListener('click', () => { void doSend(); });
-          compRow.append(ta, sendBtn);
-          composer.append(compRow, errEl);
-
-          wrap.append(subHdr, scroller, composer);
+          wrap.append(subHdr, scroller);
           bodyEl.appendChild(wrap);
           setTimeout(() => { try { scroller.scrollTop = scroller.scrollHeight; } catch {} }, 20);
         }
       } else {
+        syncComposerSlot(false, '');
         bodyEl.dataset.agDetailSig = '';
         threadFrameEl = null; threadFrameConvId = '';
         while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);

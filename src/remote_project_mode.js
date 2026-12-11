@@ -71,6 +71,8 @@
     const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v1';
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
+    const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
+    const HIDDEN_CTS_KEY = 'ag_ct_hidden_v1';
     const EXACT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const SUBAGENT_CARD_STATUS_RE = /(?:시작됨|완료됨|실행 중|작업 중|Started|Completed|Running|Parent Agent)/i;
     const IGNORE_THREAD_LABEL_RE = /(?:타이머|\btimer\b|개\s*스레드\s*실행|subagents?\s*running|스레드\s*결과\s*대기|Waiting\s+for\s+subagent)/i;
@@ -80,17 +82,29 @@
     let domProjects = {}; // id -> { id, title, timeText, archived, order }
     let knownCts = {}; // id -> { id, title, seenAt }
     let ctxByProject = {}; // id -> shared context string
+    let archOverrides = {}; // id -> boolean
+    let hiddenCts = {}; // id -> true
     let threadsByProject = {};
     const domThreadEls = {}; // threadId -> live DOM element
     let activeProjectId = '';
     let activePaneTab = 'threads'; // 'threads' | 'context'
     let selectedThreadId = '';
+    let openActionProjId = '';
     let paneCollapsed = false;
     let dropdownOpen = false;
     let archivedExpanded = false;
     let lastGroupSig = '';
     let isGroupPointerActive = false;
     let pointerUnlockTimer = null;
+
+    try {
+      const rawArch = localStorage.getItem(ARCH_OVERRIDE_KEY);
+      if (rawArch) { const p = JSON.parse(rawArch); if (p && typeof p === 'object') archOverrides = p; }
+    } catch {}
+    try {
+      const rawHid = localStorage.getItem(HIDDEN_CTS_KEY);
+      if (rawHid) { const p = JSON.parse(rawHid); if (p && typeof p === 'object') hiddenCts = p; }
+    } catch {}
 
     try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
     try {
@@ -434,6 +448,10 @@
       return isEn
         ? {
             ct: 'Control Tower', archived: 'Archived', emptyAll: 'No Control Towers yet', emptyActive: 'No active Control Towers',
+            addNew: '+ New', archive: 'Archive', restore: 'Restore', del: 'Delete',
+            confirmDel: name => `Remove "${name}" from Control Tower list?\n(You can also delete the conversation from its native menu.)`,
+            modalTitle: 'New Control Tower', nameLbl: 'Control Tower Name', namePh: 'e.g. Antigravity',
+            cancel: 'Cancel', create: 'Create',
             threads: 'Threads', context: 'Context', open: 'Open', noThreads: 'No threads yet',
             ctxLabel: 'Shared Context', ctxPlaceholder: 'Enter shared project background, rules, or paths for this Control Tower and its threads...',
             save: 'Save', saveApply: 'Save & Apply to Control Tower',
@@ -441,11 +459,111 @@
           }
         : {
             ct: '컨트롤 타워', archived: '보관됨', emptyAll: '생성된 컨트롤 타워가 없습니다', emptyActive: '활성 컨트롤 타워가 없습니다',
+            addNew: '+ 새로 만들기', archive: '보관', restore: '복원', del: '삭제',
+            confirmDel: name => `"${name}" 컨트롤 타워를 목록에서 제거할까요?\n(대화 자체 삭제는 기본 사이드바 메뉴에서도 가능합니다.)`,
+            modalTitle: '새 컨트롤 타워 만들기', nameLbl: '컨트롤 타워 이름', namePh: '예: 안티그래비티',
+            cancel: '취소', create: '생성',
             threads: '스레드', context: '컨텍스트', open: '열기', noThreads: '생성된 스레드 없음',
             ctxLabel: '공유 컨텍스트', ctxPlaceholder: '컨트롤 타워와 하위 스레드가 공유할 프로젝트 배경, 규칙, 경로 등을 입력하세요...',
             save: '저장', saveApply: '저장 및 컨트롤 타워에 적용',
             saved: '로컬에 저장되었습니다.', applied: '저장 후 컨트롤 타워에 적용했습니다.', applyFailed: '로컬에 저장되었으나 채팅 입력창을 찾지 못했습니다.',
           };
+    }
+
+    function defaultControlTowerInstructions(title, isEn) {
+      if (isEn) {
+        return [
+          `You are the "${title || 'Control Tower'}" Control Tower (orchestrator) session.`,
+          '',
+          'From now on, when the user requests work in this conversation, follow these rules and priorities:',
+          '1. Do not write long implementations or bulk-edit files directly; delegate work to child threads.',
+          '2. [Priority 1 — Non-overlapping work] For the same files/repo/build target, or follow-ups/fixes/extensions to an existing thread\'s work, do NOT spawn a new thread — always send instructions via `send_message` to that existing thread\'s `conversationId`.',
+          '3. [Priority 2 — Reuse idle threads first] Even for independent/parallelizable work, check `manage_subagents(Action="list")` first; if an idle thread exists, reuse it via `send_message` instead of spawning a new one.',
+          '4. [Priority 3 — Minimal new threads] Only when no idle thread exists and all existing threads are busy, spawn the minimum needed new threads (keep active threads within 2–3) via `invoke_subagent(TypeName="self", Role="<task>", Prompt="...")` for truly independent work. Never grow threads unboundedly.',
+          '5. Always include this Control Tower\'s shared instructions and shared context when delegating to child threads.',
+          '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
+          '7. [Thread health monitoring, active supervision & interim updates] Instruct child threads to send brief 1–2 line progress updates at key milestones, and proactively check `manage_subagents(Action="list")` via `schedule` timer to supervise and recover any stalled/errored threads.',
+          '8. [Communicate clearly for humans — Karpathy Principles] Surface assumptions first, keep solutions simple, make surgical changes only, and explain in plain language with verifiable proof.',
+          '9. When a child thread finishes and reports back, always summarize the key results concisely including **Before vs After**.',
+        ].join('\n');
+      }
+      return [
+        `당신은 "${title || '컨트롤 타워'}" 컨트롤 타워(오케스트레이터) 세션입니다.`,
+        '',
+        '앞으로 이 대화에서 사용자가 작업을 요청하면 다음 규칙과 우선순위로 동작하세요:',
+        '1. 직접 코드를 길게 구현하거나 파일을 대량 편집하지 말고, 자식 스레드에 작업을 위임하세요.',
+        '2. [우선순위 1 — 중첩 금지 작업] 같은 파일·저장소·빌드 대상이거나 기존 스레드 작업의 연장·수정·추가 지시는 새 스레드를 만들지 말고 반드시 해당 기존 스레드의 `conversationId`로 `send_message`를 보내 작업을 추가하세요.',
+        '3. [우선순위 2 — 노는 스레드 우선 재사용] 독립 작업(병렬 가능)이라도 새 스레드를 생성하기 전에 먼저 `manage_subagents(Action="list")` 등으로 대기(노는) 중인 스레드가 있는지 확인하고, 노는 스레드가 있으면 새 스레드를 만들지 말고 그 스레드에 `send_message`로 위임하세요.',
+        '4. [우선순위 3 — 새 스레드 최소 생성] 노는 스레드가 없고 모든 기존 스레드가 작업 중일 때, 중첩 처리해도 되는 독립 작업(서로 다른 파일·저장소, 독립 조사 등)에 한해서만 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 최소한(동시 활성 스레드 2~3개 이내)으로 새 스레드를 생성하세요. 스레드를 무제한으로 계속 늘리지 마세요.',
+        '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
+        '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요.',
+        '7. [스레드 능동 감시 · 중간 진행 안내 및 오류 복구] 여러 단계 작업 시 자식 스레드가 주요 단계마다 1~2줄 중간 보고를 보내도록 지시하고, `schedule` 타이머로 `manage_subagents(Action="list")`를 점검하며 비정상 중단 시 즉시 복구하세요.',
+        '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙] ① 가정 먼저 밝히기 ② 단순함 우선 ③ 핵심만 외과적으로 변경 ④ 쉬운 말과 검증 근거 제시.',
+        '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후**를 항상 간결하게 정리해 사용자에게 보고하세요.',
+      ].join('\n');
+    }
+
+    function buildNewControlTowerPrompt(title, context, isEn) {
+      const base = defaultControlTowerInstructions(title, isEn);
+      const ctxHdr = isEn ? '[Shared Context]' : '[공유 컨텍스트]';
+      const ctxBlock = context && context.trim() ? `\n\n${ctxHdr}\n${context.trim()}` : '';
+      const footer = isEn
+        ? '\n\nThis Control Tower has just been created. Briefly confirm in one line that you are ready, and wait for the user\'s first instruction.'
+        : '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
+      return base + ctxBlock + footer;
+    }
+
+    function openCreateControlTowerModal() {
+      if (document.getElementById('ag-rct-create-modal') || !document.body) return;
+      const lbl = getCtLabels();
+      const bg = document.createElement('div');
+      bg.id = 'ag-rct-create-modal';
+      bg.className = 'ag-rct-modal-bg';
+      bg.setAttribute('data-ag-ko-skip', '1');
+      const box = document.createElement('div'); box.className = 'ag-rct-modal';
+      const ttl = document.createElement('div'); ttl.className = 'ag-rct-modal-title'; ttl.textContent = lbl.modalTitle;
+      const nLbl = document.createElement('div'); nLbl.className = 'ag-rct-ctx-lbl'; nLbl.textContent = lbl.nameLbl;
+      const nInp = document.createElement('input'); nInp.type = 'text'; nInp.className = 'ag-rct-input'; nInp.placeholder = lbl.namePh;
+      const cLbl = document.createElement('div'); cLbl.className = 'ag-rct-ctx-lbl'; cLbl.textContent = lbl.ctxLabel;
+      const cTa = document.createElement('textarea'); cTa.className = 'ag-rct-ctx-ta'; cTa.style.minHeight = '110px'; cTa.placeholder = lbl.ctxPlaceholder;
+      const acts = document.createElement('div'); acts.className = 'ag-rct-ctx-acts';
+      const cancelB = document.createElement('button'); cancelB.type = 'button'; cancelB.className = 'ag-rct-open-btn sec'; cancelB.textContent = lbl.cancel;
+      const createB = document.createElement('button'); createB.type = 'button'; createB.className = 'ag-rct-open-btn primary'; createB.textContent = lbl.create;
+      const closeModal = () => bg.remove();
+      bg.addEventListener('click', ev => { if (ev.target === bg) closeModal(); });
+      cancelB.addEventListener('click', closeModal);
+      createB.addEventListener('click', () => {
+        const name = (nInp.value || '').trim() || lbl.ct;
+        const ctx = (cTa.value || '').trim();
+        closeModal();
+        const newChatBtn = deepQueryAll('button, a, [role="button"]').find(el => {
+          if (el.closest('#ag-rct-group, #ag-rct-pane')) return false;
+          const t = (el.textContent || el.getAttribute('aria-label') || '').trim();
+          return /^(?:\+?\s*)?(?:새 대화|New conversation|New chat)$/i.test(t);
+        });
+        if (newChatBtn) { try { newChatBtn.click(); } catch {} }
+        else { try { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); } catch {} }
+        const prompt = buildNewControlTowerPrompt(name, ctx, detectAppLang() === 'en');
+        setTimeout(() => {
+          sendMessageToCurrentChat(prompt);
+          let tries = 0;
+          const watch = setInterval(() => {
+            tries++;
+            const cid = getCurrentConvId();
+            if (cid) {
+              rememberKnownCt(cid, name);
+              if (ctx) saveContextFor(cid, ctx);
+              styleSidebar(true);
+              clearInterval(watch);
+            } else if (tries >= 25) clearInterval(watch);
+          }, 400);
+        }, 350);
+      });
+      acts.append(cancelB, createB);
+      box.append(ttl, nLbl, nInp, cLbl, cTa, acts);
+      bg.appendChild(box);
+      document.body.appendChild(bg);
+      setTimeout(() => { try { nInp.focus(); } catch {} }, 40);
     }
 
     function getCurrentConvId() {
@@ -848,6 +966,21 @@
         .ag-rct-time { margin-left: auto !important; flex-shrink: 0 !important; font-size: 11px !important; font-weight: 400 !important; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; font-variant-numeric: tabular-nums !important; color: rgba(255, 255, 255, 0.45) !important; white-space: nowrap !important; }
         .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
         .ag-rct-arch-toggle { display: flex !important; align-items: center !important; justify-content: space-between !important; width: 100% !important; padding: 5px 8px !important; margin-top: 2px !important; border-radius: 6px !important; border: 1px dashed rgba(148, 163, 184, 0.22) !important; background: transparent !important; color: #94a3b8 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; box-sizing: border-box !important; }
+        .ag-rct-add-btn { display: inline-flex !important; align-items: center !important; height: 22px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; white-space: nowrap !important; flex-shrink: 0 !important; }
+        .ag-rct-item-wrap { display: flex !important; flex-direction: column !important; gap: 3px !important; width: 100% !important; }
+        .ag-rct-item-row { display: flex !important; align-items: center !important; gap: 4px !important; width: 100% !important; padding: 0 6px 0 0 !important; border-radius: 8px !important; border: 1px solid rgba(129, 140, 248, 0.22) !important; border-left: 3px solid #6366f1 !important; background: linear-gradient(90deg, rgba(99, 102, 241, 0.14), rgba(99, 102, 241, 0.03)) !important; color: #e2e8f0 !important; box-sizing: border-box !important; overflow: hidden !important; }
+        .ag-rct-item-row.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
+        .ag-rct-item-row.archived { opacity: 0.76 !important; border-left-color: #64748b !important; background: rgba(148, 163, 184, 0.08) !important; }
+        .ag-rct-item-row .ag-rct-item-main { display: flex !important; align-items: center !important; gap: 8px !important; flex: 1 1 auto !important; min-width: 0 !important; padding: 8px 6px 8px 10px !important; border: none !important; background: transparent !important; color: inherit !important; font: inherit !important; font-size: 12.5px !important; text-align: left !important; cursor: pointer !important; }
+        .ag-rct-more { display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 22px !important; height: 22px !important; border-radius: 5px !important; border: none !important; background: transparent !important; color: #94a3b8 !important; font-size: 13px !important; cursor: pointer !important; flex-shrink: 0 !important; }
+        .ag-rct-more:hover { background: rgba(148, 163, 184, 0.2) !important; color: #f8fafc !important; }
+        .ag-rct-actions { display: flex !important; align-items: center !important; gap: 6px !important; padding: 2px 4px 4px 10px !important; }
+        .ag-rct-act-btn { flex: 1 1 auto !important; height: 24px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.26) !important; background: rgba(30, 41, 59, 0.78) !important; color: #cbd5e1 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; }
+        .ag-rct-act-btn.danger { border-color: rgba(248, 113, 113, 0.35) !important; color: #fca5a5 !important; }
+        .ag-rct-modal-bg { position: fixed !important; inset: 0 !important; z-index: 2147483080 !important; background: rgba(5, 8, 15, 0.72) !important; display: flex !important; align-items: center !important; justify-content: center !important; }
+        .ag-rct-modal { width: min(440px, 92vw) !important; padding: 18px !important; border-radius: 14px !important; background: #111622 !important; border: 1px solid rgba(129, 140, 248, 0.35) !important; display: flex !important; flex-direction: column !important; gap: 10px !important; color: #f1f5f9 !important; box-sizing: border-box !important; }
+        .ag-rct-modal-title { font-size: 15px !important; font-weight: 700 !important; color: #e0e7ff !important; }
+        .ag-rct-input { width: 100% !important; padding: 8px 10px !important; border-radius: 8px !important; border: 1px solid rgba(148, 163, 184, 0.22) !important; background: #141926 !important; color: #f1f5f9 !important; font-size: 12.5px !important; box-sizing: border-box !important; }
         .ag-rct-hidden { display: none !important; }
         .ag-ct-hidden-sysmsg { display: none !important; }
 
@@ -1418,7 +1551,10 @@
         const dt = document.createElement('span'); dt.className = 'ag-rct-dot';
         const tt = document.createElement('span'); tt.textContent = getCtLabels().ct;
         tw.append(dt, tt);
-        hdr.appendChild(tw);
+        const addBtn = document.createElement('button'); addBtn.type = 'button'; addBtn.className = 'ag-rct-add-btn';
+        addBtn.textContent = getCtLabels().addNew;
+        addBtn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); unlockGroupPointer(); openCreateControlTowerModal(); });
+        hdr.append(tw, addBtn);
         const ls = document.createElement('div'); ls.className = 'ag-rct-list'; ls.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
         group.append(hdr, ls);
       }
@@ -1426,10 +1562,13 @@
       setRctDiag(`mounted:${Object.keys(domProjects).length}`);
 
       const lbl = getCtLabels();
-      const items = Object.values(domProjects).sort((a, b) => a.order - b.order);
+      const items = Object.values(domProjects)
+        .filter(p => !hiddenCts[p.id])
+        .map(p => ({ ...p, archived: typeof archOverrides[p.id] === 'boolean' ? archOverrides[p.id] : Boolean(p.archived) }))
+        .sort((a, b) => a.order - b.order);
       const activeItems = items.filter(p => !p.archived);
       const archivedItems = items.filter(p => p.archived);
-      const sig = `${archivedExpanded ? '1' : '0'}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}`).join('|');
       const ls = group.querySelector('.ag-rct-list');
       const needRebuild = recreated || forceRebuild || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
 
@@ -1438,10 +1577,13 @@
         if (ls) {
           while (ls.firstChild) ls.removeChild(ls.firstChild);
           const makeBtn = proj => {
+            const wrap = document.createElement('div'); wrap.className = 'ag-rct-item-wrap';
+            const row = document.createElement('div');
+            row.className = 'ag-rct-item-row ag-rct-item' + (proj.id === activeProjectId ? ' active' : '') + (proj.archived ? ' archived' : '');
+            row.setAttribute('data-proj-id', proj.id);
             const btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'ag-rct-item' + (proj.id === activeProjectId ? ' active' : '') + (proj.archived ? ' archived' : '');
-            btn.setAttribute('data-proj-id', proj.id);
+            btn.className = 'ag-rct-item-main';
             const d = document.createElement('span'); d.className = 'ag-rct-dot';
             const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title;
             btn.append(d, n);
@@ -1454,7 +1596,46 @@
               unlockGroupPointer();
               openRemoteConv(proj.id);
             });
-            return btn;
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button'; moreBtn.className = 'ag-rct-more'; moreBtn.textContent = '⋯';
+            moreBtn.addEventListener('click', ev => {
+              ev.preventDefault(); ev.stopPropagation();
+              unlockGroupPointer();
+              openActionProjId = openActionProjId === proj.id ? '' : proj.id;
+              lastGroupSig = '';
+              styleSidebar(true);
+            });
+            row.append(btn, moreBtn);
+            wrap.appendChild(row);
+            if (openActionProjId === proj.id) {
+              const acts = document.createElement('div'); acts.className = 'ag-rct-actions';
+              const archB = document.createElement('button'); archB.type = 'button'; archB.className = 'ag-rct-act-btn';
+              archB.textContent = proj.archived ? lbl.restore : lbl.archive;
+              archB.addEventListener('click', ev => {
+                ev.preventDefault(); ev.stopPropagation();
+                archOverrides[proj.id] = !proj.archived;
+                try { localStorage.setItem(ARCH_OVERRIDE_KEY, JSON.stringify(archOverrides)); } catch {}
+                openActionProjId = '';
+                lastGroupSig = '';
+                styleSidebar(true);
+              });
+              const delB = document.createElement('button'); delB.type = 'button'; delB.className = 'ag-rct-act-btn danger';
+              delB.textContent = lbl.del;
+              delB.addEventListener('click', ev => {
+                ev.preventDefault(); ev.stopPropagation();
+                if (!window.confirm(lbl.confirmDel(proj.title || lbl.ct))) return;
+                hiddenCts[proj.id] = true;
+                try { localStorage.setItem(HIDDEN_CTS_KEY, JSON.stringify(hiddenCts)); } catch {}
+                delete knownCts[proj.id];
+                try { localStorage.setItem(KNOWN_CTS_KEY, JSON.stringify(knownCts)); } catch {}
+                openActionProjId = '';
+                lastGroupSig = '';
+                styleSidebar(true);
+              });
+              acts.append(archB, delB);
+              wrap.appendChild(acts);
+            }
+            return wrap;
           };
           if (!items.length) {
             const empty = document.createElement('div');

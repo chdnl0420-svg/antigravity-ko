@@ -1580,6 +1580,14 @@
     let lastSidebarGroupSig = '';
     let archivedExpanded = false;
     let openActionProjId = '';
+    let isGroupPointerActive = false;
+    let pointerUnlockTimer = null;
+
+    function lockGroupPointer() {
+      isGroupPointerActive = true;
+      if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
+      pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 220);
+    }
 
     function getCtLabels() {
       const isEn = detectAppLang() === 'en';
@@ -1644,6 +1652,7 @@
       wrap.className = 'ag-ct-item-wrap';
       const row = document.createElement('div');
       row.className = 'ag-ct-item' + (proj.id === activeProjectId ? ' active' : '') + (proj.archived ? ' archived' : '');
+      row.setAttribute('data-proj-id', proj.id);
       row.title = proj.title || lbl.ct;
 
       const mainBtn = document.createElement('button');
@@ -1716,6 +1725,11 @@
         group = document.createElement('div');
         group.id = 'ag-ko-ct-group';
         group.setAttribute('data-ag-ko-skip', '1');
+        group.addEventListener('pointerdown', lockGroupPointer, true);
+        group.addEventListener('pointerup', () => {
+          if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
+          pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 160);
+        }, true);
 
         const hdr = document.createElement('div');
         hdr.className = 'ag-ct-group-hdr';
@@ -1764,9 +1778,15 @@
       );
       const activeItems = items.filter(p => !p?.archived);
       const archivedItems = items.filter(p => Boolean(p?.archived));
-      const sig = `${activeProjectId}|${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
       const list = group.querySelector('.ag-ct-list');
-      if (!recreated && sig === lastSidebarGroupSig && list && list.childElementCount > 0) return;
+      if (!recreated && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
+        const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');
+        for (let i = 0; i < cardEls.length; i++) {
+          cardEls[i].classList.toggle('active', cardEls[i].getAttribute('data-proj-id') === activeProjectId);
+        }
+        return;
+      }
       lastSidebarGroupSig = sig;
       if (!list) return;
       while (list.firstChild) list.removeChild(list.firstChild);
@@ -1856,7 +1876,7 @@
       const reqProjId = activeProjectId;
       if (!reqProjId || !projectsMap[reqProjId]) return;
       try {
-        const res = await ipc.invoke('ag-ko-proj-list-threads', { projectConvId: reqProjId });
+        const res = await ipc.invoke('ag-ko-proj-list-threads', { projectConvId: reqProjId, lang: detectAppLang() });
         if (reqProjId !== activeProjectId) return;
         const nextList = Array.isArray(res?.threads) ? res.threads : [];
         for (const t of nextList) {

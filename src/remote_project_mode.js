@@ -79,7 +79,15 @@
     let probingForeign = false;
     let lastProbedKey = '';
     let lastReverseProbedKey = '';
+    let isGroupPointerActive = false;
+    let pointerUnlockTimer = null;
     const PANE_W = 400;
+
+    function lockGroupPointer() {
+      isGroupPointerActive = true;
+      if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
+      pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 220);
+    }
 
     try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
 
@@ -158,6 +166,12 @@
 
     function openRemoteConv(convId) {
       if (!convId) return;
+      const navigateSpa = () => {
+        try {
+          history.pushState({}, '', `/c/${convId}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } catch {}
+      };
       const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"]`);
       if (row) {
         const wasHidden = row.classList.contains('ag-rct-hidden');
@@ -165,12 +179,12 @@
         const clickable = row.querySelector('a, button, [role="button"]') || row;
         try { clickable.click(); } catch {}
         if (wasHidden) row.classList.add('ag-rct-hidden');
+        setTimeout(() => {
+          if (getCurrentConvId() !== convId) navigateSpa();
+        }, 120);
         return;
       }
-      try {
-        history.pushState({}, '', `/c/${convId}`);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      } catch {}
+      navigateSpa();
     }
 
     function detectAppLang() {
@@ -1027,6 +1041,11 @@
           group = document.createElement('div');
           group.id = 'ag-rct-group';
           group.setAttribute('data-ag-ko-skip', '1');
+          group.addEventListener('pointerdown', lockGroupPointer, true);
+          group.addEventListener('pointerup', () => {
+            if (pointerUnlockTimer) clearTimeout(pointerUnlockTimer);
+            pointerUnlockTimer = setTimeout(() => { isGroupPointerActive = false; }, 160);
+          }, true);
           const hdr = document.createElement('div'); hdr.className = 'ag-rct-hdr';
           const tw = document.createElement('span'); tw.className = 'ag-rct-title';
           const dt = document.createElement('span'); dt.className = 'ag-rct-dot';
@@ -1072,6 +1091,7 @@
           wrap.className = 'ag-rct-item-wrap';
           const row = document.createElement('div');
           row.className = 'ag-rct-item' + (proj.id === activeProjectId ? ' active' : '') + (proj.archived ? ' archived' : '');
+          row.setAttribute('data-proj-id', proj.id);
           const mainBtn = document.createElement('button');
           mainBtn.type = 'button';
           mainBtn.className = 'ag-rct-item-main';
@@ -1145,9 +1165,10 @@
         const items = Object.values(projectsMap || {}).sort((a, b) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
         const activeItems = items.filter(p => !p?.archived);
         const archivedItems = items.filter(p => Boolean(p?.archived));
-        const sig = `${activeProjectId}|${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
+        const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
         const ls = group.querySelector('.ag-rct-list');
-        if (recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0)) {
+        const needRebuild = recreated || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
+        if (needRebuild && (!isGroupPointerActive || recreated)) {
           lastGroupSig = sig;
           if (ls) {
             while (ls.firstChild) ls.removeChild(ls.firstChild);
@@ -1183,6 +1204,11 @@
               }
             }
           }
+        } else if (ls) {
+          const cardEls = ls.querySelectorAll('.ag-rct-item[data-proj-id]');
+          for (let i = 0; i < cardEls.length; i++) {
+            cardEls[i].classList.toggle('active', cardEls[i].getAttribute('data-proj-id') === activeProjectId);
+          }
         }
       }
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
@@ -1201,7 +1227,7 @@
       if (!tid) { transcriptMsgs = []; transcriptSteps = []; transcriptFocus = ''; return; }
       const curTh = threadsList.find(t => t.id === tid);
       const rs = curTh?.runState ? `&runState=${encodeURIComponent(curTh.runState)}` : '';
-      const res = await apiCall(`/api/projects/transcript?conversationId=${encodeURIComponent(tid)}${rs}`, 'GET');
+      const res = await apiCall(`/api/projects/transcript?conversationId=${encodeURIComponent(tid)}${rs}&lang=${encodeURIComponent(detectAppLang())}`, 'GET');
       if (tid !== selectedThreadId) return;
       transcriptMsgs = Array.isArray(res?.messages) ? res.messages : [];
       transcriptSteps = Array.isArray(res?.steps) ? res.steps : [];
@@ -1212,7 +1238,7 @@
     async function refreshThreads() {
       const pid = activeProjectId;
       if (!pid || !projectsMap[pid]) return;
-      const res = await apiCall(`/api/projects/threads?projectConvId=${encodeURIComponent(pid)}`, 'GET');
+      const res = await apiCall(`/api/projects/threads?projectConvId=${encodeURIComponent(pid)}&lang=${encodeURIComponent(detectAppLang())}`, 'GET');
       if (pid !== activeProjectId) return;
       const next = Array.isArray(res?.threads) ? res.threads : [];
       for (const t of next) { if (t?.id) childIdsSet.add(t.id); }

@@ -507,6 +507,7 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
   }
 
   // 4) Refresh live runState & title via GetConversation for each thread (in parallel)
+  const reqLang = normalizeAppLang(payload?.lang || proj?.lang || 'ko');
   const items = [...threadMap.values()];
   await Promise.all(items.map(async item => {
     try {
@@ -520,7 +521,7 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
         if (c.state?.updateTime) item.updateTime = c.state.updateTime;
       }
     } catch {}
-    const stInfo = readThreadStepsFromTranscript(item.id, item.runState);
+    const stInfo = await localizeStepsInfo(readThreadStepsFromTranscript(item.id, item.runState), reqLang);
     item.steps = stInfo.steps;
     item.focus = stInfo.focus;
   }));
@@ -835,6 +836,86 @@ function readThreadStepsFromTranscript(convId, runState) {
     }
   } catch {}
   return out;
+}
+
+const STEP_KO_CACHE = new Map();
+function needsKoTranslation(text) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 220) return false;
+  if (/[가-힣]/.test(s)) return false;
+  return /[A-Za-z]{2,}/.test(s);
+}
+
+function httpsGetJson(url, headers, timeoutMs = 2500) {
+  return new Promise(resolve => {
+    const req = https.get(url, { headers, timeout: timeoutMs }, res => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return resolve(null);
+      }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); } catch { resolve(null); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+
+async function translateSingleTextToKo(text, timeoutMs = 2500) {
+  const key = String(text || '').trim();
+  if (!key) return key;
+  if (STEP_KO_CACHE.has(key)) return STEP_KO_CACHE.get(key);
+
+  const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=${encodeURIComponent(key)}`;
+  const gJson = await httpsGetJson(gUrl, { 'User-Agent': 'Mozilla/5.0' }, timeoutMs);
+  if (Array.isArray(gJson?.[0])) {
+    const translated = gJson[0].map(seg => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('').trim();
+    if (translated && /[가-힣]/.test(translated)) {
+      if (STEP_KO_CACHE.size > 600) STEP_KO_CACHE.clear();
+      STEP_KO_CACHE.set(key, translated);
+      return translated;
+    }
+  }
+
+  const mUrl = `https://api.mymemory.translated.net/get?langpair=en|ko&q=${encodeURIComponent(key)}`;
+  const mJson = await httpsGetJson(mUrl, { 'User-Agent': 'AntigravityRemote/1.0' }, timeoutMs);
+  const mTxt = String(mJson?.responseData?.translatedText || '').trim();
+  if (mTxt && /[가-힣]/.test(mTxt) && !/MYMEMORY WARNING/i.test(mTxt)) {
+    if (STEP_KO_CACHE.size > 600) STEP_KO_CACHE.clear();
+    STEP_KO_CACHE.set(key, mTxt);
+    return mTxt;
+  }
+  return key;
+}
+
+async function localizeStepsInfo(stInfo, lang) {
+  if (!stInfo || String(lang || 'ko').toLowerCase().startsWith('en')) return stInfo;
+  const steps = Array.isArray(stInfo.steps) ? stInfo.steps : [];
+  const focus = String(stInfo.focus || '').trim();
+  const toTranslate = new Set();
+  for (const s of steps) {
+    if (s && needsKoTranslation(s.title)) toTranslate.add(s.title.trim());
+  }
+  if (needsKoTranslation(focus)) toTranslate.add(focus);
+  if (!toTranslate.size) return stInfo;
+
+  const uncached = [...toTranslate].filter(t => !STEP_KO_CACHE.has(t));
+  if (uncached.length > 0) {
+    await Promise.all(uncached.slice(0, 8).map(t => translateSingleTextToKo(t, 2500)));
+  }
+
+  return {
+    steps: steps.map(s => {
+      const orig = String(s?.title || '').trim();
+      const ko = STEP_KO_CACHE.get(orig) || orig;
+      return { ...s, title: ko };
+    }),
+    focus: focus ? (STEP_KO_CACHE.get(focus) || focus) : '',
+  };
 }
 
 function readConvTokenUsage(convId, cutoffMs) {

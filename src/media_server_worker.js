@@ -450,6 +450,7 @@ async function handleProjectsApi(req, res, reqUrl) {
     for (const mt of (proj?.manualThreads || [])) {
       if (mt?.id && !threadMap.has(mt.id)) threadMap.set(mt.id, { id: mt.id, title: mt.title || '스레드', runState: 'RUN_STATE_IDLE', updateTime: mt.createdAt || '', source: 'manual' });
     }
+    const reqLang = String(reqUrl.searchParams.get('lang') || 'ko').trim().toLowerCase();
     const items = [...threadMap.values()];
     await Promise.all(items.map(async item => {
       try {
@@ -461,7 +462,7 @@ async function handleProjectsApi(req, res, reqUrl) {
           if (c.state?.updateTime) item.updateTime = c.state.updateTime;
         }
       } catch {}
-      const stInfo = readThreadStepsFromTranscript(item.id);
+      const stInfo = await localizeStepsInfo(readThreadStepsFromTranscript(item.id, item.runState), reqLang);
       item.steps = stInfo.steps;
       item.focus = stInfo.focus;
     }));
@@ -501,7 +502,9 @@ async function handleProjectsApi(req, res, reqUrl) {
   }
   if (p === '/api/projects/transcript' && req.method === 'GET') {
     const convId = String(reqUrl.searchParams.get('conversationId') || '').trim();
-    const stInfo = readThreadStepsFromTranscript(convId);
+    const runState = String(reqUrl.searchParams.get('runState') || '').trim();
+    const reqLang = String(reqUrl.searchParams.get('lang') || 'ko').trim().toLowerCase();
+    const stInfo = await localizeStepsInfo(readThreadStepsFromTranscript(convId, runState), reqLang);
     return sendJson(res, 200, { messages: readTranscriptMessages(convId, 30), steps: stInfo.steps, focus: stInfo.focus });
   }
   if (p === '/api/projects/usage' && req.method === 'GET') {
@@ -576,18 +579,79 @@ async function handleProjectsApi(req, res, reqUrl) {
   return sendJson(res, 404, { ok: false, error: 'Not found' });
 }
 
-function readThreadStepsFromTranscript(convId) {
+function unwrapJsonString(val) {
+  if (typeof val !== 'string') return '';
+  let s = val.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      const parsed = JSON.parse(s);
+      if (typeof parsed === 'string') s = parsed.trim();
+    } catch {}
+  }
+  return s;
+}
+
+function cleanStepTitle(raw) {
+  return String(raw || '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+}
+
+function parseMarkdownChecklist(text) {
+  const res = [];
+  if (!text) return res;
+  const lines = String(text).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*[-*]\s+\[([ xX\/\-!])\]\s+(.+)$/.exec(lines[i]);
+    if (!m) continue;
+    const mark = m[1].toLowerCase();
+    const title = cleanStepTitle(m[2]);
+    if (!title) continue;
+    const status = mark === 'x' ? 'done' : (mark === '/' ? 'in_progress' : (mark === '!' ? 'failed' : (mark === '-' ? 'skipped' : 'pending')));
+    res.push({ title, status });
+  }
+  return res;
+}
+
+function parseNumberedDirectiveSteps(rawContent) {
+  let body = String(rawContent || '');
+  const cm = /content=([\s\S]*?)(?:<\/SYSTEM_MESSAGE>|$)/.exec(body);
+  if (cm) body = cm[1];
+  const lines = body.split(/\r?\n/);
+  const items = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = /^(?:\s{0,2}(?:###\s*)?(\d+)\.\s+)(.+)$/.exec(line);
+    if (!m) continue;
+    let title = cleanStepTitle(m[2]);
+    if (title.length > 68 && title.includes(':')) {
+      const head = title.split(':')[0].trim();
+      if (head.length >= 6) title = head;
+    }
+    if (title) items.push(title);
+    if (items.length >= 12) break;
+  }
+  return items;
+}
+
+function readThreadStepsFromTranscript(convId, runState) {
   const out = { steps: [], focus: '' };
   if (!PROJ_UUID_RE.test(convId)) return out;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
     if (!fs.existsSync(logPath)) return out;
     const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/);
+    const objs = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
-      if (!line || (!line.includes('update_steps') && !line.includes('update_focus'))) continue;
+      if (!line) continue;
       let obj;
       try { obj = JSON.parse(line); } catch { continue; }
+      objs.push(obj);
       const calls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
       for (let j = 0; j < calls.length; j++) {
         const tc = calls[j];
@@ -610,19 +674,168 @@ function readThreadStepsFromTranscript(convId) {
             out.steps = norm;
           }
         } else if (tc.name === 'update_focus' && tc.args && tc.args.focus != null) {
-          let f = tc.args.focus;
-          if (typeof f === 'string') {
-            try {
-              const u = JSON.parse(f);
-              if (typeof u === 'string') f = u;
-            } catch {}
-            out.focus = f.trim();
-          }
+          const f = unwrapJsonString(tc.args.focus);
+          if (f) out.focus = f;
         }
       }
     }
+    if (out.steps.length > 0) return out;
+
+    let lastDirIdx = -1;
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      const t = String(o.type || '');
+      const c = String(o.content || '');
+      if ((t === 'USER_INPUT' || t === 'INITIAL_PROMPT' || t === 'PROMPT') && c.trim()) {
+        lastDirIdx = i;
+      } else if (t === 'SYSTEM_MESSAGE' && (c.includes('priority=MESSAGE_PRIORITY_HIGH') || c.includes('content=')) && !c.includes('finished with result:') && !c.includes('All your subagents')) {
+        lastDirIdx = i;
+      }
+    }
+    if (lastDirIdx < 0) return out;
+
+    let latestChecklist = [];
+    const toolSummaries = [];
+    let toolTurns = 0;
+    let sentFinalReport = false;
+    for (let i = lastDirIdx + 1; i < objs.length; i++) {
+      const o = objs[i];
+      const calls = Array.isArray(o.tool_calls) ? o.tool_calls : [];
+      if (calls.length) toolTurns++;
+      for (let j = 0; j < calls.length; j++) {
+        const tc = calls[j];
+        if (!tc) continue;
+        if (tc.name === 'send_message') {
+          sentFinalReport = true;
+          const msgTxt = unwrapJsonString(tc.args?.Message || '');
+          const cl = parseMarkdownChecklist(msgTxt);
+          if (cl.length) latestChecklist = cl;
+        } else if (tc.args && tc.args.toolSummary) {
+          const sum = cleanStepTitle(unwrapJsonString(tc.args.toolSummary));
+          if (sum && toolSummaries[toolSummaries.length - 1] !== sum) {
+            toolSummaries.push(sum);
+          }
+        }
+      }
+      if (o.type === 'PLANNER_RESPONSE' && typeof o.content === 'string') {
+        const cl = parseMarkdownChecklist(o.content);
+        if (cl.length) latestChecklist = cl;
+      }
+    }
+
+    if (!out.focus && toolSummaries.length) {
+      out.focus = toolSummaries[toolSummaries.length - 1];
+    }
+
+    if (latestChecklist.length > 0) {
+      out.steps = latestChecklist;
+      return out;
+    }
+
+    const isRunning = runState === 'RUN_STATE_RUNNING' || (!sentFinalReport && runState !== 'RUN_STATE_IDLE');
+    const dirSteps = parseNumberedDirectiveSteps(objs[lastDirIdx].content);
+    if (dirSteps.length >= 2 || (dirSteps.length === 1 && isRunning)) {
+      if (!isRunning || sentFinalReport) {
+        out.steps = dirSteps.map(title => ({ title, status: 'done' }));
+      } else {
+        const activeIdx = toolTurns === 0 ? 0 : Math.min(dirSteps.length - 1, Math.floor(toolTurns / 2));
+        out.steps = dirSteps.map((title, idx) => ({
+          title,
+          status: idx < activeIdx ? 'done' : (idx === activeIdx ? 'in_progress' : 'pending'),
+        }));
+      }
+      return out;
+    }
+
+    if (toolSummaries.length > 0) {
+      const recent = toolSummaries.slice(-8);
+      out.steps = recent.map((title, idx) => ({
+        title,
+        status: (!isRunning || sentFinalReport || idx < recent.length - 1) ? 'done' : 'in_progress',
+      }));
+    }
   } catch {}
   return out;
+}
+
+const STEP_KO_CACHE = new Map();
+function needsKoTranslation(text) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 220) return false;
+  if (/[가-힣]/.test(s)) return false;
+  return /[A-Za-z]{2,}/.test(s);
+}
+
+function httpsGetJson(url, headers, timeoutMs = 2500) {
+  return new Promise(resolve => {
+    const req = https.get(url, { headers, timeout: timeoutMs }, res => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return resolve(null);
+      }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); } catch { resolve(null); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+
+async function translateSingleTextToKo(text, timeoutMs = 2500) {
+  const key = String(text || '').trim();
+  if (!key) return key;
+  if (STEP_KO_CACHE.has(key)) return STEP_KO_CACHE.get(key);
+
+  const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=${encodeURIComponent(key)}`;
+  const gJson = await httpsGetJson(gUrl, { 'User-Agent': 'Mozilla/5.0' }, timeoutMs);
+  if (Array.isArray(gJson?.[0])) {
+    const translated = gJson[0].map(seg => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('').trim();
+    if (translated && /[가-힣]/.test(translated)) {
+      if (STEP_KO_CACHE.size > 600) STEP_KO_CACHE.clear();
+      STEP_KO_CACHE.set(key, translated);
+      return translated;
+    }
+  }
+
+  const mUrl = `https://api.mymemory.translated.net/get?langpair=en|ko&q=${encodeURIComponent(key)}`;
+  const mJson = await httpsGetJson(mUrl, { 'User-Agent': 'AntigravityRemote/1.0' }, timeoutMs);
+  const mTxt = String(mJson?.responseData?.translatedText || '').trim();
+  if (mTxt && /[가-힣]/.test(mTxt) && !/MYMEMORY WARNING/i.test(mTxt)) {
+    if (STEP_KO_CACHE.size > 600) STEP_KO_CACHE.clear();
+    STEP_KO_CACHE.set(key, mTxt);
+    return mTxt;
+  }
+  return key;
+}
+
+async function localizeStepsInfo(stInfo, lang) {
+  if (!stInfo || String(lang || 'ko').toLowerCase().startsWith('en')) return stInfo;
+  const steps = Array.isArray(stInfo.steps) ? stInfo.steps : [];
+  const focus = String(stInfo.focus || '').trim();
+  const toTranslate = new Set();
+  for (const s of steps) {
+    if (s && needsKoTranslation(s.title)) toTranslate.add(s.title.trim());
+  }
+  if (needsKoTranslation(focus)) toTranslate.add(focus);
+  if (!toTranslate.size) return stInfo;
+
+  const uncached = [...toTranslate].filter(t => !STEP_KO_CACHE.has(t));
+  if (uncached.length > 0) {
+    await Promise.all(uncached.slice(0, 8).map(t => translateSingleTextToKo(t, 2500)));
+  }
+
+  return {
+    steps: steps.map(s => {
+      const orig = String(s?.title || '').trim();
+      const ko = STEP_KO_CACHE.get(orig) || orig;
+      return { ...s, title: ko };
+    }),
+    focus: focus ? (STEP_KO_CACHE.get(focus) || focus) : '',
+  };
 }
 
 function readConvTokenUsage(convId, cutoffMs) {

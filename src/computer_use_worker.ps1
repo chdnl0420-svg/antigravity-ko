@@ -518,11 +518,18 @@ if (-not $Listener) {
   exit 1
 }
 
+$IsElevated = $false
+try {
+  $wp = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+  $IsElevated = [bool]$wp.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+} catch {}
+
 $StartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $stateObj = @{
   port      = $BoundPort
   token     = $Token
   pid       = $PID
+  elevated  = $IsElevated
   startedAt = $StartedAt
 }
 $tmpState = "$StateFile.$PID.tmp"
@@ -607,6 +614,7 @@ function Handle-Action([string]$action, $p) {
         ok               = $true
         pid              = $PID
         port             = $BoundPort
+        elevated         = $IsElevated
         width            = $sm[0]
         height           = $sm[1]
         mouseX           = $sm[2]
@@ -718,11 +726,22 @@ try {
           service          = 'antigravity-computer-use-worker'
           pid              = $PID
           port             = $BoundPort
+          elevated         = $IsElevated
           width            = $sm[0]
           height           = $sm[1]
           emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
         }
         continue
+      }
+
+      if ($req.path -eq '/shutdown' -and $req.method -eq 'POST') {
+        $hdrTok = $req.headers['x-ag-cu-token']
+        if ($hdrTok -ne $Token) {
+          Write-HttpJson $stream 401 @{ ok = $false; error = 'Unauthorized' }
+          continue
+        }
+        Write-HttpJson $stream 200 @{ ok = $true; shutdown = $true; pid = $PID }
+        break
       }
 
       if ($req.path -eq '/action' -and $req.method -eq 'POST') {

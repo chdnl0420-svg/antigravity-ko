@@ -13,6 +13,7 @@ const WORKER_DST = path.join(RUNTIME_DIR, 'computer_use_worker.ps1');
 const MCP_DST = path.join(RUNTIME_DIR, 'computer_use_mcp.js');
 
 let workerChild = null;
+let startInFlight = false;
 
 function atomicWriteJson(filePath, obj) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -40,7 +41,7 @@ function registerMcpInFile(cfgPath) {
     try {
       parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) || {};
     } catch {
-      return; // 기존 JSON이 손상돼 있으면 건드리지 않음
+      return;
     }
   }
   if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
@@ -67,12 +68,20 @@ function ensureMcpConfigRegistered() {
   }
 }
 
+function readWorkerState() {
+  try {
+    if (!fs.existsSync(STATE_FILE)) return null;
+    const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (st && st.port && st.token) return st;
+  } catch {}
+  return null;
+}
+
 function checkExistingWorkerAlive() {
   return new Promise(resolve => {
     try {
-      if (!fs.existsSync(STATE_FILE)) return resolve(false);
-      const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-      if (!st || !st.port) return resolve(false);
+      const st = readWorkerState();
+      if (!st) return resolve(false);
       const req = http.get({
         hostname: '127.0.0.1',
         port: st.port,
@@ -84,7 +93,7 @@ function checkExistingWorkerAlive() {
         res.on('end', () => {
           try {
             const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            resolve(Boolean(parsed && parsed.ok && parsed.service === 'antigravity-computer-use-worker'));
+            resolve(Boolean(parsed && parsed.ok && parsed.service === 'antigravity-computer-use-worker' && (!st.pid || parsed.pid === st.pid)));
           } catch { resolve(false); }
         });
       });
@@ -96,10 +105,30 @@ function checkExistingWorkerAlive() {
   });
 }
 
-async function startBackgroundWorker() {
-  if (process.platform !== 'win32') return;
-  if (!fs.existsSync(WORKER_DST)) return;
-  if (await checkExistingWorkerAlive()) return;
+function buildRunAsCommand(scriptPath, stateDir) {
+  const escScript = String(scriptPath).replace(/'/g, "''");
+  const escDir = String(stateDir).replace(/'/g, "''");
+  return `Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','${escScript}','-StateDir','${escDir}')`;
+}
+
+function spawnElevatedWorker() {
+  return new Promise(resolve => {
+    try {
+      const psCmd = buildRunAsCommand(WORKER_DST, RUNTIME_DIR);
+      const launcher = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
+        detached: false,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      launcher.on('error', () => resolve(false));
+      launcher.on('exit', code => resolve(code === 0));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function spawnStandardWorker() {
   if (workerChild && !workerChild.killed) return;
   try {
     workerChild = spawn('powershell.exe', [
@@ -117,7 +146,58 @@ async function startBackgroundWorker() {
   }
 }
 
+async function startBackgroundWorker() {
+  if (process.platform !== 'win32') return;
+  if (!fs.existsSync(WORKER_DST)) return;
+  if (startInFlight) return;
+  if (await checkExistingWorkerAlive()) return;
+
+  startInFlight = true;
+  try {
+    try { if (fs.existsSync(STATE_FILE)) fs.unlinkSync(STATE_FILE); } catch {}
+    // 1) 앱 시작 시 관리자 권한(UAC RunAs)으로 무창 백그라운드 기동 시도
+    const elevatedLaunched = await spawnElevatedWorker();
+    if (elevatedLaunched) {
+      // UAC 승인 후 워커가 /health 준비될 때까지 대기 (최대 10초)
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 300));
+        if (await checkExistingWorkerAlive()) return;
+      }
+    }
+    // 2) UAC 취소(아니오) 또는 실패 시 일반 권한 무창 워커로 안전 폴백
+    if (!await checkExistingWorkerAlive()) {
+      spawnStandardWorker();
+    }
+  } finally {
+    startInFlight = false;
+  }
+}
+
+function requestGracefulShutdown() {
+  try {
+    const st = readWorkerState();
+    if (!st) return;
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: st.port,
+      path: '/shutdown',
+      method: 'POST',
+      headers: {
+        'X-AG-CU-Token': st.token,
+        'Content-Length': 0,
+      },
+      timeout: 800,
+    });
+    req.on('error', () => {});
+    req.on('timeout', () => { try { req.destroy(); } catch {} });
+    req.end();
+  } catch {}
+}
+
 function stopBackgroundWorker() {
+  // 관리자 권한 워커는 process.kill() 시 EPERM이 나므로 /shutdown API로 안전 종료
+  requestGracefulShutdown();
   if (workerChild && !workerChild.killed) {
     try { workerChild.kill(); } catch {}
     workerChild = null;
@@ -132,7 +212,15 @@ function init() {
   app.on('before-quit', stopBackgroundWorker);
 }
 
-if (app.isReady()) init();
-else app.whenReady().then(init).catch(() => {});
+if (app && typeof app.isReady === 'function') {
+  if (app.isReady()) init();
+  else app.whenReady().then(init).catch(() => {});
+}
 
-module.exports = { syncRuntimeFiles, ensureMcpConfigRegistered, startBackgroundWorker, stopBackgroundWorker };
+module.exports = {
+  buildRunAsCommand,
+  syncRuntimeFiles,
+  ensureMcpConfigRegistered,
+  startBackgroundWorker,
+  stopBackgroundWorker,
+};

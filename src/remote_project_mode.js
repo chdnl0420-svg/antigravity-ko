@@ -78,32 +78,126 @@
     const HIDDEN_CTS_KEY = 'ag_ct_hidden_v1';
     const RECENT_FOLDERS_KEY = 'ag_ct_recent_folders_v1';
     const KNOWN_WORKSPACES_KEY = 'ag_ct_known_workspaces_v1';
+    const WS_EXCLUDE_RE = /(?:[\\/]\.gemini\b|[\\/]AppData\b|[\\/]node_modules\b|[\\/]\.git\b|[\\/]Temp\b|[\\/]Program Files\b|[\\/]Windows\b|[\\/]\.system_generated\b|\.(?:js|ts|kt|json|png|jpg|jpeg|webp|mp4|log|jsonl|apk|exe|dll|css|html|md|txt|ps1|vbs|xml|gradle|kts)$)/i;
     try { localStorage.removeItem('ag_rct_threads_cache_v1'); } catch {}
     let ipc = null;
     try { ipc = require('electron').ipcRenderer; } catch {}
+    function normalizeWorkspacePath(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '';
+      try { s = decodeURIComponent(s); } catch {}
+      s = s.replace(/^file:\/\/\/?/i, '').replace(/[\\/]+$/, '').trim();
+      if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
+      if (s.length < 3 || s.length > 180 || /[\x00-\x1f<>|*?"]/.test(s)) return '';
+      if (/^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(s)) return '';
+      if (WS_EXCLUDE_RE.test(s)) return '';
+      return s;
+    }
     function loadKnownWorkspaces() {
       try {
         const raw = localStorage.getItem(KNOWN_WORKSPACES_KEY);
         const arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 12) : [];
+        return Array.isArray(arr) ? arr.map(normalizeWorkspacePath).filter(Boolean).slice(0, 12) : [];
       } catch { return []; }
     }
     function rememberKnownWorkspace(ws) {
-      const f = String(ws || '').trim();
-      if (!f || f.length > 180 || /^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(f)) return;
+      const f = normalizeWorkspacePath(ws);
+      if (!f) return;
       const next = [f, ...loadKnownWorkspaces().filter(x => x.toLowerCase() !== f.toLowerCase())].slice(0, 12);
       try { localStorage.setItem(KNOWN_WORKSPACES_KEY, JSON.stringify(next)); } catch {}
     }
     function parseWorkspacesFromPayload(text) {
-      if (!text || text.length < 20 || text.length > 2_000_000) return;
-      if (!/workspace|rootPath|projectPath|ListProjects|workspaceUri/i.test(text)) return;
-      const re = /"(?:workspaceUri|workspacePath|rootPath|projectPath)"\s*:\s*"([^"\\]{2,180})"/gi;
-      let m;
-      let n = 0;
-      while ((m = re.exec(text)) !== null && n < 12) {
-        const val = decodeURIComponent(m[1].replace(/^file:\/\/\/?/i, '')).trim();
-        if (val) { rememberKnownWorkspace(val); n++; }
+      if (!text || text.length < 6 || text.length > 2_000_000) return 0;
+      let count = 0;
+      const seen = new Set();
+      const hit = raw => {
+        const norm = normalizeWorkspacePath(raw);
+        if (!norm) return;
+        const k = norm.toLowerCase();
+        if (seen.has(k)) return;
+        seen.add(k);
+        rememberKnownWorkspace(norm);
+        count++;
+      };
+      if (/workspace|rootPath|projectPath|folderUri|ListProjects/i.test(text)) {
+        const jsonRe = /"(?:workspaceUri|workspacePath|rootPath|projectPath|folderUri)"\s*:\s*"([^"\\]{2,180})"/gi;
+        let m;
+        while ((m = jsonRe.exec(text)) !== null && count < 20) hit(m[1]);
       }
+      const pathRes = [
+        /file:\/\/\/?([A-Za-z](?::|%3A)\/[^\x00-\x1f"<>|*?\r\n]{2,160})/gi,
+        /([A-Za-z]:\\[^\x00-\x1f"<>|*?\r\n]{2,160})/g,
+        /(\/(?:Users|home)\/[^\x00-\x1f"<>|*?\r\n]{2,160})/g,
+      ];
+      for (const re of pathRes) {
+        let pm;
+        while ((pm = re.exec(text)) !== null && count < 20) hit(pm[1]);
+      }
+      return count;
+    }
+    function scanReactAndStorageForWorkspaces() {
+      try {
+        for (let i = 0; i < localStorage.length && i < 40; i++) {
+          const k = localStorage.key(i);
+          if (!k || k === KNOWN_WORKSPACES_KEY || k === RECENT_FOLDERS_KEY) continue;
+          const v = localStorage.getItem(k);
+          if (v && v.length >= 6 && v.length <= 20000) parseWorkspacesFromPayload(v);
+        }
+      } catch {}
+      try {
+        const btns = deepQueryAll('button, [role="button"]');
+        for (let i = 0; i < btns.length; i++) {
+          const b = btns[i];
+          if (b.closest && b.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal')) continue;
+          const tx = String(b.textContent || '').replace(/[▾▼⌄∨]/g, '').trim();
+          const al = String(b.getAttribute?.('aria-label') || '');
+          if (!/project|workspace|folder|프로젝트|폴더|이 컴퓨터|로컬 체크아웃/i.test(tx + ' ' + al)) continue;
+          let cur = b;
+          for (let up = 0; up < 4 && cur; up++, cur = cur.parentElement) {
+            for (const key of Object.keys(cur)) {
+              if (!key.startsWith('__reactProps$') && !key.startsWith('__reactFiber$')) continue;
+              try {
+                const raw = JSON.stringify(cur[key], (rk, rv) => {
+                  if (rk === 'children' || rk === '_owner' || rk === 'stateNode' || rk === 'return' || rk === 'sibling' || rk === 'child' || rk === 'alternate') return undefined;
+                  if (typeof rv === 'function') return undefined;
+                  return rv;
+                });
+                if (raw && raw.length <= 50000) parseWorkspacesFromPayload(raw);
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
+    function trySelectNativeWorkspace(ws) {
+      const target = normalizeWorkspacePath(ws);
+      if (!target) return;
+      const baseName = target.split(/[\\/]/).pop() || target;
+      try {
+        const trigger = deepQueryAll('button, [role="button"]').find(el => {
+          if (el.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal')) return false;
+          const tx = String(el.textContent || '').replace(/[▾▼⌄∨]/g, '').trim();
+          const al = String(el.getAttribute?.('aria-label') || '');
+          return /^(?:프로젝트 없음|No project)$/i.test(tx) || /project|workspace|프로젝트/i.test(al);
+        });
+        if (!trigger) return;
+        trigger.click();
+        setTimeout(() => {
+          try {
+            const opts = deepQueryAll('[role="menuitem"], [role="option"], [data-radix-collection-item], button');
+            for (let i = 0; i < opts.length; i++) {
+              const o = opts[i];
+              if (o === trigger || o.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal')) continue;
+              const ot = String(o.textContent || '').trim();
+              if (ot && (ot.toLowerCase() === baseName.toLowerCase() || ot.toLowerCase().includes(baseName.toLowerCase()))) {
+                o.click();
+                return;
+              }
+            }
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          } catch {}
+        }, 180);
+      } catch {}
     }
     function loadRecentFolders() {
       try {
@@ -120,11 +214,12 @@
       rememberKnownWorkspace(f);
     }
     function detectWorkspaceCandidates() {
+      scanReactAndStorageForWorkspaces();
       const out = [];
       const seen = new Set();
       const add = v => {
-        const s = String(v || '').trim();
-        if (!s || s.length > 180 || /^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(s)) return;
+        const s = normalizeWorkspacePath(v);
+        if (!s) return;
         const k = s.toLowerCase();
         if (seen.has(k)) return;
         seen.add(k);
@@ -671,18 +766,21 @@
         const prompt = buildNewControlTowerPrompt(name, ctx, isEn, ws);
         const savedCtx = [ws ? `${isEn ? '[Workspace Folder]' : '[작업 폴더]'}\n${ws}` : '', ctx].filter(Boolean).join('\n\n');
         setTimeout(() => {
-          sendMessageToCurrentChat(prompt);
-          let tries = 0;
-          const watch = setInterval(() => {
-            tries++;
-            const cid = getCurrentConvId();
-            if (cid) {
-              rememberKnownCt(cid, name);
-              if (savedCtx) saveContextFor(cid, savedCtx);
-              styleSidebar(true);
-              clearInterval(watch);
-            } else if (tries >= 25) clearInterval(watch);
-          }, 400);
+          if (ws) trySelectNativeWorkspace(ws);
+          setTimeout(() => {
+            sendMessageToCurrentChat(prompt);
+            let tries = 0;
+            const watch = setInterval(() => {
+              tries++;
+              const cid = getCurrentConvId();
+              if (cid) {
+                rememberKnownCt(cid, name);
+                if (savedCtx) saveContextFor(cid, savedCtx);
+                styleSidebar(true);
+                clearInterval(watch);
+              } else if (tries >= 25) clearInterval(watch);
+            }, 400);
+          }, ws ? 260 : 0);
         }, 350);
       });
       acts.append(cancelB, createB);
@@ -886,7 +984,7 @@
                 } else if (ct.includes('proto') || ct.includes('connect') || ct.includes('grpc') || ct.includes('octet-stream')) {
                   res.clone().arrayBuffer().then(buf => {
                     if (!buf || buf.byteLength > 2_000_000) return;
-                    const txt = new TextDecoder('latin1').decode(buf);
+                    const txt = new TextDecoder('utf-8', { fatal: false }).decode(buf);
                     parseWorkspacesFromPayload(txt);
                     if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
                   }).catch(() => {});
@@ -907,7 +1005,12 @@
         XMLHttpRequest.prototype.send = function (...args) {
           this.addEventListener('load', () => {
             try {
-              if (typeof this.responseText === 'string' && this.responseText.length < 2_000_000) {
+              if (this.responseType === 'arraybuffer' && this.response instanceof ArrayBuffer && this.response.byteLength < 2_000_000) {
+                const txt = new TextDecoder('utf-8', { fatal: false }).decode(this.response);
+                parseWorkspacesFromPayload(txt);
+                if (parseThreadsFromPayload(txt, this.__agSnapProjId)) renderPane();
+              } else if (typeof this.responseText === 'string' && this.responseText.length < 2_000_000) {
+                parseWorkspacesFromPayload(this.responseText);
                 if (parseThreadsFromPayload(this.responseText, this.__agSnapProjId)) renderPane();
               }
             } catch {}

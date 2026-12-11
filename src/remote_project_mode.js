@@ -85,19 +85,47 @@
     function normalizeWorkspacePath(raw) {
       let s = String(raw || '').trim();
       if (!s) return '';
-      try { s = decodeURIComponent(s); } catch {}
+      for (let i = 0; i < 2; i++) {
+        if (!/%[0-9a-f]{2}/i.test(s)) break;
+        try {
+          const d = decodeURIComponent(s);
+          if (d === s) break;
+          s = d;
+        } catch {
+          s = s.replace(/%3A/gi, ':').replace(/%2F/gi, '/').replace(/%5C/gi, '/').replace(/%20/g, ' ');
+          break;
+        }
+      }
       s = s.replace(/^file:\/\/\/?/i, '').replace(/\\\\+/g, '/').replace(/\\+/g, '/').replace(/\/+/g, '/').replace(/\/+$/, '').trim();
       if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
+      if (/^[a-z]:\//.test(s)) s = s[0].toUpperCase() + s.slice(1);
       if (s.length < 3 || s.length > 180 || /[\x00-\x1f<>|*?"]/.test(s)) return '';
-      if (/^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(s)) return '';
+      if (/^(?:standalone|outside-of-project|프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(s)) return '';
       if (WS_EXCLUDE_RE.test(s)) return '';
       return s;
+    }
+    function dedupeWorkspaces(arr, limit) {
+      const out = [];
+      const seen = new Set();
+      for (const item of (Array.isArray(arr) ? arr : [])) {
+        const n = normalizeWorkspacePath(item);
+        if (!n) continue;
+        const k = n.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(n);
+      }
+      const winSuffixes = new Set(
+        out.filter(p => /^[A-Z]:\//.test(p)).map(p => p.slice(2).toLowerCase())
+      );
+      const filtered = out.filter(p => !(p.startsWith('/') && winSuffixes.has(p.toLowerCase())));
+      return limit ? filtered.slice(0, limit) : filtered;
     }
     function loadKnownWorkspaces() {
       try {
         const raw = localStorage.getItem(KNOWN_WORKSPACES_KEY);
         const arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr.map(normalizeWorkspacePath).filter(Boolean).slice(0, 12) : [];
+        return dedupeWorkspaces(arr, 12);
       } catch { return []; }
     }
     function rememberKnownWorkspace(ws) {
@@ -131,7 +159,10 @@
       ];
       for (const re of pathRes) {
         let pm;
-        while ((pm = re.exec(text)) !== null && count < 20) hit(pm[1]);
+        while ((pm = re.exec(text)) !== null && count < 20) {
+          if (pm[1].startsWith('/') && pm.index > 0 && /[A-Za-z0-9_:]/.test(text[pm.index - 1])) continue;
+          hit(pm[1]);
+        }
       }
       return count;
     }
@@ -203,11 +234,11 @@
       try {
         const raw = localStorage.getItem(RECENT_FOLDERS_KEY);
         const arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 5) : [];
+        return dedupeWorkspaces(arr, 5);
       } catch { return []; }
     }
     function rememberRecentFolder(folder) {
-      const f = String(folder || '').trim();
+      const f = normalizeWorkspacePath(folder);
       if (!f) return;
       const next = [f, ...loadRecentFolders().filter(x => x.toLowerCase() !== f.toLowerCase())].slice(0, 5);
       try { localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(next)); } catch {}
@@ -530,6 +561,11 @@
           if (r && r.width > 0 && r.height > 0) { input = el; break; }
         }
         if (!input) return false;
+        const prevOpacity = input.style.opacity;
+        const restoreInputVis = () => {
+          try { input.style.opacity = prevOpacity; } catch {}
+        };
+        try { input.style.opacity = '0.02'; } catch {}
         input.focus();
         if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
           const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -551,15 +587,96 @@
             input.dispatchEvent(new Event('input', { bubbles: true }));
           }
         }
-        setTimeout(() => {
-          const box = input.closest('[data-testid="agent-input-box"], form') || document;
-          const sendBtn = box.querySelector('button[data-testid="send-button"]:not(:disabled), button[aria-label*="Send" i]:not(:disabled), button[aria-label*="전송"]:not(:disabled), button[type="submit"]:not(:disabled)');
-          if (sendBtn) {
-            sendBtn.click();
-          } else {
-            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        const isInputEmpty = () => {
+          const v = (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT')
+            ? String(input.value || '')
+            : String(input.textContent || '');
+          return !v.trim();
+        };
+        const findInputContainer = () => {
+          const direct = input.closest('[data-testid="agent-input-box"], form');
+          if (direct) return direct;
+          let cur = input.parentElement;
+          for (let up = 0; up < 6 && cur && cur !== document.body; up++, cur = cur.parentElement) {
+            if (cur.querySelector && cur.querySelector('button')) return cur;
           }
-        }, 90);
+          return document;
+        };
+        const isBtnEnabled = b => {
+          if (!b || b.disabled || b.getAttribute?.('aria-disabled') === 'true') return false;
+          if (b.closest && b.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal')) return false;
+          const r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+          return !r || (r.width > 0 && r.height > 0);
+        };
+        const findActiveSendButton = () => {
+          const box = findInputContainer();
+          const tier1 = box.querySelectorAll(
+            'button[data-testid*="send" i], button[aria-label*="send" i], button[aria-label*="전송"], button[aria-label*="submit" i], button[title*="send" i], button[title*="전송"], button[type="submit"]'
+          );
+          for (let i = tier1.length - 1; i >= 0; i--) {
+            if (isBtnEnabled(tier1[i])) return tier1[i];
+          }
+          const btns = [...box.querySelectorAll('button')].filter(isBtnEnabled);
+          const skipRe = /attach|upload|mic|voice|record|file|image|folder|project|model|mode|stop|cancel|close|첨부|음성|마이크|폴더|프로젝트|모델|중지|취소|닫기/i;
+          for (let i = btns.length - 1; i >= 0; i--) {
+            const b = btns[i];
+            const meta = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.className || ''} ${b.innerHTML || ''}`;
+            if (skipRe.test(b.getAttribute('aria-label') || '') || skipRe.test(b.getAttribute('title') || '')) continue;
+            if (/arrow-right|arrow-up|lucide-arrow|lucide-send|M5 12h14|m12 5 7 7/i.test(meta)) return b;
+          }
+          let bestIconBtn = null;
+          let bestRight = -1;
+          for (let i = 0; i < btns.length; i++) {
+            const b = btns[i];
+            if (!b.querySelector('svg')) continue;
+            if ((b.textContent || '').trim().length > 2) continue;
+            if (skipRe.test(b.getAttribute('aria-label') || '') || skipRe.test(b.getAttribute('title') || '')) continue;
+            const r = b.getBoundingClientRect ? b.getBoundingClientRect() : { right: i };
+            if (r.right >= bestRight) { bestRight = r.right; bestIconBtn = b; }
+          }
+          return bestIconBtn;
+        };
+        const fireClick = btn => {
+          try {
+            const opts = { bubbles: true, cancelable: true, view: window };
+            if (typeof PointerEvent !== 'undefined') btn.dispatchEvent(new PointerEvent('pointerdown', opts));
+            btn.dispatchEvent(new MouseEvent('mousedown', opts));
+            btn.dispatchEvent(new MouseEvent('mouseup', opts));
+            btn.click();
+          } catch {
+            try { btn.click(); } catch {}
+          }
+        };
+        let elapsed = 0;
+        let attempts = 0;
+        let lastClickAt = -999;
+        const poll = setInterval(() => {
+          elapsed += 60;
+          if (!input.isConnected || isInputEmpty()) {
+            clearInterval(poll);
+            restoreInputVis();
+            return;
+          }
+          if (attempts < 3 && elapsed - lastClickAt >= 320) {
+            const sendBtn = findActiveSendButton();
+            if (sendBtn) {
+              attempts++;
+              lastClickAt = elapsed;
+              fireClick(sendBtn);
+            } else if (elapsed >= 600) {
+              attempts++;
+              lastClickAt = elapsed;
+              input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            }
+          }
+          if (elapsed >= 1800) {
+            clearInterval(poll);
+            if (!isInputEmpty()) {
+              input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            }
+            restoreInputVis();
+          }
+        }, 60);
         return true;
       } catch {
         return false;
@@ -802,7 +919,7 @@
             addNew: '+ New', archive: 'Archive', restore: 'Restore', del: 'Delete',
             confirmDel: name => `Remove "${name}" from Control Tower list?\n(You can also delete the conversation from its native menu.)`,
             modalTitle: 'New Control Tower', nameLbl: 'Control Tower Name', namePh: 'e.g. Antigravity',
-            wsLbl: 'Workspace Folder (Optional)', wsNone: 'No folder (optional)', wsLoading: 'Loading remote projects…', pickFolder: 'Select Folder',
+            wsLbl: 'Workspace Folder (Optional)', wsNone: 'No folder (optional)', wsNoneOpt: 'No folder', wsNoneSub: 'Create without linking a folder', wsLoading: 'Loading remote projects…', wsEmptyHint: 'No selectable remote projects (will create without folder)', pickFolder: 'Select Folder',
             cancel: 'Cancel', create: 'Create',
             threads: 'Threads', context: 'Context', open: 'Open', noThreads: 'No threads yet',
             ctxLabel: 'Shared Context', ctxPlaceholder: 'Enter shared project background, rules, or paths for this Control Tower and its threads...',
@@ -814,7 +931,7 @@
             addNew: '+ 새로 만들기', archive: '보관', restore: '복원', del: '삭제',
             confirmDel: name => `"${name}" 컨트롤 타워를 목록에서 제거할까요?\n(대화 자체 삭제는 기본 사이드바 메뉴에서도 가능합니다.)`,
             modalTitle: '새 컨트롤 타워 만들기', nameLbl: '컨트롤 타워 이름', namePh: '예: 안티그래비티',
-            wsLbl: '작업 폴더 (선택)', wsNone: '폴더 없음 (선택 안 함)', wsLoading: '원격 프로젝트 불러오는 중…', pickFolder: '폴더 선택',
+            wsLbl: '작업 폴더 (선택)', wsNone: '폴더 없음 (선택 안 함)', wsNoneOpt: '폴더 없음', wsNoneSub: '폴더 연결 없이 생성', wsLoading: '원격 프로젝트 불러오는 중…', wsEmptyHint: '선택 가능한 원격 프로젝트 없음 (폴더 없이 생성)', pickFolder: '폴더 선택',
             cancel: '취소', create: '생성',
             threads: '스레드', context: '컨텍스트', open: '열기', noThreads: '생성된 스레드 없음',
             ctxLabel: '공유 컨텍스트', ctxPlaceholder: '컨트롤 타워와 하위 스레드가 공유할 프로젝트 배경, 규칙, 경로 등을 입력하세요...',
@@ -882,59 +999,137 @@
       const nInp = document.createElement('input'); nInp.type = 'text'; nInp.className = 'ag-rct-input'; nInp.placeholder = lbl.namePh;
 
       let selectedWs = '';
+      let wsDdOpen = false;
+      let wsCandidates = detectWorkspaceCandidates();
+      let wsLoadingState = wsCandidates.length === 0;
       const wsLbl = document.createElement('div'); wsLbl.className = 'ag-rct-ctx-lbl'; wsLbl.textContent = lbl.wsLbl;
-      const wsRow = document.createElement('div'); wsRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
-      const wsDisp = document.createElement('div'); wsDisp.className = 'ag-rct-input';
-      wsDisp.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none;';
-      const wsClearB = document.createElement('button'); wsClearB.type = 'button'; wsClearB.className = 'ag-rct-open-btn sec';
-      wsClearB.style.cssText = 'padding:0 8px;height:30px;'; wsClearB.textContent = '✕';
-      const syncWsDisp = () => {
-        wsDisp.textContent = selectedWs || lbl.wsNone;
-        wsDisp.title = selectedWs || '';
-        wsDisp.style.color = selectedWs ? '#e2e8f0' : '#64748b';
-        wsClearB.style.display = selectedWs ? 'inline-flex' : 'none';
-      };
-      syncWsDisp();
-      wsClearB.addEventListener('click', () => { selectedWs = ''; syncWsDisp(); });
-      wsRow.appendChild(wsDisp);
-      if (ipc) {
-        const pickB = document.createElement('button'); pickB.type = 'button'; pickB.className = 'ag-rct-open-btn sec';
-        pickB.textContent = lbl.pickFolder;
-        pickB.addEventListener('click', async () => {
-          const picked = await ipc.invoke('ag-ko-proj-pick-folder').catch(() => null);
-          if (picked?.ok && picked.path) { selectedWs = picked.path; syncWsDisp(); }
-        });
-        wsRow.appendChild(pickB);
-      }
-      wsRow.appendChild(wsClearB);
+      const wsArea = document.createElement('div');
+      wsArea.className = 'ag-rct-ws-dd-wrap';
+      wsArea.style.cssText = 'position:relative;display:flex;flex-direction:column;gap:4px;';
 
-      const chipsWrap = document.createElement('div'); chipsWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
-      const renderChips = (list, isLoading) => {
-        while (chipsWrap.firstChild) chipsWrap.removeChild(chipsWrap.firstChild);
-        if (list.length > 0) {
-          for (const cf of list) {
-            const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'ag-rct-open-btn sec';
-            chip.style.cssText = 'height:24px;padding:0 8px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;';
-            chip.title = cf;
-            const parts = cf.replace(/[\\/]+$/, '').split(/[\\/]/);
-            chip.textContent = parts[parts.length - 1] || cf;
-            chip.addEventListener('click', () => { selectedWs = cf; syncWsDisp(); });
-            chipsWrap.appendChild(chip);
+      const getFolderName = p => {
+        const parts = String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/);
+        return parts[parts.length - 1] || p;
+      };
+
+      const renderWsArea = () => {
+        while (wsArea.firstChild) wsArea.removeChild(wsArea.firstChild);
+        if (wsCandidates.length === 0 && !selectedWs && !ipc) {
+          const hint = document.createElement('div');
+          hint.style.cssText = 'font-size:12px;color:#94a3b8;padding:6px 2px;';
+          hint.textContent = wsLoadingState ? lbl.wsLoading : lbl.wsEmptyHint;
+          wsArea.appendChild(hint);
+          return;
+        }
+        const topRow = document.createElement('div');
+        topRow.style.cssText = 'display:flex;align-items:stretch;gap:6px;';
+        const trig = document.createElement('button');
+        trig.type = 'button';
+        trig.className = 'ag-rct-ws-dd-trigger';
+        trig.setAttribute('aria-expanded', wsDdOpen ? 'true' : 'false');
+        trig.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#f1f5f9;text-align:left;cursor:pointer;min-height:38px;box-sizing:border-box;';
+        const trigText = document.createElement('div');
+        trigText.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;';
+        if (selectedWs) {
+          const nameEl = document.createElement('div');
+          nameEl.style.cssText = 'font-size:13px;font-weight:600;color:#f1f5f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          nameEl.textContent = getFolderName(selectedWs);
+          const pathEl = document.createElement('div');
+          pathEl.style.cssText = 'font-size:11px;color:#94a3b8;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          pathEl.textContent = selectedWs;
+          pathEl.title = selectedWs;
+          trigText.append(nameEl, pathEl);
+        } else {
+          const phEl = document.createElement('div');
+          phEl.style.cssText = 'font-size:13px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          phEl.textContent = wsLoadingState && wsCandidates.length === 0 ? lbl.wsLoading : lbl.wsNone;
+          trigText.appendChild(phEl);
+        }
+        const arrow = document.createElement('span');
+        arrow.style.cssText = 'flex:0 0 auto;font-size:12px;color:#94a3b8;';
+        arrow.textContent = wsDdOpen ? '▴' : '▾';
+        trig.append(trigText, arrow);
+        trig.addEventListener('click', ev => {
+          ev.stopPropagation();
+          wsDdOpen = !wsDdOpen;
+          renderWsArea();
+        });
+        topRow.appendChild(trig);
+        if (ipc) {
+          const pickB = document.createElement('button'); pickB.type = 'button'; pickB.className = 'ag-rct-open-btn sec';
+          pickB.style.cssText = 'flex:0 0 auto;white-space:nowrap;';
+          pickB.textContent = lbl.pickFolder;
+          pickB.addEventListener('click', async ev => {
+            ev.stopPropagation();
+            const picked = await ipc.invoke('ag-ko-proj-pick-folder').catch(() => null);
+            if (picked?.ok && picked.path) {
+              const norm = normalizeWorkspacePath(picked.path) || picked.path;
+              selectedWs = norm;
+              rememberKnownWorkspace(norm);
+              wsCandidates = detectWorkspaceCandidates();
+              wsDdOpen = false;
+              renderWsArea();
+            }
+          });
+          topRow.appendChild(pickB);
+        }
+        wsArea.appendChild(topRow);
+
+        if (wsDdOpen) {
+          const menu = document.createElement('div');
+          menu.className = 'ag-rct-ws-dd-menu';
+          menu.setAttribute('role', 'listbox');
+          menu.style.cssText = 'max-height:220px;overflow-y:auto;border:1px solid rgba(148,163,184,0.28);border-radius:8px;background:#0b1220;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
+          const addOpt = (val, titleTxt, subTxt) => {
+            const isSel = val.toLowerCase() === selectedWs.toLowerCase();
+            const opt = document.createElement('button');
+            opt.type = 'button';
+            opt.className = 'ag-rct-ws-dd-opt' + (isSel ? ' selected' : '');
+            opt.setAttribute('role', 'option');
+            opt.setAttribute('aria-selected', isSel ? 'true' : 'false');
+            opt.title = subTxt || titleTxt;
+            opt.style.cssText = `width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:none;border-radius:6px;background:${isSel ? 'rgba(59,130,246,0.18)' : 'transparent'};color:#f1f5f9;text-align:left;cursor:pointer;box-sizing:border-box;`;
+            const col = document.createElement('div');
+            col.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;';
+            const tEl = document.createElement('div');
+            tEl.style.cssText = 'font-size:13px;font-weight:600;color:#f1f5f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            tEl.textContent = titleTxt;
+            const sEl = document.createElement('div');
+            sEl.style.cssText = 'font-size:11px;color:#94a3b8;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            sEl.textContent = subTxt;
+            col.append(tEl, sEl);
+            opt.appendChild(col);
+            if (isSel) {
+              const chk = document.createElement('span');
+              chk.style.cssText = 'flex:0 0 auto;font-size:13px;font-weight:700;color:#60a5fa;';
+              chk.textContent = '✓';
+              opt.appendChild(chk);
+            }
+            opt.addEventListener('click', ev => {
+              ev.stopPropagation();
+              selectedWs = val;
+              wsDdOpen = false;
+              renderWsArea();
+            });
+            menu.appendChild(opt);
+          };
+          addOpt('', lbl.wsNoneOpt, lbl.wsNoneSub);
+          for (const cf of wsCandidates) {
+            addOpt(cf, getFolderName(cf), cf);
           }
-        } else if (isLoading) {
-          const ld = document.createElement('span');
-          ld.style.cssText = 'font-size:11px;color:#94a3b8;';
-          ld.textContent = lbl.wsLoading;
-          chipsWrap.appendChild(ld);
+          wsArea.appendChild(menu);
         }
       };
-      const initialCands = detectWorkspaceCandidates();
-      renderChips(initialCands, initialCands.length === 0);
+      renderWsArea();
       requestRemoteWorkspacesViaBridge().then(remoteList => {
         if (Array.isArray(remoteList)) for (const w of remoteList) rememberKnownWorkspace(w);
-        if (bg.isConnected) renderChips(detectWorkspaceCandidates(), false);
+        wsCandidates = detectWorkspaceCandidates();
+        wsLoadingState = false;
+        if (bg.isConnected) renderWsArea();
       }).catch(() => {
-        if (bg.isConnected) renderChips(detectWorkspaceCandidates(), false);
+        wsCandidates = detectWorkspaceCandidates();
+        wsLoadingState = false;
+        if (bg.isConnected) renderWsArea();
       });
 
       const cLbl = document.createElement('div'); cLbl.className = 'ag-rct-ctx-lbl'; cLbl.textContent = lbl.ctxLabel;
@@ -942,8 +1137,34 @@
       const acts = document.createElement('div'); acts.className = 'ag-rct-ctx-acts';
       const cancelB = document.createElement('button'); cancelB.type = 'button'; cancelB.className = 'ag-rct-open-btn sec'; cancelB.textContent = lbl.cancel;
       const createB = document.createElement('button'); createB.type = 'button'; createB.className = 'ag-rct-open-btn primary'; createB.textContent = lbl.create;
-      const closeModal = () => bg.remove();
-      bg.addEventListener('click', ev => { if (ev.target === bg) closeModal(); });
+      const onModalKeyDown = ev => {
+        if (ev.key === 'Escape') {
+          if (wsDdOpen) {
+            ev.stopPropagation();
+            wsDdOpen = false;
+            renderWsArea();
+          } else {
+            closeModal();
+          }
+        }
+      };
+      const closeModal = () => {
+        document.removeEventListener('keydown', onModalKeyDown, true);
+        bg.remove();
+      };
+      document.addEventListener('keydown', onModalKeyDown, true);
+      box.addEventListener('click', ev => {
+        if (wsDdOpen && !wsArea.contains(ev.target)) {
+          wsDdOpen = false;
+          renderWsArea();
+        }
+      });
+      bg.addEventListener('click', ev => {
+        if (ev.target === bg) {
+          if (wsDdOpen) { wsDdOpen = false; renderWsArea(); }
+          else closeModal();
+        }
+      });
       cancelB.addEventListener('click', closeModal);
       createB.addEventListener('click', () => {
         const name = (nInp.value || '').trim() || lbl.ct;
@@ -980,7 +1201,7 @@
         }, 350);
       });
       acts.append(cancelB, createB);
-      box.append(ttl, nLbl, nInp, wsLbl, wsRow, chipsWrap, cLbl, cTa, acts);
+      box.append(ttl, nLbl, nInp, wsLbl, wsArea, cLbl, cTa, acts);
       bg.appendChild(box);
       document.body.appendChild(bg);
       setTimeout(() => { try { nInp.focus(); } catch {} }, 40);

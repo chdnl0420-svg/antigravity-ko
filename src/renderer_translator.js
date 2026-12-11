@@ -37,22 +37,43 @@
       return month ? `${date[3]}년 ${month}월 ${Number(date[2])}일` : null;
     }
     function translateCore(s) {
+      const isCt = typeof window !== 'undefined' && Boolean(window.__agCtActive);
+      if (isCt && s.includes('서브에이전트')) {
+        return s.replace(/서브에이전트/g, '스레드');
+      }
       const hit = DICT.get(s);
-      if (hit !== undefined) return hit;
+      if (hit !== undefined) return isCt && hit.includes('서브에이전트') ? hit.replace(/서브에이전트/g, '스레드') : hit;
       if (s.length > 400 || !/[A-Za-z]/.test(s)) return null;
       // 경과 시간 "1h 2m 3s" / "4m 23s" / "15s" (숫자만)
       const dur = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(s);
       if (dur && (dur[1] || dur[2] || dur[3])) return [dur[1] && dur[1] + '시간', dur[2] && dur[2] + '분', dur[3] && dur[3] + '초'].filter(Boolean).join(' ');
-      // 타이머·스레드 실행 조합: "1m 15s timer, 1 subagent running ..." / "2 subagents running" / "45s timer"
-      const timerSub = /^(?:(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s+timer)?(?:\s*,\s*)?(?:(\d+)\s+subagents?\s+running)?(\s*(?:\.{2,}|…))?$/i.exec(s);
-      if (timerSub && (timerSub[1] || timerSub[2] || timerSub[3] || timerSub[4])) {
-        const parts = [];
-        const tStr = [timerSub[1] && timerSub[1] + '시간', timerSub[2] && timerSub[2] + '분', timerSub[3] && timerSub[3] + '초'].filter(Boolean).join(' ');
-        if (tStr) parts.push(`${tStr} 타이머`);
-        if (timerSub[4]) parts.push(`${timerSub[4]}개 스레드 실행 중`);
-        if (parts.length) return parts.join(', ') + (timerSub[5] || '');
+      // CT 안에서만 subagent / 서브에이전트 문구를 스레드로 통일
+      if (isCt) {
+        const timerSub = /^(?:Waiting\s+for\s+)?(?:(?:(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s+)?(timer))?(?:\s*,\s*)?(?:(\d+)\s+subagents?\s+running)?(?:\s+(대기\s*중))?(\s*(?:\.{2,}|…))?$/i.exec(s);
+        if (timerSub && (timerSub[4] || timerSub[5])) {
+          const parts = [];
+          if (timerSub[4]) {
+            const tStr = [timerSub[1] && timerSub[1] + '시간', timerSub[2] && timerSub[2] + '분', timerSub[3] && timerSub[3] + '초'].filter(Boolean).join(' ');
+            parts.push(tStr ? `${tStr} 타이머` : '타이머');
+          }
+          if (timerSub[5]) parts.push(`${timerSub[5]}개 스레드 실행 중`);
+          if (parts.length) {
+            const hasWait = /^Waiting\s+for\s+/i.test(s) || Boolean(timerSub[6]);
+            return parts.join(', ') + (hasWait ? ' 대기 중' : '') + (timerSub[7] || '');
+          }
+        }
+        if (/^Waiting\s+for\s+subagents?(\s*(?:\.{2,}|…))?$/i.test(s)) {
+          return s.replace(/^Waiting\s+for\s+subagents?/i, '스레드 대기 중');
+        }
+        if (/^Started\s+subagent\b/i.test(s)) {
+          return s.replace(/^Started\s+subagent\b/i, '스레드 시작됨');
+        }
+        if (/^Subagent\s+completed\b/i.test(s)) {
+          return s.replace(/^Subagent\s+completed\b/i, '스레드 완료됨');
+        }
       }
-      if (cache.has(s)) return cache.get(s);
+      const cacheKey = (isCt ? 'ct:' : 'n:') + s;
+      if (cache.has(cacheKey)) return cache.get(cacheKey);
       let out = null;
       for (const t of TPLS) {
         if (!s.startsWith(t.prefix) || !s.endsWith(t.suffix)) continue;
@@ -63,8 +84,12 @@
         out = t.ko.replace(/\{(\d+)\}/g, (_, n) => (vals[n] !== undefined ? formatDate(vals[n]) || translateCore(vals[n]) || vals[n] : ''));
         break;
       }
+      if (isCt) {
+        if (out && out.includes('서브에이전트')) out = out.replace(/서브에이전트/g, '스레드');
+        if (!out && /\bsubagents?\b/i.test(s)) out = s.replace(/\bsubagents?\b/gi, '스레드');
+      }
       if (cache.size > 5000) cache.clear();
-      cache.set(s, out);
+      cache.set(cacheKey, out);
       return out;
     }
     function translate(raw) {

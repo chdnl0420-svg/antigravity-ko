@@ -543,9 +543,12 @@
             ).trim().toLowerCase();
             if (pCand !== pLow) continue;
             const cid = String(s.cascadeId || s.conversationId || s.id || kId || '').trim();
-            const rs = (s.status === 'CASCADE_RUN_STATUS_RUNNING' || s.runState === 'RUN_STATE_RUNNING')
-              ? 'RUN_STATE_RUNNING'
-              : 'RUN_STATE_IDLE';
+            const isWait = Boolean(s.needsAttention || s.needs_attention || s.waitingForInput || s.waiting_for_input || s.needsConfirmation || /WAITING|PENDING_APPROVAL/i.test(String(s.status || s.runState || '')));
+            const rs = isWait
+              ? 'RUN_STATE_WAITING'
+              : ((s.status === 'CASCADE_RUN_STATUS_RUNNING' || s.runState === 'RUN_STATE_RUNNING')
+                ? 'RUN_STATE_RUNNING'
+                : 'RUN_STATE_IDLE');
             upsert(
               cid,
               s.trajectoryMetadata?.subagentSpec?.role || s.summary || s.title || s.annotations?.title || s.trajectoryMetadata?.title || '',
@@ -2181,10 +2184,14 @@
         #ag-rct-group *, #ag-rct-group button { user-select: none !important; -webkit-app-region: no-drag !important; }
         .ag-rct-hdr { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 6px !important; padding: 2px 4px 4px 4px !important; }
         .ag-rct-title { display: inline-flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; font-weight: 700 !important; color: #a5b4fc !important; }
-        .ag-rct-dot { width: 6px !important; height: 6px !important; border-radius: 50% !important; background: #818cf8 !important; box-shadow: 0 0 8px #818cf8 !important; flex-shrink: 0 !important; }
-        .ag-rct-dot.running { background: #60a5fa !important; box-shadow: 0 0 8px #60a5fa !important; }
-        .ag-rct-dot.idle { background: #22c55e !important; box-shadow: none !important; }
-        .ag-rct-dot.archived { background: #64748b !important; box-shadow: none !important; opacity: 0.65 !important; }
+        @keyframes ag-ct-dot-pingpong { 0%, 100% { opacity: 0.45; transform: scale(0.82); box-shadow: 0 0 2px rgba(96, 165, 250, 0.35); } 50% { opacity: 1; transform: scale(1.22); box-shadow: 0 0 10px #60a5fa; } }
+        .ag-rct-dot { width: 6px !important; height: 6px !important; border-radius: 50% !important; background: #818cf8 !important; box-shadow: 0 0 8px #818cf8 !important; flex-shrink: 0 !important; animation: none !important; }
+        .ag-rct-dot.running { background: #60a5fa !important; box-shadow: 0 0 8px #60a5fa !important; animation: ag-ct-dot-pingpong 1.15s ease-in-out infinite !important; }
+        .ag-rct-dot.waiting { background: #facc15 !important; box-shadow: 0 0 6px rgba(250, 204, 21, 0.45) !important; animation: none !important; }
+        .ag-rct-dot.done, .ag-rct-dot.idle { background: #22c55e !important; box-shadow: none !important; animation: none !important; }
+        .ag-rct-dot.stale, .ag-rct-dot.archived { background: #64748b !important; box-shadow: none !important; opacity: 0.7 !important; animation: none !important; }
+        .ag-rct-comp-card { display: flex !important; flex-direction: column !important; gap: 6px !important; border-radius: 18px !important; background: #161922 !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; padding: 10px 12px 8px !important; transition: border-color 140ms ease, box-shadow 140ms ease !important; box-sizing: border-box !important; }
+        .ag-rct-comp-card:focus-within { border-color: rgba(129, 140, 248, 0.55) !important; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16) !important; }
         .ag-rct-item {
           display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; min-width: 0 !important;
           padding: 8px 10px !important; border-radius: 8px !important; border: 1px solid rgba(129, 140, 248, 0.22) !important; border-left: 3px solid #6366f1 !important;
@@ -2282,18 +2289,24 @@
       }
     }
 
-    let composerEl = null, composerTa = null, composerSendBtn = null, composerErrEl = null, composerBoundTid = '', isSending = false;
+    let composerEl = null, composerTa = null, composerSendBtn = null, composerErrEl = null, composerMetaEl = null, composerBoundTid = '', isSending = false;
     function syncComposerSendBtn() {
       if (!composerSendBtn || !composerTa) return;
       const locked = isSending || !composerTa.value.trim();
       composerSendBtn.disabled = locked;
-      composerSendBtn.style.opacity = locked ? '0.45' : '1';
+      composerSendBtn.style.background = locked ? '#334155' : '#3b82f6';
+      composerSendBtn.style.opacity = locked ? '0.6' : '1';
+      composerSendBtn.style.cursor = locked ? 'default' : 'pointer';
     }
     function syncComposerSlot(visible, tid) {
       if (!composerEl || !composerTa) return;
       const show = Boolean(visible && tid);
       composerEl.style.display = show ? 'flex' : 'none';
       if (!show) return;
+      if (composerMetaEl) {
+        const curTh = getThreadsForProject(activeProjectId).find(t => t.id === tid);
+        composerMetaEl.textContent = curTh?.title ? `↳ ${curTh.title}` : '스레드 입력';
+      }
       if (composerBoundTid !== tid) {
         composerBoundTid = tid;
         composerTa.value = rctThreadDrafts.get(tid) || '';
@@ -2344,29 +2357,38 @@
 
       bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
 
-      // 영구 하단 고정 스레드 입력 슬롯 (3.5초 자동 새로고침 시 파괴되지 않아 포커스·한글 조합 유지)
+      // 영구 하단 고정 스레드 입력 슬롯 (CT 기본 입력창과 동일한 둥근 카드 스타일, 3.5초 자동 새로고침 시 파괴 안 됨)
       composerEl = document.createElement('div');
       composerEl.className = 'ag-rct-composer';
-      composerEl.style.cssText = 'display:none;flex:0 0 auto;border-top:1px solid rgba(148,163,184,0.16);padding:8px 10px;background:#111827;flex-direction:column;gap:4px;';
-      const compRow = document.createElement('div');
-      compRow.style.cssText = 'display:flex;align-items:flex-end;gap:6px;';
+      composerEl.style.cssText = 'display:none;flex:0 0 auto;border-top:1px solid rgba(148,163,184,0.14);padding:8px 10px 10px;background:#0d1017;flex-direction:column;gap:4px;';
+      const compCard = document.createElement('div');
+      compCard.className = 'ag-rct-comp-card';
       composerTa = document.createElement('textarea');
       composerTa.rows = 1;
       composerTa.placeholder = '스레드에 메시지 보내기…';
-      composerTa.style.cssText = 'flex:1 1 auto;min-width:0;max-height:96px;resize:none;padding:7px 9px;border-radius:9px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#f1f5f9;font-size:12.5px;line-height:1.4;outline:none;font-family:inherit;box-sizing:border-box;';
+      composerTa.style.cssText = 'width:100%;min-height:22px;max-height:120px;overflow-y:auto;resize:none;padding:0;border:none;background:transparent;color:#f1f5f9;font-size:13px;line-height:1.45;outline:none;font-family:inherit;box-sizing:border-box;';
+      const compBar = document.createElement('div');
+      compBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      const compLeft = document.createElement('div');
+      compLeft.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden;';
+      composerMetaEl = document.createElement('span');
+      composerMetaEl.style.cssText = 'font-size:11px;color:#94a3b8;background:rgba(148,163,184,0.12);padding:2px 8px;border-radius:999px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;';
+      composerMetaEl.textContent = '스레드 입력';
+      composerErrEl = document.createElement('span');
+      composerErrEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      compLeft.append(composerMetaEl, composerErrEl);
       composerSendBtn = document.createElement('button');
       composerSendBtn.type = 'button';
       composerSendBtn.textContent = '→';
       composerSendBtn.setAttribute('aria-label', '스레드에 메시지 전송');
-      composerSendBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
-      composerErrEl = document.createElement('div');
-      composerErrEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;padding:0 2px;';
+      composerSendBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:none;background:#334155;color:#fff;font-size:15px;font-weight:700;cursor:default;display:inline-flex;align-items:center;justify-content:center;transition:background 140ms ease,opacity 140ms ease;';
       syncComposerSendBtn();
       composerTa.addEventListener('input', () => {
         if (composerBoundTid) rctThreadDrafts.set(composerBoundTid, composerTa.value);
         composerTa.style.height = 'auto';
-        composerTa.style.height = Math.min(96, composerTa.scrollHeight) + 'px';
+        composerTa.style.height = Math.min(120, Math.max(22, composerTa.scrollHeight)) + 'px';
         composerErrEl.style.display = 'none';
+        composerMetaEl.style.display = '';
         syncComposerSendBtn();
       });
       const doSend = async () => {
@@ -2376,6 +2398,7 @@
         if (!tid || !msg) return;
         isSending = true;
         composerErrEl.style.display = 'none';
+        composerMetaEl.style.display = '';
         syncComposerSendBtn();
         try {
           const res = await requestRemoteThreadSendViaBridge(tid, msg);
@@ -2389,8 +2412,9 @@
             if (activeProjectId) recordThread(activeProjectId, tid, detTitle, 'RUN_STATE_RUNNING');
             setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 650);
           } else {
+            composerMetaEl.style.display = 'none';
             composerErrEl.textContent = res?.error || '메시지를 전송하지 못했습니다.';
-            composerErrEl.style.display = 'block';
+            composerErrEl.style.display = 'inline';
           }
         } finally {
           isSending = false;
@@ -2404,8 +2428,9 @@
         }
       });
       composerSendBtn.addEventListener('click', () => { void doSend(); });
-      compRow.append(composerTa, composerSendBtn);
-      composerEl.append(compRow, composerErrEl);
+      compBar.append(compLeft, composerSendBtn);
+      compCard.append(composerTa, compBar);
+      composerEl.appendChild(compCard);
 
       paneEl.append(tabRow, tbarEl, bodyEl, composerEl);
       document.body.appendChild(paneEl);
@@ -2834,6 +2859,77 @@
       return '';
     }
 
+    const STALE_MS = 3 * 24 * 60 * 60 * 1000;
+    function isRelativeTimeStale(timeText) {
+      const s = String(timeText || '').trim();
+      if (!s) return false;
+      if (/(?:방금|just\s*now|초|sec|\d+\s*s\b|분|min|\d+\s*m\b|시간|hour|hr|\d+\s*h\b)/i.test(s) && !/(?:일|day|\d+\s*d\b|주|week|\d+\s*w\b|개월|달|month|mo\b|년|year|\d+\s*y\b)/i.test(s)) {
+        return false;
+      }
+      const dKo = /(\d+)\s*일/.exec(s);
+      if (dKo) return Number(dKo[1]) >= 3;
+      const dEn = /(\d+)\s*(?:d\b|days?\b)/i.exec(s);
+      if (dEn) return Number(dEn[1]) >= 3;
+      if (/(?:\d+\s*(?:주|개월|달|년|w\b|wks?\b|weeks?\b|mo\b|months?\b|y\b|yrs?\b|years?\b)|어제|yesterday)/i.test(s)) {
+        return !/^(?:어제|yesterday)$/i.test(s);
+      }
+      return false;
+    }
+
+    function isTimestampStale(ts, nowMs) {
+      if (!ts) return false;
+      const ms = typeof ts === 'number' ? ts : Date.parse(String(ts));
+      if (!Number.isFinite(ms) || ms <= 0) return false;
+      return ((nowMs || Date.now()) - ms) >= STALE_MS;
+    }
+
+    function resolveCtDotState(proj, nowMs) {
+      if (!proj) return 'done';
+      if (proj.archived) return 'archived';
+      if (proj.waiting) return 'waiting';
+      if (proj.running) return 'running';
+      if (isTimestampStale(proj.lastModifiedTime || proj.updateTime, nowMs) || isRelativeTimeStale(proj.timeText)) {
+        return 'stale';
+      }
+      return 'done';
+    }
+
+    function isSidebarRowWaiting(row, cid) {
+      try {
+        if (cid && threadsByProject[cid]) {
+          for (const th of Object.values(threadsByProject[cid])) {
+            if (th && (th.waiting || th.runState === 'RUN_STATE_WAITING')) return true;
+          }
+        }
+        if (!row) return false;
+        if (row.querySelector && row.querySelector('[data-status="waiting"], [data-state="needs_you"], [data-state="waiting_on"], [aria-label*="Waiting" i], [aria-label*="Needs input" i], [aria-label*="입력 대기"], [aria-label*="승인 대기"], [aria-label*="질문"], [class*="bg-yellow"], [class*="bg-amber"]')) {
+          return true;
+        }
+        const rowTxt = String(row.textContent || '');
+        if (/(?:입력\s*대기|승인\s*대기|질문\s*대기|확인\s*필요|Needs\s*input|Needs\s*attention|Approval\s*required)/i.test(rowTxt)) {
+          return true;
+        }
+        let cur = row;
+        for (let up = 0; up < 4 && cur; up++, cur = cur.parentElement) {
+          let prev = cur.previousElementSibling;
+          let hops = 0;
+          while (prev && hops < 12) {
+            hops++;
+            const hasRow = prev.matches?.('[data-testid="conversation-row-sidebar"]') || prev.querySelector?.('[data-testid="conversation-row-sidebar"]');
+            if (!hasRow) {
+              const txt = String(prev.textContent || '').trim();
+              if (txt && txt.length <= 28) {
+                if (/^(?:입력\s*대기|승인\s*대기|질문\s*대기|확인\s*필요|Needs\s*input|Needs\s*attention|Waiting\s*for\s*(?:user|input|approval))/i.test(txt)) return true;
+                if (/^(?:실행\s*중|작업\s*중|Running|대기\s*중|Idle|고정됨|Pinned|최근|Recent)/i.test(txt)) return false;
+              }
+            }
+            prev = prev.previousElementSibling;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
     function isSidebarRowRunning(row, cid) {
       try {
         if (cid && threadsByProject[cid]) {
@@ -2877,15 +2973,19 @@
         if (meta.tag) {
           row.dataset.agCtTag = meta.tag;
           const archived = CT_ARCHIVED_RE.test(meta.tag);
+          const waiting = archived ? false : isSidebarRowWaiting(row, cid);
+          const running = archived ? false : isSidebarRowRunning(row, cid);
           next[cid] = {
             id: cid,
             title: meta.title || domProjects[cid]?.title || '컨트롤 타워',
             timeText: meta.timeText || '',
             archived,
-            running: archived ? false : isSidebarRowRunning(row, cid),
+            waiting,
+            running,
             order: i,
             rowEl: row,
           };
+          next[cid].dotState = resolveCtDotState(next[cid]);
           rememberKnownCt(cid, next[cid].title);
           stripTagFromTextNodes(row, false);
         }
@@ -2927,6 +3027,7 @@
         for (let i = 0; i < gs.length; i++) gs[i].remove();
         domProjects = {};
         activeProjectId = '';
+        window.__agCtActive = false;
         lastGroupSig = '';
         renderPane();
         return;
@@ -2938,6 +3039,7 @@
       const nextActive = isCtNow ? (curCid || '__active_ct__') : '';
       if (nextActive !== activeProjectId) {
         activeProjectId = nextActive;
+        window.__agCtActive = Boolean(activeProjectId);
         dropdownOpen = false;
         selectedThreadId = '';
         threadFrameEl = null;
@@ -2987,11 +3089,16 @@
       const lbl = getCtLabels();
       const items = Object.values(domProjects)
         .filter(p => !hiddenCts[p.id])
-        .map(p => ({ ...p, archived: typeof archOverrides[p.id] === 'boolean' ? archOverrides[p.id] : Boolean(p.archived) }))
+        .map(p => {
+          const archived = typeof archOverrides[p.id] === 'boolean' ? archOverrides[p.id] : Boolean(p.archived);
+          const np = { ...p, archived };
+          np.dotState = resolveCtDotState(np);
+          return np;
+        })
         .sort((a, b) => a.order - b.order);
       const activeItems = items.filter(p => !p.archived);
       const archivedItems = items.filter(p => p.archived);
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.running ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'done'}`).join('|');
       const ls = group.querySelector('.ag-rct-list');
       const needRebuild = recreated || forceRebuild || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
 
@@ -3007,7 +3114,7 @@
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'ag-rct-item-main';
-            const d = document.createElement('span'); d.className = 'ag-rct-dot ' + (proj.archived ? 'archived' : (proj.running ? 'running' : 'idle'));
+            const d = document.createElement('span'); d.className = 'ag-rct-dot ' + (proj.dotState || resolveCtDotState(proj));
             const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title;
             btn.append(d, n);
             if (proj.timeText) {

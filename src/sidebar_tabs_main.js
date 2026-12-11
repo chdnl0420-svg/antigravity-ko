@@ -229,6 +229,22 @@ function ensureRemoteView(ownerWin) {
     },
   });
   try { view.webContents.setBackgroundThrottling(false); } catch {}
+  try {
+    const ses = view.webContents.session;
+    if (ses && !ses.__agKoMediaPermBound) {
+      ses.__agKoMediaPermBound = true;
+      ses.setPermissionRequestHandler((_wc, permission, callback) => {
+        if (permission === 'media' || permission === 'audioCapture' || permission === 'clipboard-read' || permission === 'clipboard-sanitized-write') {
+          callback(true);
+          return;
+        }
+        callback(false);
+      });
+      ses.setPermissionCheckHandler((_wc, permission) => {
+        return permission === 'media' || permission === 'audioCapture' || permission === 'clipboard-read' || permission === 'clipboard-sanitized-write';
+      });
+    }
+  } catch {}
   view.setBackgroundColor('#0f1115');
   view.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedRemoteControlUrl(url)) return { action: 'allow' };

@@ -728,7 +728,7 @@
               finish(ev.data);
             }
           };
-          const timer = setTimeout(() => finish({ ok: false, items: [], error: '시간 초과' }), 5000);
+          const timer = setTimeout(() => finish({ ok: false, items: [], error: '시간 초과' }), 10000);
           window.addEventListener('message', onMsg);
           window.top.postMessage({ type: 'AG_THREAD_DETAIL_REQUEST', reqId, threadId: tid, force: Boolean(force) }, '*');
         } catch {
@@ -766,51 +766,65 @@
         return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       } catch { return ''; }
     }
-    function rctRenderReadableMarkdownHtml(raw) {
-      const esc = s => String(s || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-      const inline = s => {
-        let h = esc(s);
-        const codeTokens = [];
-        h = h.replace(/`([^`\n]{1,120})`/g, (_, code) => {
-          const idx = codeTokens.push(`<code style="background:rgba(148,163,184,0.18);padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#e2e8f0;">${code}</code>`) - 1;
-          return `\x00AGCODE${idx}\x00`;
-        });
-        h = h.replace(/\*\*([^*\n]{1,200})\*\*/g, '<strong style="color:#f8fafc;font-weight:700;">$1</strong>');
-        h = h.replace(/\x00AGCODE(\d+)\x00/g, (_, idx) => codeTokens[Number(idx)] || '');
-        return h;
-      };
+    function rctAppendInlineMarkdownNodes(parent, text) {
+      const s = String(text || '');
+      const re = /(`[^`\n]{1,120}`|\*\*[^*\n]{1,200}\*\*)/g;
+      let last = 0;
+      let m;
+      while ((m = re.exec(s)) !== null) {
+        if (m.index > last) parent.appendChild(document.createTextNode(s.slice(last, m.index)));
+        const tok = m[1];
+        if (tok.startsWith('`')) {
+          const code = document.createElement('code');
+          code.style.cssText = 'background:rgba(148,163,184,0.18);padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#e2e8f0;';
+          code.textContent = tok.slice(1, -1);
+          parent.appendChild(code);
+        } else {
+          const strong = document.createElement('strong');
+          strong.style.cssText = 'color:#f8fafc;font-weight:700;';
+          strong.textContent = tok.slice(2, -2);
+          parent.appendChild(strong);
+        }
+        last = re.lastIndex;
+      }
+      if (last < s.length) parent.appendChild(document.createTextNode(s.slice(last)));
+    }
+    function rctAppendReadableMarkdownNodes(container, raw) {
+      while (container.firstChild) container.removeChild(container.firstChild);
       const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
-      const blocks = [];
-      let ulItems = [];
-      const flushUl = () => {
-        if (!ulItems.length) return;
-        blocks.push(`<ul style="margin:4px 0;padding-left:18px;display:flex;flex-direction:column;gap:3px;">${ulItems.join('')}</ul>`);
-        ulItems = [];
-      };
+      let curUl = null;
+      const flushUl = () => { curUl = null; };
       for (let i = 0; i < lines.length; i++) {
         const ln = lines[i].trim();
         if (!ln) { flushUl(); continue; }
         const hm = /^#{1,4}\s+(.+)$/.exec(ln);
         if (hm) {
           flushUl();
-          blocks.push(`<div style="font-size:12.5px;font-weight:700;color:#f8fafc;margin:6px 0 2px;">${inline(hm[1])}</div>`);
+          const hd = document.createElement('div');
+          hd.style.cssText = 'font-size:12.5px;font-weight:700;color:#f8fafc;margin:6px 0 2px;';
+          rctAppendInlineMarkdownNodes(hd, hm[1]);
+          container.appendChild(hd);
           continue;
         }
         const bm = /^(?:[-*•]|\d+[.)])\s+(.+)$/.exec(ln);
         if (bm) {
-          ulItems.push(`<li style="line-height:1.55;">${inline(bm[1])}</li>`);
+          if (!curUl) {
+            curUl = document.createElement('ul');
+            curUl.style.cssText = 'margin:4px 0;padding-left:18px;display:flex;flex-direction:column;gap:3px;';
+            container.appendChild(curUl);
+          }
+          const li = document.createElement('li');
+          li.style.cssText = 'line-height:1.55;';
+          rctAppendInlineMarkdownNodes(li, bm[1]);
+          curUl.appendChild(li);
           continue;
         }
         flushUl();
-        blocks.push(`<p style="margin:3px 0;line-height:1.55;">${inline(ln)}</p>`);
+        const p = document.createElement('p');
+        p.style.cssText = 'margin:3px 0;line-height:1.55;';
+        rctAppendInlineMarkdownNodes(p, ln);
+        container.appendChild(p);
       }
-      flushUl();
-      return blocks.join('');
     }
     function requestRemoteThreadsViaBridge(projectConvId, force) {
       return new Promise(resolve => {
@@ -2087,6 +2101,7 @@
         .ag-rct-dot { width: 6px !important; height: 6px !important; border-radius: 50% !important; background: #818cf8 !important; box-shadow: 0 0 8px #818cf8 !important; flex-shrink: 0 !important; }
         .ag-rct-dot.running { background: #60a5fa !important; box-shadow: 0 0 8px #60a5fa !important; }
         .ag-rct-dot.idle { background: #22c55e !important; box-shadow: none !important; }
+        .ag-rct-dot.archived { background: #64748b !important; box-shadow: none !important; opacity: 0.65 !important; }
         .ag-rct-item {
           display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; min-width: 0 !important;
           padding: 8px 10px !important; border-radius: 8px !important; border: 1px solid rgba(129, 140, 248, 0.22) !important; border-left: 3px solid #6366f1 !important;
@@ -2421,7 +2436,7 @@
                 togBtn.type = 'button';
                 togBtn.style.cssText = 'align-self:flex-start;margin-top:4px;padding:2px 8px;border:1px solid rgba(147,197,253,0.35);border-radius:6px;background:rgba(30,58,138,0.35);color:#93c5fd;font-size:11px;cursor:pointer;';
                 const syncInst = () => {
-                  bodyBox.innerHTML = rctRenderReadableMarkdownHtml(expanded ? rawText : previewText);
+                  rctAppendReadableMarkdownNodes(bodyBox, expanded ? rawText : previewText);
                   togBtn.textContent = expanded ? '접기' : '전체 지시 펼치기';
                 };
                 syncInst();
@@ -2429,7 +2444,7 @@
                 txtEl.append(bodyBox, togBtn);
               } else if (isAsst || isInst) {
                 txtEl.style.cssText = 'font-size:12px;line-height:1.55;color:#e2e8f0;word-break:break-word;';
-                txtEl.innerHTML = rctRenderReadableMarkdownHtml(rawText);
+                rctAppendReadableMarkdownNodes(txtEl, rawText);
               } else {
                 txtEl.style.cssText = 'font-size:11px;line-height:1.5;color:#cbd5e1;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
                 txtEl.textContent = rawText;
@@ -2648,6 +2663,38 @@
       return '';
     }
 
+    function isSidebarRowRunning(row, cid) {
+      try {
+        if (cid && threadsByProject[cid]) {
+          for (const th of Object.values(threadsByProject[cid])) {
+            if (th && th.runState === 'RUN_STATE_RUNNING') return true;
+          }
+        }
+        if (!row) return false;
+        if (row.querySelector && row.querySelector('[class*="animate-spin"], [class*="animate-pulse"], [role="progressbar"], [data-status="running"]')) {
+          return true;
+        }
+        let cur = row;
+        for (let up = 0; up < 4 && cur; up++, cur = cur.parentElement) {
+          let prev = cur.previousElementSibling;
+          let hops = 0;
+          while (prev && hops < 12) {
+            hops++;
+            const hasRow = prev.matches?.('[data-testid="conversation-row-sidebar"]') || prev.querySelector?.('[data-testid="conversation-row-sidebar"]');
+            if (!hasRow) {
+              const txt = String(prev.textContent || '').trim();
+              if (txt && txt.length <= 24) {
+                if (/^(?:실행\s*중|작업\s*중|Running|In\s*progress)/i.test(txt)) return true;
+                if (/^(?:대기\s*중|Idle|고정됨|Pinned|최근|Recent)/i.test(txt)) return false;
+              }
+            }
+            prev = prev.previousElementSibling;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
     function scanSidebarForControlTowers() {
       const next = {};
       const rows = collectSidebarRows();
@@ -2658,11 +2705,13 @@
         const meta = extractRowMeta(row);
         if (meta.tag) {
           row.dataset.agCtTag = meta.tag;
+          const archived = CT_ARCHIVED_RE.test(meta.tag);
           next[cid] = {
             id: cid,
             title: meta.title || domProjects[cid]?.title || '컨트롤 타워',
             timeText: meta.timeText || '',
-            archived: CT_ARCHIVED_RE.test(meta.tag),
+            archived,
+            running: archived ? false : isSidebarRowRunning(row, cid),
             order: i,
             rowEl: row,
           };
@@ -2771,7 +2820,7 @@
         .sort((a, b) => a.order - b.order);
       const activeItems = items.filter(p => !p.archived);
       const archivedItems = items.filter(p => p.archived);
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.running ? 1 : 0}`).join('|');
       const ls = group.querySelector('.ag-rct-list');
       const needRebuild = recreated || forceRebuild || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
 
@@ -2787,7 +2836,7 @@
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'ag-rct-item-main';
-            const d = document.createElement('span'); d.className = 'ag-rct-dot';
+            const d = document.createElement('span'); d.className = 'ag-rct-dot ' + (proj.archived ? 'archived' : (proj.running ? 'running' : 'idle'));
             const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title;
             btn.append(d, n);
             if (proj.timeText) {

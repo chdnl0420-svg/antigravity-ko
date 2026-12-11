@@ -550,6 +550,11 @@
           background: #60a5fa !important;
           box-shadow: 0 0 8px #60a5fa !important;
         }
+        .ag-proj-dot.archived {
+          background: #64748b !important;
+          box-shadow: none !important;
+          opacity: 0.65 !important;
+        }
         .ag-proj-dropdown {
           position: absolute !important;
           top: 36px !important;
@@ -1961,6 +1966,37 @@
       }
     }
 
+    function isSidebarRowRunning(row, cid) {
+      try {
+        if (cid && cid === activeProjectId && Array.isArray(threadsList)) {
+          if (threadsList.some(th => th && th.runState === 'RUN_STATE_RUNNING')) return true;
+        }
+        const targetRow = row || (cid ? document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${cid}"]`) : null);
+        if (!targetRow) return false;
+        if (targetRow.querySelector && targetRow.querySelector('[class*="animate-spin"], [class*="animate-pulse"], [role="progressbar"], [data-status="running"]')) {
+          return true;
+        }
+        let cur = targetRow;
+        for (let up = 0; up < 4 && cur; up++, cur = cur.parentElement) {
+          let prev = cur.previousElementSibling;
+          let hops = 0;
+          while (prev && hops < 12) {
+            hops++;
+            const hasRow = prev.matches?.('[data-testid="conversation-row-sidebar"]') || prev.querySelector?.('[data-testid="conversation-row-sidebar"]');
+            if (!hasRow) {
+              const txt = String(prev.textContent || '').trim();
+              if (txt && txt.length <= 24) {
+                if (/^(?:실행\s*중|작업\s*중|Running|In\s*progress)/i.test(txt)) return true;
+                if (/^(?:대기\s*중|Idle|고정됨|Pinned|최근|Recent)/i.test(txt)) return false;
+              }
+            }
+            prev = prev.previousElementSibling;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
     function buildControlTowerItemEl(proj, lbl) {
       const wrap = document.createElement('div');
       wrap.className = 'ag-ct-item-wrap';
@@ -1974,7 +2010,7 @@
       mainBtn.type = 'button';
       mainBtn.className = 'ag-ct-item-main';
       const dot = document.createElement('span');
-      dot.className = 'ag-ct-group-dot';
+      dot.className = 'ag-proj-dot' + (proj.archived ? ' archived' : (proj.running ? ' running' : ''));
       const name = document.createElement('span');
       name.className = 'ag-ct-item-name';
       name.textContent = cleanTitle;
@@ -2096,12 +2132,15 @@
       }
 
       const lbl = getCtLabels();
-      const items = Object.values(projectsMap || {}).sort((a, b) =>
+      const items = Object.values(projectsMap || {}).map(p => ({
+        ...p,
+        running: p?.archived ? false : isSidebarRowRunning(null, p?.id),
+      })).sort((a, b) =>
         String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
       );
       const activeItems = items.filter(p => !p?.archived);
       const archivedItems = items.filter(p => Boolean(p?.archived));
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.running ? 1 : 0}`).join('|');
       const list = group.querySelector('.ag-ct-list');
       if (!recreated && !forceRebuild && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
         const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');

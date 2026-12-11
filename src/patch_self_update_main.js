@@ -15,6 +15,86 @@ let lastCheckedAt = 0;
 let checking = false;
 let updating = false;
 let lastError = null;
+let notesCache = { key: '', fetchedAt: 0, data: null };
+
+function parseGithubRepo() {
+  const m = /github\.com\/([^/]+)\/([^/.]+)/i.exec(PATCH_REPO_URL);
+  return m ? { owner: m[1], repo: m[2] } : null;
+}
+
+function formatCommitItems(rawCommits) {
+  if (!Array.isArray(rawCommits)) return [];
+  const items = [];
+  for (const c of rawCommits) {
+    const sha = typeof c?.sha === 'string' ? c.sha.slice(0, 7) : '';
+    const msg = String(c?.commit?.message || '').trim();
+    if (!msg) continue;
+    const lines = msg.split(/\r?\n/);
+    const title = lines[0].trim();
+    const body = lines.slice(1).join('\n').trim();
+    const date = String(c?.commit?.author?.date || c?.commit?.committer?.date || '').trim();
+    items.push({ sha, title, body, date });
+  }
+  return items;
+}
+
+async function fetchPatchNotes() {
+  const current = readInstalledCommit();
+  const latest = latestCommit || '';
+  const cacheKey = `${current}->${latest}`;
+  if (notesCache.key === cacheKey && notesCache.data && Date.now() - notesCache.fetchedAt < 2 * 60 * 1000) {
+    return notesCache.data;
+  }
+  const gh = parseGithubRepo();
+  if (!gh) {
+    return { ok: false, currentCommit: current, latestCommit: latest, aheadBy: 0, commits: [], error: '저장소 정보를 확인할 수 없습니다.' };
+  }
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'antigravity-ko' };
+  try {
+    if (current) {
+      const targetRef = latest || PATCH_REPO_BRANCH;
+      const cmpUrl = `https://api.github.com/repos/${gh.owner}/${gh.repo}/compare/${encodeURIComponent(current)}...${encodeURIComponent(targetRef)}`;
+      const res = await fetch(cmpUrl, { headers, signal: AbortSignal.timeout(10000) });
+      if (res.ok) {
+        const json = await res.json();
+        const commits = formatCommitItems(json?.commits).reverse().slice(0, 50);
+        const aheadBy = Number(json?.ahead_by || commits.length);
+        const data = {
+          ok: true,
+          source: 'compare',
+          upToDate: aheadBy === 0 && commits.length === 0,
+          currentCommit: current,
+          latestCommit: latest || String(json?.commits?.[json.commits.length - 1]?.sha || ''),
+          aheadBy,
+          commits,
+          error: null,
+        };
+        notesCache = { key: cacheKey, fetchedAt: Date.now(), data };
+        return data;
+      }
+    }
+    const listUrl = `https://api.github.com/repos/${gh.owner}/${gh.repo}/commits?sha=${encodeURIComponent(PATCH_REPO_BRANCH)}&per_page=15`;
+    const res = await fetch(listUrl, { headers, signal: AbortSignal.timeout(10000) });
+    if (res.ok) {
+      const json = await res.json();
+      const commits = formatCommitItems(json);
+      const data = {
+        ok: true,
+        source: 'recent',
+        currentCommit: current,
+        latestCommit: latest || (commits[0]?.sha || ''),
+        aheadBy: commits.length,
+        commits,
+        error: null,
+      };
+      notesCache = { key: cacheKey, fetchedAt: Date.now(), data };
+      return data;
+    }
+    return { ok: false, currentCommit: current, latestCommit: latest, aheadBy: 0, commits: [], error: `패치노트 조회 실패 (HTTP ${res.status})` };
+  } catch (err) {
+    return { ok: false, currentCommit: current, latestCommit: latest, aheadBy: 0, commits: [], error: err?.message || '네트워크 오류로 패치노트를 불러오지 못했습니다.' };
+  }
+}
 
 function readInstalledCommit() {
   if (installedCommit !== null) return installedCommit;
@@ -155,6 +235,12 @@ ipcMain.handle('ag-ko-patch-update-status', async (event, forceCheck) => {
   if (!isValidHubSender(event)) return { available: false };
   if (forceCheck || Date.now() - lastCheckedAt > 60 * 1000) await checkForPatchUpdate();
   return getStatus();
+});
+
+ipcMain.handle('ag-ko-patch-update-notes', async (event) => {
+  if (!isValidHubSender(event)) return { ok: false, commits: [] };
+  if (!latestCommit) await checkForPatchUpdate();
+  return fetchPatchNotes();
 });
 
 ipcMain.handle('ag-ko-patch-update-install', async (event) => {

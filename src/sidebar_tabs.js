@@ -513,7 +513,8 @@
 
     function syncRemoteWebview(forceNavigate, customUrl) {
       if (!ipc || isSshWindow) return;
-      if (activeTab !== 'remote') {
+      const modalBlocking = Boolean(document.querySelector('[data-ag-ko-modal-open="1"]'));
+      if (activeTab !== 'remote' || modalBlocking) {
         if (lastBoundsKey !== 'hidden') {
           lastBoundsKey = 'hidden';
           ipc.invoke('ag-ko-remote-view-sync', { visible: false }).catch(() => {});
@@ -667,6 +668,7 @@
       if (!document.body) return setTimeout(start, 20);
       new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
       window.addEventListener('resize', () => { if (activeTab === 'remote') syncRemoteWebview(false); }, { passive: true });
+      window.addEventListener('ag-ko-modal-visibility', () => { if (activeTab === 'remote') syncRemoteWebview(false); });
       window.addEventListener('beforeunload', () => {
         if (ipc) ipc.invoke('ag-ko-remote-view-sync', { visible: false }).catch(() => {});
       });

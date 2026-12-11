@@ -678,6 +678,20 @@
       return { ok: true, threadId: tid, runState, title, stepCount, items };
     }
 
+    async function rctSendRemoteThreadMessage(threadId, text) {
+      const tid = String(threadId || '').trim();
+      const msg = String(text || '').trim();
+      if (!RCT_UUID_EXACT_RE.test(tid)) return { ok: false, error: '올바른 스레드 ID가 아닙니다.' };
+      if (!msg) return { ok: false, error: '메시지를 입력해 주세요.' };
+      if (!rctProxySpy.url || !rctProxySpy.uuid) return { ok: false, error: '원격 프록시 세션 대기 중' };
+      const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage', {
+        cascadeId: tid,
+        items: [{ text: msg }],
+      }).catch(() => null);
+      if (!res) return { ok: false, error: '메시지 전송 실패' };
+      return { ok: true, threadId: tid };
+    }
+
     if (window === window.top) {
       window.addEventListener('message', async ev => {
         if (!ev || !ev.data || !ev.source) return;
@@ -701,6 +715,13 @@
             ev.source.postMessage({ type: 'AG_THREAD_DETAIL_RESPONSE', reqId: ev.data.reqId, ...res }, '*');
           } catch {
             ev.source.postMessage({ type: 'AG_THREAD_DETAIL_RESPONSE', reqId: ev.data.reqId, ok: false, threadId: ev.data.threadId || '', items: [] }, '*');
+          }
+        } else if (ev.data.type === 'AG_THREAD_SEND_REQUEST') {
+          try {
+            const res = await rctSendRemoteThreadMessage(ev.data.threadId, ev.data.text);
+            ev.source.postMessage({ type: 'AG_THREAD_SEND_RESPONSE', reqId: ev.data.reqId, ...res }, '*');
+          } catch {
+            ev.source.postMessage({ type: 'AG_THREAD_SEND_RESPONSE', reqId: ev.data.reqId, ok: false, error: '메시지 전송 실패' }, '*');
           }
         }
       });
@@ -735,6 +756,68 @@
           resolve({ ok: false, items: [] });
         }
       });
+    }
+
+    function requestRemoteThreadSendViaBridge(threadId, text) {
+      return new Promise(resolve => {
+        try {
+          const tid = String(threadId || '').trim();
+          const msg = String(text || '').trim();
+          if (!RCT_UUID_EXACT_RE.test(tid) || !msg) { resolve({ ok: false, error: '전송할 내용이 없습니다.' }); return; }
+          if (window === window.top) {
+            rctSendRemoteThreadMessage(tid, msg).then(resolve).catch(() => resolve({ ok: false, error: '전송 실패' }));
+            return;
+          }
+          const reqId = 'rtsend_' + Math.random().toString(36).slice(2);
+          let done = false;
+          const finish = res => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(res || { ok: false, error: '전송 실패' });
+          };
+          const onMsg = ev => {
+            if (ev && ev.data && ev.data.type === 'AG_THREAD_SEND_RESPONSE' && ev.data.reqId === reqId) {
+              finish(ev.data);
+            }
+          };
+          const timer = setTimeout(() => finish({ ok: false, error: '전송 시간 초과' }), 10000);
+          window.addEventListener('message', onMsg);
+          window.top.postMessage({ type: 'AG_THREAD_SEND_REQUEST', reqId, threadId: tid, text: msg }, '*');
+        } catch {
+          resolve({ ok: false, error: '전송 실패' });
+        }
+      });
+    }
+
+    const rctThreadDrafts = new Map();
+    function resolveThreadIdFromChatLink(linkEl, curProjId, threads) {
+      if (!linkEl) return '';
+      const pLow = String(curProjId || '').toLowerCase();
+      const href = String(linkEl.getAttribute?.('href') || '').trim();
+      const lowerHref = href.toLowerCase();
+      if (/^file:/i.test(lowerHref)) return '';
+      if (/^https?:\/\//i.test(lowerHref) && !/\/c\/[a-f0-9-]{36}/i.test(lowerHref)) return '';
+      if (/^conversation:\/\//i.test(lowerHref) || /\/c\/[a-f0-9-]{36}/i.test(lowerHref)) {
+        const m = UUID_RE.exec(href);
+        if (m && m[1].toLowerCase() !== pLow) return m[1];
+      }
+      const attrId = String(linkEl.getAttribute?.('data-cascade-id') || linkEl.getAttribute?.('data-conversation-id') || '').trim();
+      if (attrId && UUID_RE.test(attrId) && attrId.toLowerCase() !== pLow) return attrId;
+      if (!href || href === '#' || /^javascript:/i.test(lowerHref) || /^conversation:/i.test(lowerHref)) {
+        const txt = String(linkEl.textContent || '').replace(/^[\s∷•●·]+/, '').replace(/[\s>›»→]+$/, '').trim().toLowerCase();
+        if (txt && txt.length >= 2 && Array.isArray(threads) && threads.length) {
+          const exact = threads.find(t => String(t?.title || '').trim().toLowerCase() === txt);
+          if (exact && exact.id) return exact.id;
+          const partial = threads.filter(t => {
+            const tt = String(t?.title || '').trim().toLowerCase();
+            return tt && (tt.includes(txt) || txt.includes(tt));
+          });
+          if (partial.length === 1 && partial[0].id) return partial[0].id;
+        }
+      }
+      return '';
     }
     const rctThreadDetailCache = new Map();
     let rctThreadDetailAutoTimer = null;
@@ -2454,7 +2537,65 @@
             }
           }
 
-          wrap.append(subHdr, scroller);
+          const composer = document.createElement('div');
+          composer.style.cssText = 'flex:0 0 auto;border-top:1px solid rgba(148,163,184,0.16);padding:8px 10px;background:#111827;display:flex;flex-direction:column;gap:4px;';
+          const compRow = document.createElement('div');
+          compRow.style.cssText = 'display:flex;align-items:flex-end;gap:6px;';
+          const ta = document.createElement('textarea');
+          ta.rows = 1;
+          ta.placeholder = '스레드에 메시지 보내기…';
+          ta.value = rctThreadDrafts.get(cur.id) || '';
+          ta.style.cssText = 'flex:1 1 auto;min-width:0;max-height:96px;resize:none;padding:7px 9px;border-radius:9px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#f1f5f9;font-size:12.5px;line-height:1.4;outline:none;font-family:inherit;box-sizing:border-box;';
+          const sendBtn = document.createElement('button');
+          sendBtn.type = 'button';
+          sendBtn.textContent = '→';
+          sendBtn.setAttribute('aria-label', '스레드에 메시지 전송');
+          sendBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
+          const errEl = document.createElement('div');
+          errEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;padding:0 2px;';
+          const syncSendBtn = () => {
+            const empty = !ta.value.trim();
+            sendBtn.disabled = empty;
+            sendBtn.style.opacity = empty ? '0.45' : '1';
+          };
+          syncSendBtn();
+          ta.addEventListener('input', () => {
+            rctThreadDrafts.set(cur.id, ta.value);
+            ta.style.height = 'auto';
+            ta.style.height = Math.min(96, ta.scrollHeight) + 'px';
+            errEl.style.display = 'none';
+            syncSendBtn();
+          });
+          const doSend = async () => {
+            const msg = ta.value.trim();
+            if (!msg || sendBtn.disabled) return;
+            sendBtn.disabled = true;
+            sendBtn.style.opacity = '0.5';
+            errEl.style.display = 'none';
+            const res = await requestRemoteThreadSendViaBridge(cur.id, msg);
+            if (res && res.ok) {
+              ta.value = '';
+              ta.style.height = 'auto';
+              rctThreadDrafts.delete(cur.id);
+              if (activeProjectId) recordThread(activeProjectId, cur.id, detState?.data?.title || cur.title || '스레드', 'RUN_STATE_RUNNING');
+              setTimeout(() => rctEnsureThreadDetailLoaded(cur.id, true), 650);
+            } else {
+              errEl.textContent = res?.error || '메시지를 전송하지 못했습니다.';
+              errEl.style.display = 'block';
+            }
+            syncSendBtn();
+          };
+          ta.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+              ev.preventDefault();
+              void doSend();
+            }
+          });
+          sendBtn.addEventListener('click', () => { void doSend(); });
+          compRow.append(ta, sendBtn);
+          composer.append(compRow, errEl);
+
+          wrap.append(subHdr, scroller, composer);
           bodyEl.appendChild(wrap);
           setTimeout(() => { try { scroller.scrollTop = scroller.scrollHeight; } catch {} }, 20);
         }
@@ -2939,6 +3080,26 @@
         styleSidebar(false);
       });
     }
+
+    document.addEventListener('click', ev => {
+      if (!activeProjectId || !ev || !ev.target || !ev.target.closest) return;
+      if (ev.target.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal, [data-testid="agent-input-box"]')) return;
+      if (!ev.target.closest('[data-testid="conversation-view"], [data-markdown-root]')) return;
+      const link = ev.target.closest('a, button[data-cascade-id], [role="link"]');
+      if (!link) return;
+      const tid = resolveThreadIdFromChatLink(link, activeProjectId, getThreadsForProject(activeProjectId));
+      if (!tid) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      recordThread(activeProjectId, tid, String(link.textContent || '').replace(/^[\s∷•●·]+/, '').replace(/[\s>›»→]+$/, '').trim() || '스레드', 'RUN_STATE_IDLE');
+      selectedThreadId = tid;
+      activePaneTab = 'threads';
+      paneCollapsed = false;
+      dropdownOpen = false;
+      if (bodyEl) bodyEl.dataset.agDetailSig = '';
+      rctEnsureThreadDetailLoaded(tid, true);
+      renderPane();
+    }, true);
 
     document.addEventListener('click', () => { if (dropdownOpen) { dropdownOpen = false; renderDropdown(); } });
     document.addEventListener('focusin', ev => {

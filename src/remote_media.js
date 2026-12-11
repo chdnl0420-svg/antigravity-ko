@@ -38,6 +38,7 @@
     }
 
     const NON_HOST_BTN_RE = /^(?:원격 대화|Remote Conversations|플러그인|Plugins|새 대화|New Chat|대화|Chats?|설정|Settings|열기|닫기|메뉴|Menu|Inbox|컨트롤 타워|새로 만들기|\+\s*새로 만들기|＋\s*새로 만들기)$/i;
+    const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
     let syncedTopHostLabel = '';
 
     function matchSinglePrefixInMap(hosts, label) {
@@ -60,25 +61,33 @@
       if (window !== window.top) return syncedTopHostLabel || '';
       const hostMap = (hosts && typeof hosts === 'object') ? hosts : (cachedCfg?.hosts || {});
       const hasHosts = Object.keys(hostMap).length > 0;
+      let sawDisconnectedBtn = false;
       try {
         const btns = document.querySelectorAll('button, [role="button"]');
         // 1) 등록된 hosts 맵의 이름/별칭과 일치하는 상·하단 PC 선택 버튼 최우선 매칭
         if (hasHosts) {
           for (let i = 0; i < btns.length; i++) {
             const b = btns[i];
-            const t = (b.textContent || '').replace(/^[\s•●·○◉]+/, '').replace(/[\s✓✔⌄∨v▾▼▽❯›⌵﹀^]+$/, '').trim();
-            if (!t || t.length > 60 || NON_HOST_BTN_RE.test(t)) continue;
+            const t = (b.textContent || '').replace(/^[\s•●·○◉☁]+/, '').replace(/[\s✓✔⌄∨v▾▼▽❯›⌵﹀^]+$/, '').trim();
+            if (!t || t.length > 60) continue;
             const r = b.getBoundingClientRect();
-            if ((r.bottom > window.innerHeight - 96 && r.left < 340) || (r.bottom > 0 && r.top < 140 && r.left < 280)) {
-              if (matchHostInMap(hostMap, t) || matchSinglePrefixInMap(hostMap, t)) return t;
+            const inSwitcherZone = (r.bottom > window.innerHeight - 96 && r.left < 340) || (r.bottom > 0 && r.top < 140 && r.left < 280);
+            if (!inSwitcherZone) continue;
+            if (CLOUD_DISCONNECTED_RE.test(t)) {
+              sawDisconnectedBtn = true;
+              continue;
             }
+            if (NON_HOST_BTN_RE.test(t)) continue;
+            if (matchHostInMap(hostMap, t) || matchSinglePrefixInMap(hostMap, t)) return t;
           }
         }
       } catch {}
+      // 원격 PC 미연결 상태("Remote Conversations" / "원격 대화")면 로컬/옛 기억값으로 폴백하지 않음
+      if (sawDisconnectedBtn) return '__DISCONNECTED__';
       // 2) 사용자가 직접 선택한 인스턴스 기억값 (대화 제목 오탐 방지)
       try {
         const saved = (localStorage.getItem('ag_ko_last_remote_instance') || localStorage.getItem('ag_mobile_last_remote_instance') || '').trim();
-        if (saved) return saved;
+        if (saved && !CLOUD_DISCONNECTED_RE.test(saved)) return saved;
       } catch {}
       return '';
     }
@@ -112,6 +121,12 @@
       if (!cfg) return null;
       const entries = Object.entries(cfg.hosts || {}).filter(([, h]) => h && h.url);
       const label = detectSelectedHostLabel(cfg.hosts);
+      // 원격 PC 미연결 상태에서는 로컬/기본 PC 터널로 절대 폴백하지 않고 null 반환 (컨트롤 타워 숨김)
+      if (label === '__DISCONNECTED__') {
+        window.__agKoManualSessionHost = '';
+        window.__agKoManualSessionLabel = '';
+        return null;
+      }
       const manualKey = String(window.__agKoManualSessionHost || '').trim();
       if (manualKey && cfg.hosts && cfg.hosts[manualKey] && cfg.hosts[manualKey].url) {
         const curLbl = String(label || '').trim().toLowerCase();
@@ -166,11 +181,11 @@
           return null;
         }
       }
-      if (cfg.url) return cfg;
-      if (entries.length === 1) {
-        const [, h0] = entries[0];
-        return { url: String(h0.url).trim().replace(/\/+$/, ''), token: String(h0.token || '').trim() || cfg.token, hosts: cfg.hosts };
+      if (entries.length) {
+        // 원격 PC가 아직 선택·연결되지 않은 상태에서는 로컬/단일 기본 URL로 폴백하지 않음
+        return null;
       }
+      if (cfg.url && label) return cfg;
       return null;
     }
     window.__agKoResolveMediaCfg = resolveMediaConfig;

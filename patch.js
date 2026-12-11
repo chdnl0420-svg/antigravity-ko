@@ -212,6 +212,7 @@ function apply() {
     'try { require("./turbo_approve_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./sidebar_tabs_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./project_mode_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
+    'try { require("./computer_use_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n' +
     'try { require("./patch_self_update_main.js"); } catch (e) { console.warn("[ag-ko]", e); }\n';
   const mainNew = main.replace(/^(["']use strict["'];?\s*\n)?/, m => m + inj);
   contents.set('dist/main.js', Buffer.from(mainNew, 'utf8'));
@@ -231,6 +232,9 @@ function apply() {
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));
+  addFile('computer_use_main.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_main.js')));
+  addFile('computer_use_mcp.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_mcp.js')));
+  addFile('computer_use_worker.ps1', fs.readFileSync(path.join(HERE, 'src', 'computer_use_worker.ps1')));
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase + '\n' +

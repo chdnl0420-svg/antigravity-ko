@@ -131,7 +131,23 @@ function patchUpdater(contents, dict) {
   return true;
 }
 
+function fetchRemoteHeadShaSync() {
+  // 구버전 self_update_worker.ps1이 AG_KO_COMMIT_SHA 없이 ZIP에서 patch.js를 호출할 때
+  // ko_patch_meta.json이 비어 있지 않도록 GitHub 최신 커밋 SHA를 동기 보완한다(오프라인이면 조용히 빈 문자열 반환).
+  try {
+    const out = execSync(
+      'curl.exe -fsSL --max-time 4 -H "User-Agent: antigravity-ko-patch" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/chdnl0420-svg/antigravity-ko/commits/main"',
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }
+    );
+    const m = /"sha"\s*:\s*"([a-f0-9]{40})"/i.exec(out || '');
+    if (m) return m[1].toLowerCase();
+  } catch {}
+  return '';
+}
+
 function currentCommit() {
+  const envSha = String(process.env.AG_KO_COMMIT_SHA || '').trim();
+  if (/^[a-f0-9]{7,40}$/i.test(envSha)) return envSha.toLowerCase();
   try {
     const out = execSync('git rev-parse HEAD', { cwd: HERE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     if (/^[a-f0-9]{40}$/i.test(out)) return out.toLowerCase();
@@ -140,7 +156,7 @@ function currentCommit() {
     const meta = JSON.parse(fs.readFileSync(path.join(HERE, 'ko_patch_meta.json'), 'utf8'));
     if (typeof meta?.commit === 'string' && /^[a-f0-9]{7,40}$/i.test(meta.commit)) return meta.commit.toLowerCase();
   } catch {}
-  return '';
+  return fetchRemoteHeadShaSync();
 }
 
 function savePatchCopy(metaJson) {

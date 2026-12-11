@@ -227,12 +227,18 @@ function buildControlTowerPrompt(title, context, instructions, lang) {
   return baseInst + ctxBlock + footer;
 }
 
+const SUBAGENT_TRANSCRIPT_CACHE = new Map(); // convId -> { mtimeMs, size, found }
 function extractSubagentIdsFromTranscript(convId) {
   const found = [];
   if (!UUID_RE.test(convId)) return found;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
-    if (!fs.existsSync(logPath)) return found;
+    let st;
+    try { st = fs.statSync(logPath); } catch { return found; }
+    const cached = SUBAGENT_TRANSCRIPT_CACHE.get(convId);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.found;
+    }
     const raw = fs.readFileSync(logPath, 'utf8');
     const seen = new Set();
     const pendingRoles = [];
@@ -267,6 +273,8 @@ function extractSubagentIdsFromTranscript(convId) {
         }
       }
     }
+    if (SUBAGENT_TRANSCRIPT_CACHE.size > 200) SUBAGENT_TRANSCRIPT_CACHE.clear();
+    SUBAGENT_TRANSCRIPT_CACHE.set(convId, { mtimeMs: st.mtimeMs, size: st.size, found });
   } catch {}
   return found;
 }
@@ -542,7 +550,7 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
       parentConversationId: projectConvId,
       pageSize: 50,
       includeArchived: false,
-    }, 5000);
+    }, 2000);
     for (const c of (res?.conversations || [])) {
       if (!c?.id) continue;
       threadMap.set(c.id, {
@@ -591,7 +599,7 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
     try {
       const c = await callLocalLs('product.v1.ConversationService', 'GetConversation', {
         conversationId: item.id,
-      }, 3500);
+      }, 1500);
       if (c && c.id) {
         const liveTitle = c.annotations?.title || c.state?.summary;
         if (liveTitle) item.title = liveTitle;
@@ -599,7 +607,7 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
         if (c.state?.updateTime) item.updateTime = c.state.updateTime;
       }
     } catch {}
-    const stInfo = await localizeStepsInfo(readThreadStepsFromTranscript(item.id, item.runState), reqLang);
+    const stInfo = localizeStepsInfo(readThreadStepsFromTranscript(item.id, item.runState), reqLang);
     item.steps = stInfo.steps;
     item.focus = stInfo.focus;
   }));
@@ -791,12 +799,24 @@ function parseNumberedDirectiveSteps(rawContent) {
   return items;
 }
 
+const STEPS_TRANSCRIPT_CACHE = new Map(); // convId|runState -> { mtimeMs, size, out }
 function readThreadStepsFromTranscript(convId, runState) {
   const out = { steps: [], focus: '' };
   if (!UUID_RE.test(convId)) return out;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
-    if (!fs.existsSync(logPath)) return out;
+    let st;
+    try { st = fs.statSync(logPath); } catch { return out; }
+    const cacheKey = `${convId}|${runState || ''}`;
+    const cached = STEPS_TRANSCRIPT_CACHE.get(cacheKey);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.out;
+    }
+    const saveCache = res => {
+      if (STEPS_TRANSCRIPT_CACHE.size > 400) STEPS_TRANSCRIPT_CACHE.clear();
+      STEPS_TRANSCRIPT_CACHE.set(cacheKey, { mtimeMs: st.mtimeMs, size: st.size, out: res });
+      return res;
+    };
     const lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/);
     const objs = [];
     for (let i = 0; i < lines.length; i++) {
@@ -833,7 +853,7 @@ function readThreadStepsFromTranscript(convId, runState) {
       }
     }
     // 1순위: update_steps 도구 호출 결과가 있으면 그대로 사용
-    if (out.steps.length > 0) return out;
+    if (out.steps.length > 0) return saveCache(out);
 
     // 최근 지시(USER_INPUT 또는 상위 컨트롤 타워 SYSTEM_MESSAGE) 위치 탐색
     let lastDirIdx = -1;
@@ -847,7 +867,7 @@ function readThreadStepsFromTranscript(convId, runState) {
         lastDirIdx = i;
       }
     }
-    if (lastDirIdx < 0) return out;
+    if (lastDirIdx < 0) return saveCache(out);
 
     let latestChecklist = [];
     const toolSummaries = [];
@@ -885,7 +905,7 @@ function readThreadStepsFromTranscript(convId, runState) {
     // 2순위: 응답/보고의 마크다운 체크리스트
     if (latestChecklist.length > 0) {
       out.steps = latestChecklist;
-      return out;
+      return saveCache(out);
     }
 
     // 3순위: 최신 지시의 번호 작업 목록 + 실행 흐름(toolSummary) 매핑
@@ -901,7 +921,7 @@ function readThreadStepsFromTranscript(convId, runState) {
           status: idx < activeIdx ? 'done' : (idx === activeIdx ? 'in_progress' : 'pending'),
         }));
       }
-      return out;
+      return saveCache(out);
     }
 
     // 번호 목록이 없으면 최근 toolSummary 이력으로 작업 목록 구성
@@ -912,11 +932,13 @@ function readThreadStepsFromTranscript(convId, runState) {
         status: (!isRunning || sentFinalReport || idx < recent.length - 1) ? 'done' : 'in_progress',
       }));
     }
+    return saveCache(out);
   } catch {}
   return out;
 }
 
 const STEP_KO_CACHE = new Map();
+const STEP_KO_INFLIGHT = new Set();
 function needsKoTranslation(text) {
   const s = String(text || '').trim();
   if (!s || s.length > 220) return false;
@@ -970,7 +992,7 @@ async function translateSingleTextToKo(text, timeoutMs = 2500) {
   return key;
 }
 
-async function localizeStepsInfo(stInfo, lang) {
+function localizeStepsInfo(stInfo, lang) {
   if (!stInfo || String(lang || 'ko').toLowerCase().startsWith('en')) return stInfo;
   const steps = Array.isArray(stInfo.steps) ? stInfo.steps : [];
   const focus = String(stInfo.focus || '').trim();
@@ -981,9 +1003,15 @@ async function localizeStepsInfo(stInfo, lang) {
   if (needsKoTranslation(focus)) toTranslate.add(focus);
   if (!toTranslate.size) return stInfo;
 
-  const uncached = [...toTranslate].filter(t => !STEP_KO_CACHE.has(t));
+  // 비차단 백그라운드 번역: 캐시에 없는 문장은 원문으로 즉시 응답하고 백그라운드에서 캐시 적재
+  const uncached = [...toTranslate].filter(t => !STEP_KO_CACHE.has(t) && !STEP_KO_INFLIGHT.has(t));
   if (uncached.length > 0) {
-    await Promise.all(uncached.slice(0, 8).map(t => translateSingleTextToKo(t, 2500)));
+    for (const t of uncached.slice(0, 8)) {
+      STEP_KO_INFLIGHT.add(t);
+      translateSingleTextToKo(t, 2500).catch(() => {}).finally(() => {
+        STEP_KO_INFLIGHT.delete(t);
+      });
+    }
   }
 
   return {

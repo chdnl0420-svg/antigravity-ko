@@ -84,6 +84,7 @@
     let activeProjectId = '';
     let activeTab = 'threads'; // 'threads' | 'context' | 'new-thread'
     let threadsList = [];
+    const threadsCacheByProj = {}; // projectConvId -> last fetched threadsList
     let selectedThreadId = '';
     let dropdownOpen = false;
     let modalOpen = false;
@@ -2061,11 +2062,13 @@
         const res = await ipc.invoke('ag-ko-proj-list-threads', { projectConvId: reqProjId, lang: detectAppLang() });
         if (reqProjId !== activeProjectId) return;
         const nextList = Array.isArray(res?.threads) ? res.threads : [];
+        threadsCacheByProj[reqProjId] = nextList;
         for (const t of nextList) {
           if (t && t.id) childIdsSet.add(t.id);
         }
-        const prevSig = threadsList.map(t => `${t.id}:${t.runState}:${t.title}`).join('|');
-        const nextSig = nextList.map(t => `${t.id}:${t.runState}:${t.title}`).join('|');
+        const sigOf = list => list.map(t => `${t.id}:${t.runState}:${t.title}:${t.focus || ''}:${(t.steps || []).map(s => `${s.status}:${s.title}`).join(',')}`).join('|');
+        const prevSig = sigOf(threadsList);
+        const nextSig = sigOf(nextList);
         threadsList = nextList;
 
         const proj = projectsMap[activeProjectId];
@@ -2092,8 +2095,12 @@
         activeProjectId = nextProjId;
         dropdownOpen = false;
         activeTab = 'threads';
-        threadsList = [];
-        selectedThreadId = projectsMap[activeProjectId]?.lastSelectedThreadId || '';
+        const cached = activeProjectId ? threadsCacheByProj[activeProjectId] : null;
+        threadsList = Array.isArray(cached) ? cached : [];
+        const preferred = projectsMap[activeProjectId]?.lastSelectedThreadId || '';
+        selectedThreadId = (preferred && (!threadsList.length || threadsList.some(t => t.id === preferred)))
+          ? preferred
+          : (threadsList[0]?.id || '');
         styleSidebar();
         renderPane();
         if (activeProjectId) {

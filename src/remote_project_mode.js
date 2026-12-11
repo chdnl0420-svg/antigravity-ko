@@ -386,15 +386,209 @@
       }
       return loadKnownWorkspaces();
     }
+
+    const RCT_UUID_EXACT_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+    const RCT_UUID_G = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/gi;
+    const rctCachedThreadsByParent = new Map();
+
+    function rctExtractThreadsFromRpcResults(parentConvId, listConvRes, trajRes) {
+      const pLow = String(parentConvId || '').trim().toLowerCase();
+      if (!RCT_UUID_EXACT_RE.test(pLow)) return [];
+      const byId = new Map();
+      const upsert = (id, title, runState, updateTime) => {
+        const cid = String(id || '').trim();
+        if (!RCT_UUID_EXACT_RE.test(cid) || cid.toLowerCase() === pLow) return;
+        const key = cid.toLowerCase();
+        const prev = byId.get(key);
+        const cleanTitle = String(title || '').trim();
+        const isRun = /RUNNING/i.test(String(runState || ''));
+        const nextRun = isRun ? 'RUN_STATE_RUNNING' : (prev?.runState || 'RUN_STATE_IDLE');
+        byId.set(key, {
+          id: prev?.id || cid,
+          title: cleanTitle || prev?.title || '',
+          runState: nextRun,
+          updateTime: String(updateTime || prev?.updateTime || ''),
+        });
+      };
+
+      if (listConvRes) {
+        const root = listConvRes.data && (listConvRes.data.response || listConvRes.data);
+        const convs = root && (root.conversations || root.items);
+        if (Array.isArray(convs)) {
+          for (const c of convs) {
+            if (!c || !c.id) continue;
+            upsert(
+              c.id,
+              c.annotations?.title || c.state?.summary || c.title || c.summary || '',
+              c.state?.runState || c.runState || '',
+              c.state?.updateTime || c.metadata?.createTime || c.updateTime || ''
+            );
+          }
+        } else if (typeof listConvRes.raw === 'string' && listConvRes.raw.length >= 36) {
+          const raw = listConvRes.raw;
+          RCT_UUID_G.lastIndex = 0;
+          let m;
+          let hits = 0;
+          while ((m = RCT_UUID_G.exec(raw)) !== null && hits < 40) {
+            const tid = m[1];
+            if (tid.toLowerCase() === pLow) continue;
+            hits++;
+            const win = raw.slice(Math.max(0, m.index - 120), Math.min(raw.length, m.index + 320));
+            const tM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(win);
+            const run = /RUN_STATE_RUNNING|CASCADE_RUN_STATUS_RUNNING/i.test(win) ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
+            upsert(tid, tM ? tM[1] : '', run, '');
+          }
+        }
+      }
+
+      if (trajRes) {
+        const root = trajRes.data && (trajRes.data.response || trajRes.data);
+        const summaries = root && (root.trajectorySummaries || root.summaries);
+        if (summaries && typeof summaries === 'object') {
+          for (const [kId, s] of Object.entries(summaries)) {
+            if (!s || typeof s !== 'object') continue;
+            const pCand = String(
+              s.parentCascadeId ||
+              s.parentConversationId ||
+              s.trajectoryMetadata?.parentCascadeId ||
+              s.trajectoryMetadata?.parentConversationId ||
+              s.metadata?.parentCascadeId ||
+              s.metadata?.parentConversationId ||
+              ''
+            ).trim().toLowerCase();
+            if (pCand !== pLow) continue;
+            const cid = String(s.cascadeId || s.conversationId || s.id || kId || '').trim();
+            const rs = (s.status === 'CASCADE_RUN_STATUS_RUNNING' || s.runState === 'RUN_STATE_RUNNING')
+              ? 'RUN_STATE_RUNNING'
+              : 'RUN_STATE_IDLE';
+            upsert(
+              cid,
+              s.summary || s.title || s.annotations?.title || s.trajectoryMetadata?.title || '',
+              rs,
+              s.lastModifiedTime || s.updateTime || s.createdTime || ''
+            );
+          }
+        } else if (typeof trajRes.raw === 'string' && trajRes.raw.length >= 36) {
+          const raw = trajRes.raw;
+          const pRe = new RegExp(pLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+          let pm;
+          let pHits = 0;
+          while ((pm = pRe.exec(raw)) !== null && pHits < 40) {
+            pHits++;
+            const win = raw.slice(Math.max(0, pm.index - 450), Math.min(raw.length, pm.index + 450));
+            RCT_UUID_G.lastIndex = 0;
+            let um;
+            while ((um = RCT_UUID_G.exec(win)) !== null) {
+              const tid = um[1];
+              if (tid.toLowerCase() === pLow) continue;
+              const tM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(win);
+              const run = /RUN_STATE_RUNNING|CASCADE_RUN_STATUS_RUNNING/i.test(win) ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
+              upsert(tid, tM ? tM[1] : '', run, '');
+            }
+          }
+        }
+      }
+
+      const list = Array.from(byId.values());
+      list.sort((a, b) => {
+        const ar = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+        const br = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+        if (ar !== br) return br - ar;
+        return String(b.updateTime || '').localeCompare(String(a.updateTime || ''));
+      });
+      return list;
+    }
+
+    async function rctFetchRemoteThreads(projectConvId, force) {
+      const pid = String(projectConvId || '').trim();
+      if (!RCT_UUID_EXACT_RE.test(pid)) return [];
+      const key = pid.toLowerCase();
+      const cached = rctCachedThreadsByParent.get(key);
+      if (!force && cached && Date.now() - cached.at < 3500) return cached.threads.slice();
+      if (!rctProxySpy.url || !rctProxySpy.uuid) return cached ? cached.threads.slice() : [];
+      const [listConvRes, trajRes] = await Promise.all([
+        rctCallProxyRpc('/product.v1.ConversationService/ListConversations', {
+          parentConversationId: pid,
+          pageSize: 50,
+          includeArchived: false,
+        }).catch(() => null),
+        rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories', {}).catch(() => null),
+      ]);
+      const threads = rctExtractThreadsFromRpcResults(pid, listConvRes, trajRes);
+      rctCachedThreadsByParent.set(key, { at: Date.now(), threads });
+      return threads.slice();
+    }
+
     if (window === window.top) {
       window.addEventListener('message', async ev => {
-        if (!ev || !ev.data || ev.data.type !== 'AG_PROJECTS_REQUEST' || !ev.source) return;
-        try {
-          const workspaces = await rctFetchRemoteWorkspaces();
-          ev.source.postMessage({ type: 'AG_PROJECTS_RESPONSE', reqId: ev.data.reqId, ok: true, workspaces }, '*');
-        } catch {
-          ev.source.postMessage({ type: 'AG_PROJECTS_RESPONSE', reqId: ev.data.reqId, ok: false, workspaces: [] }, '*');
+        if (!ev || !ev.data || !ev.source) return;
+        if (ev.data.type === 'AG_PROJECTS_REQUEST') {
+          try {
+            const workspaces = await rctFetchRemoteWorkspaces();
+            ev.source.postMessage({ type: 'AG_PROJECTS_RESPONSE', reqId: ev.data.reqId, ok: true, workspaces }, '*');
+          } catch {
+            ev.source.postMessage({ type: 'AG_PROJECTS_RESPONSE', reqId: ev.data.reqId, ok: false, workspaces: [] }, '*');
+          }
+        } else if (ev.data.type === 'AG_THREADS_REQUEST') {
+          try {
+            const threads = await rctFetchRemoteThreads(ev.data.projectConvId, !!ev.data.force);
+            ev.source.postMessage({ type: 'AG_THREADS_RESPONSE', reqId: ev.data.reqId, ok: true, threads }, '*');
+          } catch {
+            ev.source.postMessage({ type: 'AG_THREADS_RESPONSE', reqId: ev.data.reqId, ok: false, threads: [] }, '*');
+          }
         }
+      });
+    }
+    function requestRemoteThreadsViaBridge(projectConvId, force) {
+      return new Promise(resolve => {
+        try {
+          const pid = String(projectConvId || '').trim();
+          if (!RCT_UUID_EXACT_RE.test(pid)) { resolve([]); return; }
+          if (window === window.top) {
+            rctFetchRemoteThreads(pid, Boolean(force)).then(resolve).catch(() => resolve([]));
+            return;
+          }
+          const reqId = 'rthr_' + Math.random().toString(36).slice(2);
+          let done = false;
+          const finish = list => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(Array.isArray(list) ? list : []);
+          };
+          const onMsg = ev => {
+            if (ev && ev.data && ev.data.type === 'AG_THREADS_RESPONSE' && ev.data.reqId === reqId) {
+              finish(ev.data.threads || []);
+            }
+          };
+          const timer = setTimeout(() => finish([]), 3800);
+          window.addEventListener('message', onMsg);
+          window.top.postMessage({ type: 'AG_THREADS_REQUEST', reqId, projectConvId: pid, force: Boolean(force) }, '*');
+        } catch {
+          resolve([]);
+        }
+      });
+    }
+    let rctLastThreadsRpcAt = 0;
+    let rctThreadsRpcInFlight = false;
+    function syncRemoteThreadsForActive(force) {
+      const pid = activeProjectId;
+      if (!pid || !RCT_UUID_EXACT_RE.test(pid)) return;
+      if (!force && (rctThreadsRpcInFlight || Date.now() - rctLastThreadsRpcAt < 3800)) return;
+      rctThreadsRpcInFlight = true;
+      rctLastThreadsRpcAt = Date.now();
+      requestRemoteThreadsViaBridge(pid, Boolean(force)).then(list => {
+        rctThreadsRpcInFlight = false;
+        if (!Array.isArray(list) || !list.length) return;
+        let changed = false;
+        for (const t of list) {
+          if (!t || !t.id) continue;
+          if (recordThread(pid, t.id, t.title || '', t.runState || 'RUN_STATE_IDLE')) changed = true;
+        }
+        if (changed && activeProjectId === pid) renderPane();
+      }).catch(() => {
+        rctThreadsRpcInFlight = false;
       });
     }
     function requestRemoteWorkspacesViaBridge() {
@@ -2188,6 +2382,7 @@
         threadFrameEl = null;
         threadFrameConvId = '';
         threadFrameFallback = false;
+        if (activeProjectId && RCT_UUID_EXACT_RE.test(activeProjectId)) syncRemoteThreadsForActive(true);
       }
       if (activeProjectId) scanDomForThreads(activeProjectId);
       renderPane();
@@ -2369,6 +2564,7 @@
       setInterval(() => {
         if (document.visibilityState === 'visible') {
           try { styleSidebar(false); } catch {}
+          if (activeProjectId && RCT_UUID_EXACT_RE.test(activeProjectId)) syncRemoteThreadsForActive(false);
         }
       }, 1500);
     };

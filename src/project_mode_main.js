@@ -1,6 +1,7 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell } = require('electron');
+const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -1211,5 +1212,70 @@ ipcMain.handle('ag-ko-proj-usage', async (event, payload) => {
       ...ctUsage,
     },
     threads,
+  };
+});
+
+function isAllowedQuickShareSender(event) {
+  const frame = event.senderFrame;
+  if (!frame) return false;
+  try {
+    const u = new URL(frame.url);
+    const h = u.hostname.toLowerCase();
+    return ((u.protocol === 'https:' || u.protocol === 'http:') && (h === '127.0.0.1' || h === 'localhost')) ||
+      (u.protocol === 'https:' && (h === 'antigravity.google' || h.endsWith('.antigravity.google') || h === 'antigravity.google.com' || h.endsWith('.antigravity.google.com')));
+  } catch { return false; }
+}
+
+function findQuickShareExecutable() {
+  if (process.platform !== 'win32') return null;
+  const candidates = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Nearby', 'nearby_share.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Nearby', 'QuickShare.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Nearby', 'nearby_share.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Nearby', 'QuickShare.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Nearby', 'nearby_share.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Nearby', 'QuickShare.exe'),
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  try {
+    const ps = `Get-ChildItem 'Registry::HKEY_CLASSES_ROOT\\*\\shell','Registry::HKEY_CURRENT_USER\\Software\\Classes\\*\\shell' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match 'QuickShare|Nearby' } | ForEach-Object { (Get-ItemProperty "$($_.PSPath)\\command" -ErrorAction SilentlyContinue).'(default)' }`;
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 3000, windowsHide: true });
+    for (const line of String(out || '').split(/\r?\n/)) {
+      const m = /"([^"]+\.exe)"/i.exec(line.trim()) || /^([^\s]+\.exe)/i.exec(line.trim());
+      if (m && fs.existsSync(m[1])) return m[1];
+    }
+  } catch {}
+  return null;
+}
+
+ipcMain.handle('ag-ko-quick-share-pick', async (event) => {
+  if (!isAllowedQuickShareSender(event)) return { ok: false, error: 'Unauthorized sender' };
+  const ownerWin = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || null;
+  const res = await dialog.showOpenDialog(ownerWin, {
+    title: 'Quick Share로 전송할 파일 선택',
+    properties: ['openFile', 'multiSelections'],
+  });
+  if (!res || res.canceled || !Array.isArray(res.filePaths) || !res.filePaths.length) {
+    return { ok: false, canceled: true };
+  }
+  const filePaths = res.filePaths.filter(Boolean);
+  const exe = findQuickShareExecutable();
+  if (exe) {
+    try {
+      const child = spawn(exe, filePaths, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      return { ok: true, mode: 'quick_share', count: filePaths.length };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message || err) };
+    }
+  }
+  try { shell.showItemInFolder(filePaths[0]); } catch {}
+  return {
+    ok: false,
+    notInstalled: true,
+    installUrl: 'https://www.android.com/better-together/quick-share-app/',
+    count: filePaths.length,
   };
 });

@@ -2138,11 +2138,72 @@
       }
     }
 
+    const CTX_MENU_KNOWN_RE = /^(?:파일|폴더|멘션|작업|브라우저|Drive|Files?|Folders?|Mentions?|Tasks?|Browser)$/i;
+    const QUICK_SHARE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>';
+
+    function injectQuickShareMenuItem() {
+      try {
+        const menus = document.querySelectorAll('[role="menu"], [role="dialog"], [data-radix-popper-content-wrapper], [class*="popover"], [class*="sheet"], [class*="menu"]');
+        for (let i = 0; i < menus.length; i++) {
+          const menu = menus[i];
+          if (!menu || menu.querySelector('[data-ag-quick-share-item="1"]')) continue;
+          const items = Array.from(menu.querySelectorAll('button, [role="menuitem"], [role="button"]')).filter(el => {
+            if (el.closest('#ag-ko-ct-group, #ag-ko-proj-pane')) return false;
+            const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+            return t.length > 0 && t.length <= 24 && CTX_MENU_KNOWN_RE.test(t);
+          });
+          if (items.length < 2) continue;
+          const refItem = items[items.length - 1];
+          const listContainer = refItem.parentElement;
+          if (!listContainer || listContainer.querySelector('[data-ag-quick-share-item="1"]')) continue;
+
+          const btn = refItem.cloneNode(true);
+          btn.setAttribute('data-ag-quick-share-item', '1');
+          btn.setAttribute('data-ag-ko-skip', '1');
+          const oldSvg = btn.querySelector('svg');
+          if (oldSvg) {
+            const tmp = document.createElement('span');
+            tmp.innerHTML = QUICK_SHARE_SVG;
+            const newSvg = tmp.firstElementChild;
+            if (newSvg) {
+              if (oldSvg.getAttribute('class')) newSvg.setAttribute('class', oldSvg.getAttribute('class'));
+              oldSvg.replaceWith(newSvg);
+            }
+          }
+          const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT);
+          let tn;
+          let replaced = false;
+          while ((tn = walker.nextNode())) {
+            if ((tn.nodeValue || '').trim()) {
+              tn.nodeValue = replaced ? '' : 'Quick Share';
+              replaced = true;
+            }
+          }
+          if (!replaced) btn.textContent = 'Quick Share';
+
+          btn.addEventListener('click', async ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch {}
+            try {
+              const res = await ipc.invoke('ag-ko-quick-share-pick');
+              if (res && res.notInstalled && res.installUrl) {
+                const ok = window.confirm('Windows용 Google Quick Share가 설치되어 있지 않습니다.\n선택한 파일 위치를 탐색기에서 열었습니다.\n\nGoogle Quick Share 공식 설치 페이지를 열까요?');
+                if (ok) window.open(res.installUrl, '_blank');
+              }
+            } catch {}
+          });
+          listContainer.appendChild(btn);
+        }
+      } catch {}
+    }
+
     function styleSidebar(forceRebuild) {
       injectStyles();
       scanDomControlTowersAndSanitize();
       renderControlTowerGroup(Boolean(forceRebuild));
       hideControlTowerSystemBubbles();
+      injectQuickShareMenuItem();
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];

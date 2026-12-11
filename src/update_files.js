@@ -19,6 +19,7 @@ const PATCH_FILES = [
   'src/update_files.js', 'src/update_patch_main.js', 'src/update_patch_worker.ps1',
   'src/update_patch_launcher.vbs',
   'skills/quick-share/SKILL.md', 'skills/quick-share/send-quick-share.ps1',
+  'rules/computer-use.md',
 ];
 
 function copyPatch(from, to) {

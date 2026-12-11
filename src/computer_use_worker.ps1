@@ -1129,7 +1129,13 @@ function Handle-Action([string]$action, $p) {
 
 try {
   while ($true) {
-    $client = $Listener.AcceptTcpClient()
+    $client = $null
+    try {
+      $client = $Listener.AcceptTcpClient()
+    } catch {
+      Start-Sleep -Milliseconds 100
+      continue
+    }
     try {
       $client.ReceiveTimeout = 10000
       $client.SendTimeout = 10000

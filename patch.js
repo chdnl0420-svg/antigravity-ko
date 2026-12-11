@@ -258,25 +258,36 @@ function apply() {
     if (!chk.buf.subarray(o, o + node.size).equals(contents.get(fp))) bad++;
   });
   if (bad) { fs.unlinkSync(tmp); throw new Error('검증 실패: 파일 ' + bad + '개가 어긋나요. 적용하지 않았어요.'); }
-function installQuickShareSkill() {
+function installBundledAssets() {
   try {
-    const srcDir = path.join(HERE, 'skills', 'quick-share');
-    if (!fs.existsSync(srcDir)) return;
-    const dstDir = path.join(os.homedir(), '.gemini', 'config', 'skills', 'quick-share');
-    fs.mkdirSync(dstDir, { recursive: true });
-    for (const fname of ['SKILL.md', 'send-quick-share.ps1']) {
-      const s = path.join(srcDir, fname);
-      if (fs.existsSync(s)) fs.copyFileSync(s, path.join(dstDir, fname));
+    const srcSkillDir = path.join(HERE, 'skills', 'quick-share');
+    if (fs.existsSync(srcSkillDir)) {
+      const dstSkillDir = path.join(os.homedir(), '.gemini', 'config', 'skills', 'quick-share');
+      fs.mkdirSync(dstSkillDir, { recursive: true });
+      for (const fname of ['SKILL.md', 'send-quick-share.ps1']) {
+        const s = path.join(srcSkillDir, fname);
+        if (fs.existsSync(s)) fs.copyFileSync(s, path.join(dstSkillDir, fname));
+      }
     }
   } catch (e) {
     console.warn('quick-share 스킬 자동 설치 건너뜀:', e && e.message || e);
+  }
+  try {
+    const srcRule = path.join(HERE, 'rules', 'computer-use.md');
+    if (fs.existsSync(srcRule)) {
+      const dstRulesDir = path.join(os.homedir(), '.gemini', 'config', 'rules');
+      fs.mkdirSync(dstRulesDir, { recursive: true });
+      fs.copyFileSync(srcRule, path.join(dstRulesDir, 'computer-use.md'));
+    }
+  } catch (e) {
+    console.warn('computer-use 규칙 자동 설치 건너뜀:', e && e.message || e);
   }
 }
 
   try {
     savePatchCopy(metaJson);
     fs.renameSync(tmp, ASAR);
-    installQuickShareSkill();
+    installBundledAssets();
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
   }

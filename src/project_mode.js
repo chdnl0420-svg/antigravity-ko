@@ -539,21 +539,38 @@
           text-overflow: ellipsis !important;
           white-space: nowrap !important;
         }
+        @keyframes ag-ct-dot-pingpong {
+          0%, 100% { opacity: 0.45; transform: scale(0.82); box-shadow: 0 0 2px rgba(96, 165, 250, 0.35); }
+          50% { opacity: 1; transform: scale(1.22); box-shadow: 0 0 10px #60a5fa; }
+        }
         .ag-proj-dot {
           width: 7px !important;
           height: 7px !important;
           border-radius: 50% !important;
           flex-shrink: 0 !important;
           background: #22c55e !important;
+          animation: none !important;
         }
         .ag-proj-dot.running {
           background: #60a5fa !important;
           box-shadow: 0 0 8px #60a5fa !important;
+          animation: ag-ct-dot-pingpong 1.15s ease-in-out infinite !important;
         }
-        .ag-proj-dot.archived {
+        .ag-proj-dot.waiting {
+          background: #facc15 !important;
+          box-shadow: 0 0 6px rgba(250, 204, 21, 0.45) !important;
+          animation: none !important;
+        }
+        .ag-proj-dot.done, .ag-proj-dot.idle {
+          background: #22c55e !important;
+          box-shadow: none !important;
+          animation: none !important;
+        }
+        .ag-proj-dot.stale, .ag-proj-dot.archived {
           background: #64748b !important;
           box-shadow: none !important;
-          opacity: 0.65 !important;
+          opacity: 0.7 !important;
+          animation: none !important;
         }
         .ag-proj-dropdown {
           position: absolute !important;
@@ -1956,6 +1973,7 @@
         openActionProjId = '';
         if (activeProjectId === proj.id) {
           activeProjectId = '';
+          window.__agCtActive = false;
           threadsList = [];
           selectedThreadId = '';
           renderPane();
@@ -1966,8 +1984,80 @@
       }
     }
 
-    function isSidebarRowRunning(row, cid) {
+    const STALE_MS = 3 * 24 * 60 * 60 * 1000;
+    function isRelativeTimeStale(timeText) {
+      const s = String(timeText || '').trim();
+      if (!s) return false;
+      if (/(?:방금|just\s*now|초|sec|\d+\s*s\b|분|min|\d+\s*m\b|시간|hour|hr|\d+\s*h\b)/i.test(s) && !/(?:일|day|\d+\s*d\b|주|week|\d+\s*w\b|개월|달|month|mo\b|년|year|\d+\s*y\b)/i.test(s)) {
+        return false;
+      }
+      const dKo = /(\d+)\s*일/.exec(s);
+      if (dKo) return Number(dKo[1]) >= 3;
+      const dEn = /(\d+)\s*(?:d\b|days?\b)/i.exec(s);
+      if (dEn) return Number(dEn[1]) >= 3;
+      if (/(?:\d+\s*(?:주|개월|달|년|w\b|wks?\b|weeks?\b|mo\b|months?\b|y\b|yrs?\b|years?\b)|어제|yesterday)/i.test(s)) {
+        return !/^(?:어제|yesterday)$/i.test(s);
+      }
+      return false;
+    }
+
+    function isTimestampStale(ts, nowMs) {
+      if (!ts) return false;
+      const ms = typeof ts === 'number' ? ts : Date.parse(String(ts));
+      if (!Number.isFinite(ms) || ms <= 0) return false;
+      return ((nowMs || Date.now()) - ms) >= STALE_MS;
+    }
+
+    function resolveCtDotState(proj, nowMs) {
+      if (!proj) return 'done';
+      if (proj.archived) return 'archived';
+      if (proj.waiting) return 'waiting';
+      if (proj.running) return 'running';
+      if (isTimestampStale(proj.lastModifiedTime || proj.updateTime, nowMs) || isRelativeTimeStale(proj.timeText)) {
+        return 'stale';
+      }
+      return 'done';
+    }
+
+    function isSidebarRowWaiting(row, cid, proj) {
       try {
+        if (proj && (proj.waiting || proj.needsAttention)) return true;
+        if (cid && cid === activeProjectId && Array.isArray(threadsList)) {
+          if (threadsList.some(th => th && (th.waiting || th.runState === 'RUN_STATE_WAITING'))) return true;
+        }
+        const targetRow = row || (cid ? document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${cid}"]`) : null);
+        if (!targetRow) return false;
+        if (targetRow.querySelector && targetRow.querySelector('[data-status="waiting"], [data-state="needs_you"], [data-state="waiting_on"], [aria-label*="Waiting" i], [aria-label*="Needs input" i], [aria-label*="입력 대기"], [aria-label*="승인 대기"], [aria-label*="질문"], [class*="bg-yellow"], [class*="bg-amber"]')) {
+          return true;
+        }
+        const rowTxt = String(targetRow.textContent || '');
+        if (/(?:입력\s*대기|승인\s*대기|질문\s*대기|확인\s*필요|Needs\s*input|Needs\s*attention|Approval\s*required)/i.test(rowTxt)) {
+          return true;
+        }
+        let cur = targetRow;
+        for (let up = 0; up < 4 && cur; up++, cur = cur.parentElement) {
+          let prev = cur.previousElementSibling;
+          let hops = 0;
+          while (prev && hops < 12) {
+            hops++;
+            const hasRow = prev.matches?.('[data-testid="conversation-row-sidebar"]') || prev.querySelector?.('[data-testid="conversation-row-sidebar"]');
+            if (!hasRow) {
+              const txt = String(prev.textContent || '').trim();
+              if (txt && txt.length <= 28) {
+                if (/^(?:입력\s*대기|승인\s*대기|질문\s*대기|확인\s*필요|Needs\s*input|Needs\s*attention|Waiting\s*for\s*(?:user|input|approval))/i.test(txt)) return true;
+                if (/^(?:실행\s*중|작업\s*중|Running|대기\s*중|Idle|고정됨|Pinned|최근|Recent)/i.test(txt)) return false;
+              }
+            }
+            prev = prev.previousElementSibling;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
+    function isSidebarRowRunning(row, cid, proj) {
+      try {
+        if (proj && proj.running) return true;
         if (cid && cid === activeProjectId && Array.isArray(threadsList)) {
           if (threadsList.some(th => th && th.runState === 'RUN_STATE_RUNNING')) return true;
         }
@@ -2010,7 +2100,8 @@
       mainBtn.type = 'button';
       mainBtn.className = 'ag-ct-item-main';
       const dot = document.createElement('span');
-      dot.className = 'ag-proj-dot' + (proj.archived ? ' archived' : (proj.running ? ' running' : ''));
+      const dotState = proj.dotState || resolveCtDotState(proj);
+      dot.className = 'ag-proj-dot ' + dotState;
       const name = document.createElement('span');
       name.className = 'ag-ct-item-name';
       name.textContent = cleanTitle;
@@ -2132,15 +2223,18 @@
       }
 
       const lbl = getCtLabels();
-      const items = Object.values(projectsMap || {}).map(p => ({
-        ...p,
-        running: p?.archived ? false : isSidebarRowRunning(null, p?.id),
-      })).sort((a, b) =>
+      const items = Object.values(projectsMap || {}).map(p => {
+        const waiting = p?.archived ? false : isSidebarRowWaiting(null, p?.id, p);
+        const running = p?.archived ? false : isSidebarRowRunning(null, p?.id, p);
+        const nextP = { ...p, waiting, running };
+        nextP.dotState = resolveCtDotState(nextP);
+        return nextP;
+      }).sort((a, b) =>
         String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
       );
       const activeItems = items.filter(p => !p?.archived);
       const archivedItems = items.filter(p => Boolean(p?.archived));
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.running ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'done'}`).join('|');
       const list = group.querySelector('.ag-ct-list');
       if (!recreated && !forceRebuild && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
         const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');
@@ -2387,6 +2481,7 @@
       const nextProjId = (cid && projectsMap[cid]) ? cid : '';
       if (nextProjId !== activeProjectId || forceReloadThreads) {
         activeProjectId = nextProjId;
+        window.__agCtActive = Boolean(activeProjectId);
         dropdownOpen = false;
         activeTab = 'threads';
         const cached = activeProjectId ? threadsCacheByProj[activeProjectId] : null;

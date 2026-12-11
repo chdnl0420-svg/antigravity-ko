@@ -6,6 +6,7 @@
 // Antigravity.exe 를 Node 대신 쓸 때(ELECTRON_RUN_AS_NODE=1) .asar 파일을 일반 파일로 다루게 한다.
 process.noAsar = true;
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
@@ -253,9 +254,25 @@ function apply() {
     if (!chk.buf.subarray(o, o + node.size).equals(contents.get(fp))) bad++;
   });
   if (bad) { fs.unlinkSync(tmp); throw new Error('검증 실패: 파일 ' + bad + '개가 어긋나요. 적용하지 않았어요.'); }
+function installQuickShareSkill() {
+  try {
+    const srcDir = path.join(HERE, 'skills', 'quick-share');
+    if (!fs.existsSync(srcDir)) return;
+    const dstDir = path.join(os.homedir(), '.gemini', 'config', 'skills', 'quick-share');
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const fname of ['SKILL.md', 'send-quick-share.ps1']) {
+      const s = path.join(srcDir, fname);
+      if (fs.existsSync(s)) fs.copyFileSync(s, path.join(dstDir, fname));
+    }
+  } catch (e) {
+    console.warn('quick-share 스킬 자동 설치 건너뜀:', e && e.message || e);
+  }
+}
+
   try {
     savePatchCopy(metaJson);
     fs.renameSync(tmp, ASAR);
+    installQuickShareSkill();
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
   }

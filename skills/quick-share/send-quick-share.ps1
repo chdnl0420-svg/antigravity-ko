@@ -39,6 +39,9 @@ function Quote-Arg([string]$s) {
 
 # 2) 1순위: Google Quick Share (Nearby Share) 자동 탐지
 function Find-GoogleQuickShareExe {
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'SilentlyContinue'
+  try {
   $candidates = @(
     (Join-Path $env:ProgramFiles 'Google\Nearby\nearby_share.exe'),
     (Join-Path $env:ProgramFiles 'Google\Nearby\QuickShare.exe'),
@@ -84,6 +87,9 @@ function Find-GoogleQuickShareExe {
     }
   }
   return $null
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 }
 
 $googleExe = Find-GoogleQuickShareExe

@@ -16,19 +16,21 @@ function getStatePath() {
 }
 
 function findMediaServerDir() {
-  const dirs = [];
-  if (process.env.AG_MEDIA_SERVER_DIR) dirs.push(process.env.AG_MEDIA_SERVER_DIR);
-  dirs.push(path.join(os.homedir(), 'AntiGravityApp', 'media-server'));
-  if (process.platform === 'win32') dirs.push('D:\\Project\\AntiGravityApp\\media-server');
-  for (const d of dirs) {
+  if (process.env.AG_MEDIA_SERVER_DIR) {
     try {
-      if (fs.existsSync(path.join(d, 'server.js')) || fs.existsSync(path.join(d, 'config.json'))) return d;
+      fs.mkdirSync(process.env.AG_MEDIA_SERVER_DIR, { recursive: true });
+      return process.env.AG_MEDIA_SERVER_DIR;
     } catch {}
   }
   try {
-    const fallback = path.join(app.getPath('userData'), 'ko-media-server');
-    fs.mkdirSync(fallback, { recursive: true });
-    return fallback;
+    const runtimeDir = path.join(app.getPath('userData'), 'ko-media-server');
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    return runtimeDir;
+  } catch {}
+  const homeDir = path.join(os.homedir(), 'AntiGravityApp', 'media-server');
+  try {
+    fs.mkdirSync(homeDir, { recursive: true });
+    return homeDir;
   } catch {
     return null;
   }
@@ -38,11 +40,17 @@ function syncBundledServerJs(mediaDir) {
   try {
     const bundledPath = path.join(__dirname, 'media_server_worker.js');
     if (!fs.existsSync(bundledPath)) return false;
-    const bundledSrc = fs.readFileSync(bundledPath, 'utf8');
     const targetPath = path.join(mediaDir, 'server.js');
+    // 개발 저장소(.git 인접)의 server.js는 번들로 덮어쓰지 않음
+    if (fs.existsSync(path.join(path.dirname(mediaDir), '.git'))) return false;
+    const bundledSrc = fs.readFileSync(bundledPath, 'utf8');
     if (fs.existsSync(targetPath)) {
       const existingSrc = fs.readFileSync(targetPath, 'utf8');
       if (existingSrc === bundledSrc) return false;
+      const bundledMtime = fs.statSync(bundledPath).mtimeMs || 0;
+      const existingMtime = fs.statSync(targetPath).mtimeMs || 0;
+      // 디스크의 server.js가 번들보다 더 최신이면 구버전 역덮어쓰기 차단
+      if (existingMtime > bundledMtime) return false;
     }
     fs.mkdirSync(mediaDir, { recursive: true });
     fs.writeFileSync(targetPath, bundledSrc, 'utf8');
@@ -67,7 +75,7 @@ function readGithubToken(mediaDir) {
   if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim();
   const propCandidates = [];
   if (mediaDir) propCandidates.push(path.join(path.dirname(mediaDir), 'local.properties'));
-  propCandidates.push('D:\\Project\\AntiGravityApp\\local.properties');
+  propCandidates.push(path.join(os.homedir(), 'AntiGravityApp', 'local.properties'));
   for (const p of propCandidates) {
     try {
       if (!fs.existsSync(p)) continue;

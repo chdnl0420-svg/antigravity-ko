@@ -239,10 +239,14 @@
           gap: 4px !important;
           width: 100% !important;
           padding: 8px 8px 10px 8px !important;
-          margin-bottom: 6px !important;
+          margin-bottom: 4px !important;
           border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
           box-sizing: border-box !important;
           flex-shrink: 0 !important;
+          max-height: 38vh !important;
+          overflow-y: auto !important;
+          position: relative !important;
+          z-index: 2 !important;
         }
         .ag-rct-hdr { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 6px !important; padding: 2px 4px 4px 4px !important; }
         .ag-rct-title { display: inline-flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; font-weight: 700 !important; color: #a5b4fc !important; }
@@ -838,6 +842,38 @@
       }
     }
 
+    function mountGroupForSidebar(group, sidebar) {
+      if (!group || !sidebar) return;
+      const parent = sidebar.parentNode;
+      let canMountBefore = Boolean(parent && parent !== document.body && parent !== document.documentElement);
+      if (canMountBefore) {
+        try {
+          const cs = typeof getComputedStyle === 'function' ? getComputedStyle(parent) : null;
+          if (cs && cs.display && cs.display.includes('flex') && cs.flexDirection === 'row') {
+            canMountBefore = false;
+          }
+        } catch {}
+      }
+      if (canMountBefore) {
+        if (group.parentNode !== parent || group.nextSibling !== sidebar) {
+          parent.insertBefore(group, sidebar);
+        }
+      } else if (group.parentNode !== sidebar || sidebar.firstChild !== group) {
+        sidebar.insertBefore(group, sidebar.firstChild);
+      }
+    }
+
+    function isVirtualizedSidebarRow(row) {
+      let el = row;
+      for (let d = 0; d < 3 && el && el !== document.body; d++, el = el.parentElement) {
+        const st = el.style;
+        if (st && ((st.position === 'absolute') || (st.transform && st.transform.includes('translateY')))) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     function findSidebarContainer() {
       const list = document.querySelectorAll('[data-testid="conversation-list-sidebar"]');
       for (let i = 0; i < list.length; i++) {
@@ -1002,7 +1038,7 @@
           const ls = document.createElement('div'); ls.className = 'ag-rct-list'; ls.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
           group.append(hdr, ls);
         }
-        if (group.parentNode !== sidebar || sidebar.firstChild !== group) sidebar.insertBefore(group, sidebar.firstChild);
+        mountGroupForSidebar(group, sidebar);
 
         function getCtLabels() {
           const isEn = detectAppLang() === 'en';
@@ -1152,8 +1188,11 @@
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const cid = rows[i].getAttribute('data-cascade-id') || '';
-        if (projectsMap[cid] || childIdsSet.has(cid)) rows[i].classList.add('ag-rct-hidden');
-        else rows[i].classList.remove('ag-rct-hidden');
+        if ((projectsMap[cid] || childIdsSet.has(cid)) && !isVirtualizedSidebarRow(rows[i])) {
+          rows[i].classList.add('ag-rct-hidden');
+        } else {
+          rows[i].classList.remove('ag-rct-hidden');
+        }
       }
     }
 
@@ -1262,7 +1301,11 @@
         if (!getMediaCfg()) { requestMediaCfg(); return; }
         const sidebar = findSidebarContainer();
         const group = document.getElementById('ag-rct-group');
-        if (sidebar && (!group || group.parentNode !== sidebar || sidebar.firstChild !== group)) {
+        const properlyMounted = group && sidebar && (
+          (group.parentNode === sidebar.parentNode && group.nextSibling === sidebar) ||
+          (group.parentNode === sidebar && sidebar.firstChild === group)
+        );
+        if (sidebar && !properlyMounted) {
           styleSidebar();
         }
       }, 1500);

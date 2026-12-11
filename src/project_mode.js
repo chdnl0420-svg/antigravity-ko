@@ -1742,7 +1742,19 @@
         list.className = 'ag-ct-list';
         group.append(hdr, list);
       }
-      if (group.parentNode !== sidebar || sidebar.firstChild !== group) {
+      const parent = sidebar.parentNode;
+      let canMountBefore = Boolean(parent && parent !== document.body && parent !== document.documentElement);
+      if (canMountBefore) {
+        try {
+          const cs = typeof getComputedStyle === 'function' ? getComputedStyle(parent) : null;
+          if (cs && cs.display && cs.display.includes('flex') && cs.flexDirection === 'row') canMountBefore = false;
+        } catch {}
+      }
+      if (canMountBefore) {
+        if (group.parentNode !== parent || group.nextSibling !== sidebar) {
+          parent.insertBefore(group, sidebar);
+        }
+      } else if (group.parentNode !== sidebar || sidebar.firstChild !== group) {
         sidebar.insertBefore(group, sidebar.firstChild);
       }
 

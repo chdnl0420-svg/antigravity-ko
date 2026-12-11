@@ -53,12 +53,17 @@ function loadOrCreateConfig() {
 const config = loadOrCreateConfig();
 const PORT = Number(process.env.AG_MEDIA_PORT || config.port || DEFAULT_PORT);
 const TOKEN = String(process.env.AG_MEDIA_TOKEN || config.token || '');
-const ALLOWED_ROOTS = (config.allowedRoots || ['D:\\', os.homedir()]).map(r => path.resolve(r).toLowerCase());
+const ALLOWED_ROOTS = (config.allowedRoots || [os.homedir()]).map(r => path.resolve(r).toLowerCase());
+const EXTRA_SEARCH_DIRS = String(process.env.AG_MEDIA_SEARCH_DIRS || '')
+  .split(path.delimiter)
+  .map(s => s.trim())
+  .filter(Boolean);
 const SEARCH_DIRS = [
   path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
-  'D:\\Project',
+  ...EXTRA_SEARCH_DIRS,
   path.join(os.homedir(), 'Downloads'),
   path.join(os.homedir(), 'Desktop'),
+  path.join(os.homedir(), 'Documents'),
 ];
 const nameCache = new Map();
 
@@ -137,7 +142,10 @@ function normalizeFilePath(raw) {
   p = p.replace(/\//g, path.sep);
   const resolved = path.resolve(p);
   const lower = resolved.toLowerCase();
-  const okRoot = ALLOWED_ROOTS.some(root => lower.startsWith(root));
+  const okRoot = ALLOWED_ROOTS.some(root => {
+    const withSep = root.endsWith(path.sep) ? root : root + path.sep;
+    return lower === root || lower.startsWith(withSep);
+  });
   if (!okRoot) return null;
   const ext = path.extname(lower);
   if (!MIME_MAP[ext]) return null;
@@ -175,7 +183,9 @@ function saveProjectsStore(store) {
   try {
     const p = getProjectsStorePath();
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, JSON.stringify(store, null, 2), 'utf8');
+    const tmp = `${p}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, p);
     return true;
   } catch { return false; }
 }
@@ -322,7 +332,8 @@ function defaultCtPrompt(title, context, lang) {
       '5. Always include this Control Tower\'s shared instructions and shared context when delegating to child threads.',
       '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
       '7. [Thread health monitoring, active supervision & interim updates] When delegating multi-step or time-consuming work, instruct child threads to send brief 1–2 line progress updates at key milestones (e.g., root cause found / code edited / build & test done) instead of staying silent until the end. Also proactively set a `schedule` timer (e.g., 60–90s with `TimerCondition` to auto-cancel on completion) to check `manage_subagents(Action="list")` and thread progress, update `update_steps`, briefly inform the user mid-way, and immediately diagnose/retry or `kill` & hand off if any thread is `errored` or stalled.',
-      '8. When a child thread finishes and reports back, summarize the key results concisely including **Before vs After (what changed and what is different from the user\'s perspective)**.',
+      '8. [Communicate clearly for humans — Karpathy Principles] (1) Surface assumptions first: never silently guess on ambiguous requests; state your assumptions in plain language and ask when interpretations diverge. (2) Simplicity first: avoid over-engineering, unnecessary abstractions, or bloated explanations — deliver the simplest working solution. (3) Surgical changes: touch only files and lines directly tied to the request. (4) Plain language & verifiable proof: lead with the conclusion in everyday words instead of jargon, backed by concrete test/measurement results.',
+      '9. When a child thread finishes and reports back, always summarize the key results concisely for the user including **Before vs After (what changed and what is different from the user\'s perspective)**.',
     ].join('\n') + ctxBlock + '\n\nThis Control Tower has just been created. Briefly confirm in one line that you are ready, and wait for the user\'s first instruction.';
   }
   const ctxBlock = context && context.trim() ? `\n\n[공유 컨텍스트]\n${context.trim()}` : '';
@@ -337,7 +348,8 @@ function defaultCtPrompt(title, context, lang) {
     '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
     '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
     '7. [스레드 능동 감시 · 중간 진행 안내 및 오류 복구] 여러 단계나 시간이 걸리는 작업을 위임할 때 자식 스레드가 끝날 때까지 침묵하지 않고 주요 단계(원인 파악 완료 / 코드 수정 완료 / 빌드·테스트 완료 등)마다 1~2줄 중간 보고를 보내도록 지시하세요. 또한 컨트롤 타워도 직접 `schedule` 타이머(예: 60~90초 간격, `TimerCondition`으로 완료 시 자동 취소)를 걸어 `manage_subagents(Action="list")`와 최신 진행 단계를 점검하며 `update_steps`를 갱신하고 사용자에게 중간중간 진행 상황을 짧게 안내하세요. `errored` 또는 비정상 중단 감지 시 방치하지 말고 즉시 원인을 파악해 재시도하거나 `kill`로 정리한 뒤 정상 스레드에 미완료 작업을 인계하세요.',
-    '8. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 간결하게 정리해 사용자에게 보고하세요.',
+    '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙] ① 가정 먼저 밝히기: 모호한 요청을 임의로 추측해 길게 진행하지 말고, 가정과 해석을 쉬운 말로 먼저 밝히고 선택지가 갈리면 물어보세요. ② 단순함 우선: 불필요한 과잉 설계·추상화·장황한 설명을 피하고 문제를 푸는 가장 단순한 해법과 핵심만 말하세요. ③ 핵심만 외과적으로 변경: 요청과 무관한 파일·코드는 건드리지 마세요. ④ 쉬운 말과 검증 근거: 전문 용어 나열 대신 사람이 바로 이해할 수 있는 일상 언어로 결론부터 말하고, 테스트·실측 근거를 함께 제시하세요.',
+    '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
   ].join('\n') + ctxBlock + '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
 }
 async function handleProjectsApi(req, res, reqUrl) {

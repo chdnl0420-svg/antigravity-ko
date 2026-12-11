@@ -31,7 +31,9 @@ function saveStore(store) {
   try {
     const p = getStorePath();
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, JSON.stringify(store, null, 2), 'utf8');
+    const tmp = `${p}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, p);
     return true;
   } catch {
     return false;

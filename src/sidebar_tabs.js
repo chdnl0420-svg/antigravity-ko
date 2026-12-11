@@ -51,6 +51,10 @@
       const style = document.createElement('style');
       style.id = 'ag-ko-sidebar-tabs-style';
       style.textContent = `
+        html.ag-ko-remote-active #root {
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
           z-index: 99999; -webkit-app-region: no-drag;
@@ -512,6 +516,7 @@
     }
 
     function applyTabState() {
+      document.documentElement.classList.toggle('ag-ko-remote-active', activeTab === 'remote' && !isSshWindow);
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
           btn.dataset.active = String(btn.dataset.tab === activeTab);

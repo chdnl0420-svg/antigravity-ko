@@ -214,6 +214,7 @@
       try {
         // 사이드바에 원격 대화 행이 1개 이상 렌더링되어 있으면 확실히 연결된 상태
         if (document.querySelector('[data-testid="conversation-row-sidebar"]')) return false;
+        if (collectSidebarRows().length > 0) return false;
         const btns = document.querySelectorAll('button, [role="button"]');
         let sawCloudIdle = false;
         for (let i = 0; i < btns.length; i++) {
@@ -233,7 +234,17 @@
 
     function openRemoteConv(convId) {
       if (!convId) return;
+      const proj = domProjects[convId];
+      if (proj && proj.rowEl && proj.rowEl.isConnected) {
+        const wasHidden = proj.rowEl.classList.contains('ag-rct-hidden');
+        if (wasHidden) proj.rowEl.classList.remove('ag-rct-hidden');
+        const clickable = proj.rowEl.querySelector('a, button, [role="button"]') || proj.rowEl;
+        try { clickable.click(); } catch {}
+        if (wasHidden) proj.rowEl.classList.add('ag-rct-hidden');
+        if (!UUID_RE.test(convId)) return;
+      }
       const navigateSpa = () => {
+        if (!UUID_RE.test(convId)) return;
         try {
           history.pushState({}, '', `/c/${convId}`);
           window.dispatchEvent(new PopStateEvent('popstate'));
@@ -676,6 +687,24 @@
       if (list.length) return list[0];
       const anyRow = document.querySelector('[data-testid="conversation-row-sidebar"]');
       if (anyRow) return anyRow.closest('[role="navigation"], aside, nav') || anyRow.parentElement;
+
+      // 구조 기반 폴백: 좌측 사이드바 영역에서 섹션 헤더(읽지 않음/대기 중/실행 중/고정됨) 또는 [CT] 행을 포함한 스크롤/네비게이션 컨테이너 탐색
+      try {
+        const cands = document.querySelectorAll('aside, nav, [role="navigation"], [class*="overflow-y-auto"], [class*="overflow-auto"]');
+        let best = null;
+        let bestArea = Infinity;
+        for (let i = 0; i < cands.length; i++) {
+          const el = cands[i];
+          if (el.closest('#ag-rct-group, #ag-rct-pane')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.left > 120 || r.width < 150 || r.width > 420 || r.height < 180) continue;
+          const txt = el.textContent || '';
+          if (!/(?:읽지 않음|대기 중|실행 중|고정됨|Unread|Waiting|Running|Pinned|\[CT(?:-(?:보관|ARCHIVED))?\])/i.test(txt)) continue;
+          const area = r.width * r.height;
+          if (area < bestArea) { bestArea = area; best = el; }
+        }
+        if (best) return best;
+      } catch {}
       return null;
     }
 
@@ -702,20 +731,47 @@
       const fallback = document.querySelectorAll('[data-testid="conversation-row-sidebar"]');
       if (fallback.length) return Array.from(fallback);
       const sidebar = findSidebarContainer();
-      if (sidebar) {
-        const links = sidebar.querySelectorAll('a[href*="/c/"]');
-        if (links.length) return Array.from(links);
+      if (!sidebar) return [];
+      const links = sidebar.querySelectorAll('a[href*="/c/"]');
+      if (links.length) return Array.from(links);
+
+      // data-testid/href 없는 범용 사이드바 폴백: [CT] 태그로 시작하는 최소 클릭 행 요소 수집
+      const out = [];
+      const nodes = sidebar.querySelectorAll('button, a, [role="button"], li, div');
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.closest('#ag-rct-group, #ag-rct-pane')) continue;
+        const txt = (el.textContent || '').trim();
+        if (!txt || txt.length > 160) continue;
+        if (!CT_TAG_RE.test(txt) && !el.dataset?.agCtTag) continue;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { height: 32 };
+        if (r.height > 72) continue;
+        const hasSmallerChild = Array.from(el.children || []).some(ch => {
+          const ct = (ch.textContent || '').trim();
+          return (CT_TAG_RE.test(ct) || ch.dataset?.agCtTag) && (ch.tagName === 'BUTTON' || ch.tagName === 'A' || ch.getAttribute('role') === 'button' || ch.tagName === 'LI');
+        });
+        if (hasSmallerChild) continue;
+        if (out.some(prev => prev.contains(el) || el.contains(prev))) continue;
+        out.push(el);
       }
-      return [];
+      return out;
     }
 
-    function getRowConvId(row) {
+    function getRowConvId(row, idx) {
       if (!row) return '';
       const direct = row.getAttribute('data-cascade-id') || '';
       if (UUID_RE.test(direct)) return direct;
-      const href = row.getAttribute('href') || row.querySelector('a[href*="/c/"]')?.getAttribute('href') || '';
+      const href = row.getAttribute('href') || row.querySelector?.('a[href*="/c/"]')?.getAttribute('href') || '';
       const m = UUID_RE.exec(href);
-      return m ? m[1] : '';
+      if (m) return m[1];
+      if (row.dataset?.agCtSyntheticId) return row.dataset.agCtSyntheticId;
+      const meta = extractRowMeta(row);
+      if (meta.tag) {
+        const syn = `dom-ct:${idx}:${meta.title}`;
+        if (row.dataset) row.dataset.agCtSyntheticId = syn;
+        return syn;
+      }
+      return '';
     }
 
     function scanSidebarForControlTowers() {
@@ -723,7 +779,7 @@
       const rows = collectSidebarRows();
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
-        const cid = getRowConvId(row);
+        const cid = getRowConvId(row, i);
         if (!cid) continue;
         const meta = extractRowMeta(row);
         if (meta.tag) {
@@ -734,6 +790,7 @@
             timeText: meta.timeText || '',
             archived: CT_ARCHIVED_RE.test(meta.tag),
             order: i,
+            rowEl: row,
           };
           stripTagFromTextNodes(row);
         }
@@ -752,7 +809,7 @@
       for (let i = 0; i < inputs.length; i++) guardRenameInput(inputs[i]);
 
       for (let i = 0; i < rows.length; i++) {
-        const cid = getRowConvId(rows[i]);
+        const cid = getRowConvId(rows[i], i);
         if (domProjects[cid] && !isVirtualizedSidebarRow(rows[i])) rows[i].classList.add('ag-rct-hidden');
         else rows[i].classList.remove('ag-rct-hidden');
       }

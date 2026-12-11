@@ -18,8 +18,45 @@
     const UUID_PATH_RE = /^\/c\/([a-f0-9-]{36})(?:\/|$)/i;
     const CT_TAG_RE = /^(\[CT(?:-(?:보관|ARCHIVED))?\]\s*)/i;
     const CT_ARCHIVED_RE = /^\[CT-(?:보관|ARCHIVED)\]\s*/i;
+    const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
+    const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     function stripCtTag(s) {
       return String(s || '').replace(CT_TAG_RE, '').trim();
+    }
+    function splitTitleAndTime(rawText) {
+      const cleaned = stripCtTag(rawText);
+      const tm = REL_TIME_TAIL_RE.exec(cleaned);
+      if (tm && tm.index > 0) {
+        const title = cleaned.slice(0, tm.index).trim();
+        const timeText = tm[1].trim();
+        if (title) return { title, timeText };
+      }
+      return { title: cleaned, timeText: '' };
+    }
+    function extractRowMeta(row) {
+      const texts = [];
+      try {
+        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = walker.nextNode())) {
+          const t = (n.nodeValue || '').trim();
+          if (t) texts.push(t);
+        }
+      } catch {}
+      const fullText = texts.length ? texts.join('') : (row.textContent || '').trim();
+      const tagM = CT_TAG_RE.exec(fullText) || (texts[0] ? CT_TAG_RE.exec(texts[0]) : null);
+      let timeText = '';
+      let titleParts = texts.slice();
+      if (titleParts.length >= 2 && REL_TIME_EXACT_RE.test(titleParts[titleParts.length - 1])) {
+        timeText = titleParts.pop();
+      }
+      const joinedTitle = titleParts.length ? titleParts.join(' ') : fullText;
+      const split = splitTitleAndTime(joinedTitle);
+      return {
+        tag: tagM ? tagM[1] : (row.dataset.agCtTag || ''),
+        title: split.title || '컨트롤 타워',
+        timeText: timeText || split.timeText || '',
+      };
     }
     const WIDTH_KEY = 'ag_ko_proj_pane_width';
     const COLLAPSED_KEY = 'ag_ko_proj_pane_collapsed';
@@ -219,6 +256,16 @@
           text-overflow: ellipsis !important;
           white-space: nowrap !important;
           line-height: 1.3 !important;
+        }
+        .ag-ct-time {
+          margin-left: auto !important;
+          flex-shrink: 0 !important;
+          font-size: 11px !important;
+          font-weight: 400 !important;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+          font-variant-numeric: tabular-nums !important;
+          color: rgba(255, 255, 255, 0.45) !important;
+          white-space: nowrap !important;
         }
         .ag-ct-empty {
           padding: 6px 8px !important;
@@ -1697,22 +1744,20 @@
         const row = rows[i];
         const cid = row.getAttribute('data-cascade-id') || '';
         if (!cid) continue;
-        const txt = (row.textContent || '').trim();
-        const m = CT_TAG_RE.exec(txt);
-        if (m) {
-          row.dataset.agCtTag = m[1];
-          const clean = stripCtTag(txt);
-          const isArch = CT_ARCHIVED_RE.test(m[1]);
+        const meta = extractRowMeta(row);
+        if (meta.tag) {
+          row.dataset.agCtTag = meta.tag;
+          const isArch = CT_ARCHIVED_RE.test(meta.tag);
           if (!projectsMap[cid]) {
-            projectsMap[cid] = { id: cid, title: clean || '컨트롤 타워', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
+            projectsMap[cid] = { id: cid, title: meta.title || '컨트롤 타워', timeText: meta.timeText || '', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
           } else {
-            if (clean) projectsMap[cid].title = clean;
+            if (meta.title) projectsMap[cid].title = meta.title;
+            if (meta.timeText) projectsMap[cid].timeText = meta.timeText;
             projectsMap[cid].archived = isArch;
           }
           stripTagFromTextNodes(row);
-        } else if (row.dataset.agCtTag && !projectsMap[cid]) {
-          const isArch = CT_ARCHIVED_RE.test(row.dataset.agCtTag);
-          projectsMap[cid] = { id: cid, title: stripCtTag(txt) || '컨트롤 타워', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
+        } else if (projectsMap[cid] && meta.timeText) {
+          projectsMap[cid].timeText = meta.timeText;
         }
       }
       // 2) 상단 대화 헤더 및 document.title에서 [CT] / [CT-보관] 기호 숨김
@@ -1781,6 +1826,12 @@
       name.className = 'ag-ct-item-name';
       name.textContent = proj.title || lbl.ct;
       mainBtn.append(dot, name);
+      if (proj.timeText) {
+        const tm = document.createElement('span');
+        tm.className = 'ag-ct-time';
+        tm.textContent = proj.timeText;
+        mainBtn.appendChild(tm);
+      }
       const triggerOpen = ev => {
         if (ev.target && ev.target.closest && ev.target.closest('.ag-ct-more')) return;
         ev.preventDefault();
@@ -1897,7 +1948,7 @@
       );
       const activeItems = items.filter(p => !p?.archived);
       const archivedItems = items.filter(p => Boolean(p?.archived));
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}`).join('|');
       const list = group.querySelector('.ag-ct-list');
       if (!recreated && !forceRebuild && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
         const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');

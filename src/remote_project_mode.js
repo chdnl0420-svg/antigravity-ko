@@ -10,9 +10,11 @@
     const UUID_RE = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i;
     const CT_TAG_RE = /^(\[CT(?:-(?:보관|ARCHIVED))?\]\s*)/i;
     const CT_ARCHIVED_RE = /^\[CT-(?:보관|ARCHIVED)\]\s*/i;
+    const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
+    const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
 
-    let domProjects = {}; // id -> { id, title, archived, order }
+    let domProjects = {}; // id -> { id, title, timeText, archived, order }
     let activeProjectId = '';
     let archivedExpanded = false;
     let lastGroupSig = '';
@@ -21,6 +23,43 @@
 
     function stripCtTag(s) {
       return String(s || '').replace(CT_TAG_RE, '').trim();
+    }
+
+    function splitTitleAndTime(rawText) {
+      const cleaned = stripCtTag(rawText);
+      const tm = REL_TIME_TAIL_RE.exec(cleaned);
+      if (tm && tm.index > 0) {
+        const title = cleaned.slice(0, tm.index).trim();
+        const timeText = tm[1].trim();
+        if (title) return { title, timeText };
+      }
+      return { title: cleaned, timeText: '' };
+    }
+
+    function extractRowMeta(row) {
+      const texts = [];
+      try {
+        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = walker.nextNode())) {
+          const t = (n.nodeValue || '').trim();
+          if (t) texts.push(t);
+        }
+      } catch {}
+      const fullText = texts.length ? texts.join('') : (row.textContent || '').trim();
+      const tagM = CT_TAG_RE.exec(fullText) || (texts[0] ? CT_TAG_RE.exec(texts[0]) : null);
+      let timeText = '';
+      let titleParts = texts.slice();
+      if (titleParts.length >= 2 && REL_TIME_EXACT_RE.test(titleParts[titleParts.length - 1])) {
+        timeText = titleParts.pop();
+      }
+      const joinedTitle = titleParts.length ? titleParts.join(' ') : fullText;
+      const split = splitTitleAndTime(joinedTitle);
+      return {
+        tag: tagM ? tagM[1] : (row.dataset.agCtTag || ''),
+        title: split.title || '컨트롤 타워',
+        timeText: timeText || split.timeText || '',
+      };
     }
 
     function unlockGroupPointer() {
@@ -176,6 +215,7 @@
         .ag-rct-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-item.archived { opacity: 0.76 !important; border-left-color: #64748b !important; background: rgba(148, 163, 184, 0.08) !important; }
         .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        .ag-rct-time { margin-left: auto !important; flex-shrink: 0 !important; font-size: 11px !important; font-weight: 400 !important; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; font-variant-numeric: tabular-nums !important; color: rgba(255, 255, 255, 0.45) !important; white-space: nowrap !important; }
         .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
         .ag-rct-arch-toggle { display: flex !important; align-items: center !important; justify-content: space-between !important; width: 100% !important; padding: 5px 8px !important; margin-top: 2px !important; border-radius: 6px !important; border: 1px dashed rgba(148, 163, 184, 0.22) !important; background: transparent !important; color: #94a3b8 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; box-sizing: border-box !important; }
         .ag-rct-hidden { display: none !important; }
@@ -242,16 +282,17 @@
         const row = rows[i];
         const cid = row.getAttribute('data-cascade-id') || '';
         if (!cid) continue;
-        const txt = (row.textContent || '').trim();
-        const m = CT_TAG_RE.exec(txt);
-        if (m) {
-          row.dataset.agCtTag = m[1];
-          const clean = stripCtTag(txt) || '컨트롤 타워';
-          next[cid] = { id: cid, title: clean, archived: CT_ARCHIVED_RE.test(m[1]), order: i };
+        const meta = extractRowMeta(row);
+        if (meta.tag) {
+          row.dataset.agCtTag = meta.tag;
+          next[cid] = {
+            id: cid,
+            title: meta.title || domProjects[cid]?.title || '컨트롤 타워',
+            timeText: meta.timeText || '',
+            archived: CT_ARCHIVED_RE.test(meta.tag),
+            order: i,
+          };
           stripTagFromTextNodes(row);
-        } else if (row.dataset.agCtTag) {
-          const clean = stripCtTag(txt) || domProjects[cid]?.title || '컨트롤 타워';
-          next[cid] = { id: cid, title: clean, archived: CT_ARCHIVED_RE.test(row.dataset.agCtTag), order: i };
         }
       }
       domProjects = next;
@@ -319,7 +360,7 @@
       const items = Object.values(domProjects).sort((a, b) => a.order - b.order);
       const activeItems = items.filter(p => !p.archived);
       const archivedItems = items.filter(p => p.archived);
-      const sig = `${archivedExpanded ? '1' : '0'}|` + items.map(p => `${p.id}:${p.title}:${p.archived ? 1 : 0}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}`).join('|');
       const ls = group.querySelector('.ag-rct-list');
       const needRebuild = recreated || forceRebuild || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
 
@@ -335,6 +376,10 @@
             const d = document.createElement('span'); d.className = 'ag-rct-dot';
             const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = proj.title;
             btn.append(d, n);
+            if (proj.timeText) {
+              const tm = document.createElement('span'); tm.className = 'ag-rct-time'; tm.textContent = proj.timeText;
+              btn.appendChild(tm);
+            }
             btn.addEventListener('click', ev => {
               ev.preventDefault(); ev.stopPropagation();
               unlockGroupPointer();

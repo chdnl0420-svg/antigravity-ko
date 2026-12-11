@@ -1,4 +1,4 @@
-;/* ==== Antigravity PC 원격: 서버리스 [CT] 태그 기반 컨트롤 타워 ==== */
+;/* ==== Antigravity PC 원격: 서버리스 [CT] 태그 기반 컨트롤 타워 & 우측 스레드 패널 ==== */
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -7,19 +7,118 @@
     if (window.__agKoRemoteProjectModeInstalled) return;
     window.__agKoRemoteProjectModeInstalled = true;
 
+    const EMBED_NAME_M = /^ag-ct-thread-embed(?::([a-f0-9-]{36}))?$/i.exec(String(window.name || ''));
+    const EMBED_HASH_M = /ag_ct_embed=([a-f0-9-]{36})/i.exec(String(location.hash || ''));
+    const IS_EMBEDDED_THREAD = Boolean(EMBED_NAME_M || EMBED_HASH_M) || /[?&]ag_ct_embed=1(?:&|$)/.test(location.search);
+    if (IS_EMBEDDED_THREAD) {
+      const targetConvId = (EMBED_NAME_M && EMBED_NAME_M[1]) || (EMBED_HASH_M && EMBED_HASH_M[1]) || '';
+      const injectEmbedClean = () => {
+        if (document.getElementById('ag-rct-embed-clean')) return;
+        const st = document.createElement('style');
+        st.id = 'ag-rct-embed-clean';
+        st.textContent = `
+          #ag-rct-pane, #ag-rct-expand, #ag-rct-group,
+          [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], aside, nav[aria-label*="sidebar" i] {
+            display: none !important;
+          }
+          html, body { overflow-x: hidden !important; }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+      };
+      if (document.head || document.documentElement) injectEmbedClean();
+      else document.addEventListener('DOMContentLoaded', injectEmbedClean, { once: true });
+
+      if (targetConvId) {
+        let tries = 0;
+        let pushedOnce = false;
+        const navTimer = setInterval(() => {
+          tries++;
+          const view = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+          const curId = view ? (view.getAttribute('data-cascade-id') || '') : '';
+          if (curId && curId.toLowerCase() === targetConvId.toLowerCase()) { clearInterval(navTimer); return; }
+          const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${targetConvId}"]`);
+          if (row) {
+            const clickable = row.querySelector('a, button, [role="button"]') || row;
+            try { clickable.click(); } catch {}
+            clearInterval(navTimer);
+            return;
+          }
+          if (!pushedOnce && tries >= 4) {
+            pushedOnce = true;
+            try {
+              history.pushState({}, '', `/c/${targetConvId}`);
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            } catch {}
+          }
+          if (tries >= 40) clearInterval(navTimer);
+        }, 200);
+      }
+      return;
+    }
+
     const UUID_RE = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i;
     const CT_TAG_RE = /^(\[CT(?:-(?:보관|ARCHIVED))?\]\s*)/i;
     const CT_ARCHIVED_RE = /^\[CT-(?:보관|ARCHIVED)\]\s*/i;
     const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
+    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v1';
+    const COLLAPSED_KEY = 'ag_ko_remote_proj_collapsed';
+    const PANE_W = 400;
 
     let domProjects = {}; // id -> { id, title, timeText, archived, order }
+    let threadsByProject = {};
     let activeProjectId = '';
+    let selectedThreadId = '';
+    let paneCollapsed = false;
+    let dropdownOpen = false;
     let archivedExpanded = false;
     let lastGroupSig = '';
     let isGroupPointerActive = false;
     let pointerUnlockTimer = null;
+
+    try { paneCollapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; } catch {}
+    try {
+      const rawCache = localStorage.getItem(THREADS_CACHE_KEY);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache);
+        if (parsed && typeof parsed === 'object') threadsByProject = parsed;
+      }
+    } catch {}
+
+    let saveCacheTimer = null;
+    function scheduleSaveThreadsCache() {
+      if (saveCacheTimer) return;
+      saveCacheTimer = setTimeout(() => {
+        saveCacheTimer = null;
+        try { localStorage.setItem(THREADS_CACHE_KEY, JSON.stringify(threadsByProject)); } catch {}
+      }, 400);
+    }
+
+    function recordThread(projId, threadId, title, runState) {
+      if (!projId || !threadId || projId.toLowerCase() === threadId.toLowerCase()) return false;
+      if (!UUID_RE.test(projId) || !UUID_RE.test(threadId)) return false;
+      const bucket = threadsByProject[projId] || (threadsByProject[projId] = {});
+      const prev = bucket[threadId];
+      const cleanTitle = stripCtTag(title || '') || prev?.title || '스레드';
+      const nextState = runState || prev?.runState || 'RUN_STATE_IDLE';
+      if (prev && prev.title === cleanTitle && prev.runState === nextState) return false;
+      bucket[threadId] = { id: threadId, title: cleanTitle, runState: nextState, seenAt: prev?.seenAt || Date.now() };
+      scheduleSaveThreadsCache();
+      return true;
+    }
+
+    function getThreadsForProject(projId) {
+      if (!projId || !threadsByProject[projId]) return [];
+      const list = Object.values(threadsByProject[projId]);
+      list.sort((a, b) => {
+        const ar = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+        const br = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+        if (ar !== br) return br - ar;
+        return (b.seenAt || 0) - (a.seenAt || 0);
+      });
+      return list;
+    }
 
     function stripCtTag(s) {
       return String(s || '').replace(CT_TAG_RE, '').trim();
@@ -87,8 +186,8 @@
     function getCtLabels() {
       const isEn = detectAppLang() === 'en';
       return isEn
-        ? { ct: 'Control Tower', archived: 'Archived', emptyAll: 'No Control Towers yet', emptyActive: 'No active Control Towers' }
-        : { ct: '컨트롤 타워', archived: '보관됨', emptyAll: '생성된 컨트롤 타워가 없습니다', emptyActive: '활성 컨트롤 타워가 없습니다' };
+        ? { ct: 'Control Tower', archived: 'Archived', emptyAll: 'No Control Towers yet', emptyActive: 'No active Control Towers', threads: 'Threads', open: 'Open', noThreads: 'No threads yet' }
+        : { ct: '컨트롤 타워', archived: '보관됨', emptyAll: '생성된 컨트롤 타워가 없습니다', emptyActive: '활성 컨트롤 타워가 없습니다', threads: '스레드', open: '열기', noThreads: '생성된 스레드 없음' };
     }
 
     function getCurrentConvId() {
@@ -139,6 +238,125 @@
         return;
       }
       navigateSpa();
+    }
+
+    function parseThreadsFromPayload(text, fallbackProjId) {
+      if (!text || text.length < 36 || text.length > 2_000_000) return false;
+      if (!text.includes('conversationId') && !text.includes('parentConversationId') && !text.includes('subagent')) return false;
+      let changed = false;
+
+      const parentRe = /"parentConversationId"\s*:\s*"([a-f0-9-]{36})"/gi;
+      let pm;
+      while ((pm = parentRe.exec(text)) !== null) {
+        const pId = pm[1];
+        const slice = text.slice(Math.max(0, pm.index - 450), Math.min(text.length, pm.index + 450));
+        const idM = /"(?:id|conversationId)"\s*:\s*"([a-f0-9-]{36})"/i.exec(slice);
+        if (idM && idM[1].toLowerCase() !== pId.toLowerCase()) {
+          const titleM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(slice);
+          const runM = /"runState"\s*:\s*"(RUN_STATE_[A-Z_]+)"/i.exec(slice);
+          if (recordThread(pId, idM[1], titleM ? titleM[1] : '', runM ? runM[1] : '')) changed = true;
+        }
+      }
+
+      const targetProjId = fallbackProjId || getCurrentConvId();
+      if (targetProjId && domProjects[targetProjId]) {
+        const subRe = /"conversationId"\s*:\s*"([a-f0-9-]{36})"/gi;
+        let sm;
+        while ((sm = subRe.exec(text)) !== null) {
+          const tid = sm[1];
+          if (tid.toLowerCase() === targetProjId.toLowerCase()) continue;
+          const before = text.slice(Math.max(0, sm.index - 500), sm.index + 250);
+          if (!/subagent|invoke_subagent|Role|child/i.test(before)) continue;
+          const roleM = /"(?:Role|role|title)"\s*:\s*"([^"\\]{1,100})"/i.exec(before);
+          const runM = /"runState"\s*:\s*"(RUN_STATE_[A-Z_]+)"/i.exec(before);
+          if (recordThread(targetProjId, tid, roleM ? roleM[1] : '', runM ? runM[1] : '')) changed = true;
+        }
+      }
+      return changed;
+    }
+
+    function installPassiveThreadSniffer() {
+      if (window.__agRctSnifferInstalled) return;
+      window.__agRctSnifferInstalled = true;
+      try {
+        const origFetch = window.fetch;
+        if (typeof origFetch === 'function') {
+          window.fetch = function (...args) {
+            const p = origFetch.apply(this, args);
+            try {
+              const snapProjId = getCurrentConvId();
+              p.then(res => {
+                if (!res || !res.ok || typeof res.clone !== 'function') return;
+                const ct = String(res.headers?.get('content-type') || '').toLowerCase();
+                if (!ct.includes('json') && !ct.includes('text') && !ct.includes('stream')) return;
+                res.clone().text().then(txt => {
+                  if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
+                }).catch(() => {});
+              }).catch(() => {});
+            } catch {}
+            return p;
+          };
+        }
+      } catch {}
+      try {
+        const origOpen = XMLHttpRequest.prototype.open;
+        const origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (m, u, ...rest) {
+          this.__agSnapProjId = getCurrentConvId();
+          return origOpen.call(this, m, u, ...rest);
+        };
+        XMLHttpRequest.prototype.send = function (...args) {
+          this.addEventListener('load', () => {
+            try {
+              if (typeof this.responseText === 'string' && this.responseText.length < 2_000_000) {
+                if (parseThreadsFromPayload(this.responseText, this.__agSnapProjId)) renderPane();
+              }
+            } catch {}
+          });
+          return origSend.apply(this, args);
+        };
+      } catch {}
+    }
+
+    function scanDomForThreads(projId) {
+      if (!projId || !domProjects[projId]) return false;
+      let changed = false;
+      const view = document.querySelector('[data-testid="conversation-view"]') || document.querySelector('main') || document.body;
+      if (!view) return false;
+
+      const links = view.querySelectorAll('a[href*="/c/"], [data-cascade-id]');
+      for (let i = 0; i < links.length; i++) {
+        const el = links[i];
+        if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane')) continue;
+        const raw = el.getAttribute('data-cascade-id') || el.getAttribute('href') || '';
+        const m = UUID_RE.exec(raw);
+        if (!m || m[1].toLowerCase() === projId.toLowerCase()) continue;
+        const title = (el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (recordThread(projId, m[1], title, '')) changed = true;
+      }
+
+      const cards = view.querySelectorAll('pre, code, [data-testid*="subagent" i], [data-testid*="tool" i]');
+      for (let i = 0; i < cards.length; i++) {
+        const txt = cards[i].textContent || '';
+        if (txt.includes('conversationId') || txt.includes('subagent')) {
+          if (parseThreadsFromPayload(txt, projId)) changed = true;
+        }
+      }
+
+      const bucket = threadsByProject[projId];
+      if (bucket) {
+        for (const tid of Object.keys(bucket)) {
+          const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${tid}"]`);
+          if (row) {
+            const meta = extractRowMeta(row);
+            if (meta.title && meta.title !== '컨트롤 타워' && bucket[tid].title === '스레드') {
+              bucket[tid].title = meta.title;
+              changed = true;
+            }
+          }
+        }
+      }
+      return changed;
     }
 
     function setNativeInputValue(input, nextVal) {
@@ -194,6 +412,9 @@
       const st = document.createElement('style');
       st.id = 'ag-ko-remote-proj-style';
       st.textContent = `
+        html.ag-rct-pane-open #root, html.ag-rct-pane-open #root > div, html.ag-rct-pane-open #root .w-screen {
+          width: calc(100vw - ${PANE_W}px) !important; max-width: calc(100vw - ${PANE_W}px) !important;
+        }
         #ag-rct-group {
           display: flex !important; flex-direction: column !important; gap: 4px !important; width: 100% !important;
           padding: 8px 8px 10px 8px !important; margin-bottom: 4px !important;
@@ -205,6 +426,8 @@
         .ag-rct-hdr { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 6px !important; padding: 2px 4px 4px 4px !important; }
         .ag-rct-title { display: inline-flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; font-weight: 700 !important; color: #a5b4fc !important; }
         .ag-rct-dot { width: 6px !important; height: 6px !important; border-radius: 50% !important; background: #818cf8 !important; box-shadow: 0 0 8px #818cf8 !important; flex-shrink: 0 !important; }
+        .ag-rct-dot.running { background: #60a5fa !important; box-shadow: 0 0 8px #60a5fa !important; }
+        .ag-rct-dot.idle { background: #22c55e !important; box-shadow: none !important; }
         .ag-rct-item {
           display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; min-width: 0 !important;
           padding: 8px 10px !important; border-radius: 8px !important; border: 1px solid rgba(129, 140, 248, 0.22) !important; border-left: 3px solid #6366f1 !important;
@@ -220,8 +443,194 @@
         .ag-rct-arch-toggle { display: flex !important; align-items: center !important; justify-content: space-between !important; width: 100% !important; padding: 5px 8px !important; margin-top: 2px !important; border-radius: 6px !important; border: 1px dashed rgba(148, 163, 184, 0.22) !important; background: transparent !important; color: #94a3b8 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; box-sizing: border-box !important; }
         .ag-rct-hidden { display: none !important; }
         .ag-ct-hidden-sysmsg { display: none !important; }
+
+        #ag-rct-pane {
+          position: fixed !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: ${PANE_W}px !important; z-index: 9500 !important;
+          display: none !important; flex-direction: column !important; background: #0d1017 !important;
+          border-left: 1px solid rgba(148, 163, 184, 0.16) !important; box-shadow: -8px 0 28px rgba(0, 0, 0, 0.35) !important; color: #e2e8f0 !important; box-sizing: border-box !important;
+        }
+        #ag-rct-pane.open { display: flex !important; }
+        .ag-rct-tbar { position: relative !important; display: flex !important; align-items: center !important; gap: 6px !important; height: 42px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #111520 !important; flex-shrink: 0 !important; }
+        .ag-rct-select { display: flex !important; align-items: center !important; gap: 7px !important; flex: 1 1 auto !important; min-width: 0 !important; height: 28px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.2) !important; background: rgba(255, 255, 255, 0.04) !important; color: #f1f5f9 !important; font-size: 12px !important; cursor: pointer !important; }
+        .ag-rct-open-btn { height: 26px !important; padding: 0 9px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; flex-shrink: 0 !important; }
+        .ag-rct-icon { width: 26px !important; height: 26px !important; border-radius: 6px !important; border: none !important; background: transparent !important; color: #94a3b8 !important; font-size: 14px !important; cursor: pointer !important; flex-shrink: 0 !important; }
+        .ag-rct-dd { position: absolute !important; top: 42px !important; left: 8px !important; right: 8px !important; max-height: 260px !important; overflow-y: auto !important; background: #141926 !important; border: 1px solid rgba(129, 140, 248, 0.32) !important; border-radius: 10px !important; padding: 6px !important; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6) !important; z-index: 20 !important; }
+        .ag-rct-dd-item { display: flex !important; align-items: center !important; gap: 8px !important; width: 100% !important; padding: 7px 9px !important; border-radius: 7px !important; border: none !important; background: transparent !important; color: #e2e8f0 !important; font-size: 12px !important; cursor: pointer !important; text-align: left !important; }
+        .ag-rct-dd-item.selected { background: rgba(99, 102, 241, 0.22) !important; color: #fff !important; font-weight: 600 !important; }
+        .ag-rct-body { flex: 1 1 auto !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; overflow: hidden !important; background: #0d1017 !important; }
+        .ag-rct-frame { width: 100% !important; height: 100% !important; flex: 1 1 auto !important; border: none !important; background: #0d1017 !important; display: block !important; }
+        #ag-rct-expand { position: fixed !important; top: 50% !important; right: 0 !important; transform: translateY(-50%) !important; z-index: 9501 !important; display: none !important; padding: 12px 6px !important; border-radius: 8px 0 0 8px !important; border: 1px solid rgba(129, 140, 248, 0.4) !important; border-right: none !important; background: #141926 !important; color: #c7d2fe !important; font-size: 12px !important; font-weight: 600 !important; writing-mode: vertical-rl !important; cursor: pointer !important; }
+        #ag-rct-expand.visible { display: flex !important; }
       `;
       (document.head || document.documentElement).appendChild(st);
+    }
+
+    let paneEl = null, expandEl = null, selDot = null, selTitle = null, openBtn = null, ddEl = null, bodyEl = null;
+    let threadFrameEl = null, threadFrameConvId = '', threadFrameFallback = false;
+
+    function buildThreadEmbedUrl(convId) {
+      try {
+        const u = new URL(location.href);
+        if (/^\/c\/[a-f0-9-]{36}/i.test(u.pathname)) u.pathname = '/';
+        u.searchParams.delete('ag_ct_embed');
+        u.hash = `ag_ct_embed=${encodeURIComponent(convId)}`;
+        return u.toString();
+      } catch {
+        return `/#ag_ct_embed=${encodeURIComponent(convId)}`;
+      }
+    }
+
+    function isFrameErrorPage(fr) {
+      try {
+        const href = String(fr.contentWindow?.location?.href || '');
+        if (!href || href === 'about:blank' || href.startsWith('chrome-error://')) return true;
+        const doc = fr.contentDocument;
+        if (!doc) return true;
+        if (/\b404\b|Error\s*404/i.test(String(doc.title || ''))) return true;
+        const bodyTxt = String(doc.body?.textContent || '').trim();
+        if (/That['’]s an error|was not found on this server/i.test(bodyTxt.slice(0, 600))) return true;
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    function ensurePane() {
+      if (paneEl && paneEl.isConnected) return;
+      injectStyles();
+      const lbl = getCtLabels();
+
+      paneEl = document.createElement('div');
+      paneEl.id = 'ag-rct-pane'; paneEl.setAttribute('data-ag-ko-skip', '1');
+
+      const tbar = document.createElement('div'); tbar.className = 'ag-rct-tbar';
+      const selBtn = document.createElement('button'); selBtn.type = 'button'; selBtn.className = 'ag-rct-select';
+      selDot = document.createElement('span'); selDot.className = 'ag-rct-dot idle';
+      selTitle = document.createElement('span'); selTitle.className = 'ag-rct-item-name'; selTitle.textContent = lbl.noThreads;
+      const ch = document.createElement('span'); ch.textContent = '▾'; ch.style.color = '#94a3b8';
+      selBtn.append(selDot, selTitle, ch);
+      selBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (!getThreadsForProject(activeProjectId).length) return;
+        dropdownOpen = !dropdownOpen;
+        renderDropdown();
+      });
+
+      openBtn = document.createElement('button'); openBtn.type = 'button'; openBtn.className = 'ag-rct-open-btn'; openBtn.textContent = lbl.open;
+      openBtn.addEventListener('click', () => { if (selectedThreadId) openRemoteConv(selectedThreadId); });
+
+      const colB = document.createElement('button'); colB.type = 'button'; colB.className = 'ag-rct-icon'; colB.textContent = '◧';
+      colB.addEventListener('click', () => { paneCollapsed = true; try { localStorage.setItem(COLLAPSED_KEY, '1'); } catch {} renderPane(); });
+
+      ddEl = document.createElement('div'); ddEl.className = 'ag-rct-dd'; ddEl.style.display = 'none';
+      tbar.append(selBtn, openBtn, colB, ddEl);
+
+      bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
+      paneEl.append(tbar, bodyEl);
+      document.body.appendChild(paneEl);
+
+      expandEl = document.createElement('button');
+      expandEl.id = 'ag-rct-expand'; expandEl.type = 'button'; expandEl.textContent = `${lbl.threads} 0`;
+      expandEl.addEventListener('click', () => { paneCollapsed = false; try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {} renderPane(); });
+      document.body.appendChild(expandEl);
+    }
+
+    function renderDropdown() {
+      if (!ddEl) return;
+      while (ddEl.firstChild) ddEl.removeChild(ddEl.firstChild);
+      const list = getThreadsForProject(activeProjectId);
+      if (!dropdownOpen || !list.length) { ddEl.style.display = 'none'; return; }
+      ddEl.style.display = 'block';
+      for (const th of list) {
+        const it = document.createElement('button'); it.type = 'button';
+        it.className = 'ag-rct-dd-item' + (th.id === selectedThreadId ? ' selected' : '');
+        const d = document.createElement('span'); d.className = 'ag-rct-dot ' + (th.runState === 'RUN_STATE_RUNNING' ? 'running' : 'idle');
+        const n = document.createElement('span'); n.className = 'ag-rct-item-name'; n.textContent = th.title || '스레드';
+        it.append(d, n);
+        it.addEventListener('click', ev => {
+          ev.stopPropagation();
+          selectedThreadId = th.id;
+          threadFrameFallback = false;
+          dropdownOpen = false;
+          renderPane();
+        });
+        ddEl.appendChild(it);
+      }
+    }
+
+    function renderPane() {
+      ensurePane();
+      const lbl = getCtLabels();
+      const isProj = Boolean(activeProjectId && domProjects[activeProjectId]);
+      const list = isProj ? getThreadsForProject(activeProjectId) : [];
+      expandEl.textContent = `${lbl.threads} ${list.length}`;
+      if (!isProj) {
+        paneEl.classList.remove('open');
+        expandEl.classList.remove('visible');
+        document.documentElement.classList.remove('ag-rct-pane-open');
+        return;
+      }
+      if (paneCollapsed) {
+        paneEl.classList.remove('open');
+        expandEl.classList.add('visible');
+        document.documentElement.classList.remove('ag-rct-pane-open');
+        return;
+      }
+      paneEl.classList.add('open');
+      expandEl.classList.remove('visible');
+      document.documentElement.classList.add('ag-rct-pane-open');
+
+      const cur = list.find(t => t.id === selectedThreadId) || list[0] || null;
+      if (cur && cur.id !== selectedThreadId) {
+        selectedThreadId = cur.id;
+        threadFrameFallback = false;
+      }
+      if (cur) {
+        selDot.style.display = 'inline-block';
+        selDot.className = 'ag-rct-dot ' + (cur.runState === 'RUN_STATE_RUNNING' ? 'running' : 'idle');
+        selTitle.textContent = cur.title || '스레드';
+        openBtn.style.display = 'inline-flex';
+        if (!threadFrameFallback) {
+          if (!threadFrameEl || threadFrameConvId !== cur.id || threadFrameEl.parentNode !== bodyEl) {
+            while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+            const fr = document.createElement('iframe');
+            fr.className = 'ag-rct-frame';
+            fr.name = `ag-ct-thread-embed:${cur.id}`;
+            fr.setAttribute('data-ag-ko-skip', '1');
+            const targetId = cur.id;
+            const onFail = () => {
+              if (selectedThreadId === targetId && fr === threadFrameEl) {
+                threadFrameFallback = true; threadFrameEl = null; threadFrameConvId = '';
+                renderPane();
+              }
+            };
+            fr.addEventListener('error', onFail);
+            fr.addEventListener('load', () => {
+              if (isFrameErrorPage(fr)) { onFail(); return; }
+              setTimeout(() => { if (selectedThreadId === targetId && fr === threadFrameEl && isFrameErrorPage(fr)) onFail(); }, 700);
+            });
+            fr.src = buildThreadEmbedUrl(cur.id);
+            threadFrameEl = fr;
+            threadFrameConvId = cur.id;
+            bodyEl.appendChild(fr);
+          }
+        } else {
+          while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+          const msg = document.createElement('div');
+          msg.style.cssText = 'margin:auto;padding:24px;text-align:center;color:#94a3b8;font-size:12px;line-height:1.6;';
+          msg.textContent = '임베드 화면을 열 수 없어 상단 [열기] 버튼으로 스레드로 이동해 주세요.';
+          bodyEl.appendChild(msg);
+        }
+      } else {
+        threadFrameEl = null; threadFrameConvId = '';
+        while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+        selDot.style.display = 'none'; selTitle.textContent = lbl.noThreads; openBtn.style.display = 'none';
+        const emp = document.createElement('div');
+        emp.style.cssText = 'margin:auto;padding:24px;text-align:center;color:#94a3b8;font-size:12px;line-height:1.6;white-space:pre-line;';
+        emp.textContent = '컨트롤 타워에 작업을 지시하면\n생성된 스레드가 여기에 자동으로 표시됩니다.';
+        bodyEl.appendChild(emp);
+      }
+      renderDropdown();
     }
 
     const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]|Control Tower \(orchestrator\) session\.|^\[Control Tower & Thread Shared Instructions Update\]/;
@@ -297,10 +706,9 @@
       }
       domProjects = next;
 
-      // 상단 헤더 & document.title & Rename input 태그 숨김
       const headers = document.querySelectorAll('[data-main-content-header="true"], header, h1, h2, [data-testid="conversation-title"]');
       for (let i = 0; i < headers.length; i++) {
-        if (headers[i].closest && headers[i].closest('#ag-rct-group')) continue;
+        if (headers[i].closest && headers[i].closest('#ag-rct-group, #ag-rct-pane')) continue;
         stripTagFromTextNodes(headers[i]);
       }
       if (document.title && CT_TAG_RE.test(document.title)) {
@@ -309,7 +717,6 @@
       const inputs = document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="file"])');
       for (let i = 0; i < inputs.length; i++) guardRenameInput(inputs[i]);
 
-      // 일반 flow 행 숨김 (가상 스크롤 빈 공간 방지)
       for (let i = 0; i < rows.length; i++) {
         const cid = rows[i].getAttribute('data-cascade-id') || '';
         if (domProjects[cid] && !isVirtualizedSidebarRow(rows[i])) rows[i].classList.add('ag-rct-hidden');
@@ -325,15 +732,29 @@
         const g = document.getElementById('ag-rct-group');
         if (g) g.remove();
         domProjects = {};
+        activeProjectId = '';
         lastGroupSig = '';
+        renderPane();
         return;
       }
 
       scanSidebarForControlTowers();
+      const curCid = getCurrentConvId();
+      const nextActive = (curCid && domProjects[curCid]) ? curCid : '';
+      if (nextActive !== activeProjectId) {
+        activeProjectId = nextActive;
+        dropdownOpen = false;
+        selectedThreadId = '';
+        threadFrameEl = null;
+        threadFrameConvId = '';
+        threadFrameFallback = false;
+      }
+      if (activeProjectId) scanDomForThreads(activeProjectId);
+      renderPane();
+
       const sidebar = findSidebarContainer();
       if (!sidebar) return;
 
-      activeProjectId = getCurrentConvId();
       let group = document.getElementById('ag-rct-group');
       let recreated = false;
       if (!group) {
@@ -438,10 +859,12 @@
       });
     }
 
+    document.addEventListener('click', () => { if (dropdownOpen) { dropdownOpen = false; renderDropdown(); } });
     document.addEventListener('focusin', ev => {
       if (ev && ev.target && ev.target.tagName === 'INPUT') guardRenameInput(ev.target);
     }, true);
 
+    installPassiveThreadSniffer();
     const start = () => {
       styleSidebar(true);
       new MutationObserver(scheduleStyleSidebar).observe(document.documentElement, { childList: true, subtree: true });

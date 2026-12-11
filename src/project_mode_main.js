@@ -1071,33 +1071,49 @@ function localizeStepsInfo(stInfo, lang) {
   };
 }
 
-function readConvTokenUsage(convId, cutoffMs) {
+const TOKEN_USAGE_FILE_CACHE = new Map(); // convId -> { mtimeMs, size, rows: [{ ts, inp, cache, outp }] }
+
+async function readConvTokenUsage(convId, cutoffMs) {
   const out = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
   if (!UUID_RE.test(convId)) return out;
   const logPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
-    if (!fs.existsSync(logPath)) return out;
-    const raw = fs.readFileSync(logPath, 'utf8');
-    const lines = raw.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line || !line.includes('_tokens')) continue;
-      let obj;
-      try { obj = JSON.parse(line); } catch { continue; }
-      if (cutoffMs > 0 && obj.created_at) {
-        const ts = Date.parse(obj.created_at);
-        if (Number.isFinite(ts) && ts < cutoffMs) continue;
+    const st = await fs.promises.stat(logPath);
+    if (!st || !st.size) return out;
+    // 최근 N일 이전 마지막 수정 파일은 열지 않고 즉시 스킵
+    if (cutoffMs > 0 && st.mtimeMs < cutoffMs) return out;
+
+    let cached = TOKEN_USAGE_FILE_CACHE.get(convId);
+    if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
+      const raw = await fs.promises.readFile(logPath, 'utf8');
+      const rows = [];
+      const lines = raw.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line || !line.includes('_tokens')) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        const inp = Number(obj.input_tokens || 0);
+        const cache = Number(obj.cache_read_tokens || 0);
+        const outp = Number(obj.output_tokens || 0);
+        if (inp > 0 || cache > 0 || outp > 0) {
+          const ts = obj.created_at ? Date.parse(obj.created_at) : NaN;
+          rows.push({ ts: Number.isFinite(ts) ? ts : 0, inp, cache, outp });
+        }
       }
-      const inp = Number(obj.input_tokens || 0);
-      const cache = Number(obj.cache_read_tokens || 0);
-      const outp = Number(obj.output_tokens || 0);
-      if (inp > 0 || cache > 0 || outp > 0) {
-        out.inputTokens += inp;
-        out.cacheReadTokens += cache;
-        out.outputTokens += outp;
-        out.totalTokens += inp + cache + outp;
-        out.turns += 1;
-      }
+      if (TOKEN_USAGE_FILE_CACHE.size > 400) TOKEN_USAGE_FILE_CACHE.clear();
+      cached = { mtimeMs: st.mtimeMs, size: st.size, rows };
+      TOKEN_USAGE_FILE_CACHE.set(convId, cached);
+    }
+
+    for (let i = 0; i < cached.rows.length; i++) {
+      const r = cached.rows[i];
+      if (cutoffMs > 0 && r.ts > 0 && r.ts < cutoffMs) continue;
+      out.inputTokens += r.inp;
+      out.cacheReadTokens += r.cache;
+      out.outputTokens += r.outp;
+      out.totalTokens += r.inp + r.cache + r.outp;
+      out.turns += 1;
     }
   } catch {}
   return out;
@@ -1147,7 +1163,7 @@ ipcMain.handle('ag-ko-proj-usage', async (event, payload) => {
   if (!proj || !proj.id) return { isControlTower: false };
 
   const cutoffMs = Date.now() - windowDays * 24 * 60 * 60 * 1000;
-  const ctUsage = readConvTokenUsage(proj.id, cutoffMs);
+  const ctUsagePromise = readConvTokenUsage(proj.id, cutoffMs);
 
   const threadMap = new Map();
   try {
@@ -1179,10 +1195,13 @@ ipcMain.handle('ag-ko-proj-usage', async (event, payload) => {
     }
   }
 
-  const threads = [...threadMap.values()].map(t => ({
-    ...t,
-    ...readConvTokenUsage(t.id, cutoffMs),
-  }));
+  const [ctUsage, threads] = await Promise.all([
+    ctUsagePromise,
+    Promise.all([...threadMap.values()].map(async t => ({
+      ...t,
+      ...(await readConvTokenUsage(t.id, cutoffMs)),
+    }))),
+  ]);
   threads.sort((a, b) => (b.totalTokens - a.totalTokens) || String(a.title).localeCompare(String(b.title)));
 
   let totalTokens = ctUsage.totalTokens;
@@ -1213,3 +1232,28 @@ ipcMain.handle('ag-ko-proj-usage', async (event, payload) => {
     threads,
   };
 });
+
+// 앱 시작 유휴 시점(4초 후)에 기존 컨트롤 타워와 스레드 토큰 캐시를 백그라운드 워밍업
+async function warmupTokenUsageCache() {
+  try {
+    const store = loadStore();
+    const cutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const ids = new Set();
+    for (const proj of Object.values(store.projects || {})) {
+      if (!proj || !UUID_RE.test(proj.id)) continue;
+      ids.add(proj.id);
+      for (const mt of (proj.manualThreads || [])) {
+        if (mt && UUID_RE.test(mt.id)) ids.add(mt.id);
+      }
+      for (const sub of extractSubagentIdsFromTranscript(proj.id)) {
+        if (sub && UUID_RE.test(sub.id)) ids.add(sub.id);
+      }
+    }
+    const list = [...ids];
+    for (let i = 0; i < list.length; i += 6) {
+      await Promise.all(list.slice(i, i + 6).map(id => readConvTokenUsage(id, cutoffMs)));
+    }
+  } catch {}
+}
+const warmupTimer = setTimeout(() => { warmupTokenUsageCache().catch(() => {}); }, 4000);
+if (warmupTimer && typeof warmupTimer.unref === 'function') warmupTimer.unref();

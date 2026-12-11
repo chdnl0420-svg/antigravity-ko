@@ -76,6 +76,15 @@ function Get-LatestPatchScript([string]$JobDir, $Job) {
         Expand-Archive -LiteralPath $zipFile -DestinationPath $zipDir -Force
         $root = Get-ChildItem -LiteralPath $zipDir -Directory | Select-Object -First 1
         if ($root -and (Test-PatchDirectory $root.FullName)) {
+            try {
+                $apiUrl = "https://api.github.com/repos/chdnl0420-svg/antigravity-ko/commits/$repoBranch"
+                $resp = Invoke-RestMethod -Uri $apiUrl -Headers @{ 'User-Agent' = 'antigravity-ko-updater'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 6
+                if ($resp -and $resp.sha -and ($resp.sha -match '^[a-f0-9]{40}$')) {
+                    $env:AG_KO_COMMIT_SHA = $resp.sha.ToLowerInvariant()
+                    $metaJson = (@{ commit = $env:AG_KO_COMMIT_SHA; builtAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
+                    Set-Content -LiteralPath (Join-Path $root.FullName 'ko_patch_meta.json') -Value $metaJson -Encoding UTF8
+                }
+            } catch {}
             Write-UpdateLog 'Latest patch fetched via archive.'
             return (Join-Path $root.FullName 'patch.js')
         }

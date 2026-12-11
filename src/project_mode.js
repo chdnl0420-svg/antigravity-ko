@@ -78,6 +78,21 @@
     }
     const WIDTH_KEY = 'ag_ko_proj_pane_width';
     const COLLAPSED_KEY = 'ag_ko_proj_pane_collapsed';
+    const RECENT_FOLDERS_KEY = 'ag_ct_recent_folders_v1';
+
+    function loadRecentFolders() {
+      try {
+        const raw = localStorage.getItem(RECENT_FOLDERS_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 5) : [];
+      } catch { return []; }
+    }
+    function rememberRecentFolder(folder) {
+      const f = String(folder || '').trim();
+      if (!f) return;
+      const next = [f, ...loadRecentFolders().filter(x => x.toLowerCase() !== f.toLowerCase())].slice(0, 5);
+      try { localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(next)); } catch {}
+    }
 
     let projectsMap = {}; // id -> project
     let childIdsSet = new Set();
@@ -1153,12 +1168,49 @@
         titleIn.className = 'ag-proj-input';
         titleIn.value = proj.title || '';
 
+        const lblWs = document.createElement('div');
+        lblWs.className = 'ag-proj-label';
+        lblWs.textContent = '작업 폴더 (선택)';
+        let selectedWs = String(proj.workspacePath || '').trim();
+        const wsRow = document.createElement('div');
+        wsRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+        const wsDisp = document.createElement('div');
+        wsDisp.className = 'ag-proj-input';
+        wsDisp.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none;';
+        const wsClearBtn = document.createElement('button');
+        wsClearBtn.type = 'button';
+        wsClearBtn.className = 'ag-proj-secondary-btn';
+        wsClearBtn.style.cssText = 'padding:7px 9px;flex-shrink:0;';
+        wsClearBtn.textContent = '✕';
+        const syncWsDisp = () => {
+          wsDisp.textContent = selectedWs || '폴더 없음 (선택 안 함)';
+          wsDisp.title = selectedWs || '';
+          wsDisp.style.color = selectedWs ? '#e2e8f0' : '#64748b';
+          wsClearBtn.style.display = selectedWs ? 'inline-flex' : 'none';
+        };
+        syncWsDisp();
+        const wsPickBtn = document.createElement('button');
+        wsPickBtn.type = 'button';
+        wsPickBtn.className = 'ag-proj-secondary-btn';
+        wsPickBtn.style.cssText = 'white-space:nowrap;flex-shrink:0;';
+        wsPickBtn.textContent = '폴더 선택';
+        wsPickBtn.addEventListener('click', async () => {
+          const picked = await ipc.invoke('ag-ko-proj-pick-folder').catch(() => null);
+          if (picked?.ok && picked.path) {
+            selectedWs = picked.path;
+            rememberRecentFolder(picked.path);
+            syncWsDisp();
+          }
+        });
+        wsClearBtn.addEventListener('click', () => { selectedWs = ''; syncWsDisp(); });
+        wsRow.append(wsDisp, wsPickBtn, wsClearBtn);
+
         const lbl2 = document.createElement('div');
         lbl2.className = 'ag-proj-label';
         lbl2.textContent = '공유 컨텍스트 / 작업 지침 (컨트롤 타워 · 모든 스레드 공통 적용)';
         const ctxArea = document.createElement('textarea');
         ctxArea.className = 'ag-proj-textarea';
-        ctxArea.style.minHeight = '180px';
+        ctxArea.style.minHeight = '160px';
         ctxArea.placeholder = '프로젝트 목표, 코드 규칙, 주의사항, 지침 등을 적어두세요...';
         ctxArea.value = proj.context || '';
 
@@ -1172,23 +1224,27 @@
         saveBtn.textContent = '저장 및 즉시 반영';
         saveBtn.addEventListener('click', async () => {
           const nextCtx = ctxArea.value.trim();
+          const nextWs = selectedWs.trim();
+          if (nextWs) rememberRecentFolder(nextWs);
           const res = await ipc.invoke('ag-ko-proj-update', {
             id: activeProjectId,
             title: titleIn.value.trim(),
+            workspacePath: nextWs,
             context: nextCtx,
           });
           if (res?.ok && res.project) {
             projectsMap[activeProjectId] = res.project;
             saveMsg.textContent = '저장 및 즉시 반영됨';
             styleSidebar();
-            if (nextCtx) {
-              setTimeout(() => sendInstructionsUpdateToActiveChat(nextCtx), 60);
+            const updateBody = [nextWs ? `[작업 폴더]\n${nextWs}` : '', nextCtx].filter(Boolean).join('\n\n');
+            if (updateBody) {
+              setTimeout(() => sendInstructionsUpdateToActiveChat(updateBody), 60);
             }
             setTimeout(() => { saveMsg.textContent = ''; }, 2500);
           }
         });
         row.append(saveMsg, saveBtn);
-        wrap.append(lbl1, titleIn, lbl2, ctxArea, row);
+        wrap.append(lbl1, titleIn, lblWs, wsRow, lbl2, ctxArea, row);
         bodyEl.appendChild(wrap);
       } else if (activeTab === 'usage') {
         renderStepsCard(null);
@@ -1586,6 +1642,57 @@
       titleIn.className = 'ag-proj-input';
       titleIn.placeholder = '예: 엘리멘탈셰터, 주사위 게임 마무리';
 
+      const lblWs = document.createElement('div');
+      lblWs.className = 'ag-proj-label';
+      lblWs.textContent = '작업 폴더 (선택)';
+      let selectedWs = '';
+      const wsRow = document.createElement('div');
+      wsRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const wsDisp = document.createElement('div');
+      wsDisp.className = 'ag-proj-input';
+      wsDisp.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none;';
+      const wsClearBtn = document.createElement('button');
+      wsClearBtn.type = 'button';
+      wsClearBtn.className = 'ag-proj-secondary-btn';
+      wsClearBtn.style.cssText = 'padding:7px 9px;flex-shrink:0;';
+      wsClearBtn.textContent = '✕';
+      const syncWsDisp = () => {
+        wsDisp.textContent = selectedWs || '폴더 없음 (선택 안 함)';
+        wsDisp.title = selectedWs || '';
+        wsDisp.style.color = selectedWs ? '#e2e8f0' : '#64748b';
+        wsClearBtn.style.display = selectedWs ? 'inline-flex' : 'none';
+      };
+      syncWsDisp();
+      const wsPickBtn = document.createElement('button');
+      wsPickBtn.type = 'button';
+      wsPickBtn.className = 'ag-proj-secondary-btn';
+      wsPickBtn.style.cssText = 'white-space:nowrap;flex-shrink:0;';
+      wsPickBtn.textContent = '폴더 선택';
+      wsPickBtn.addEventListener('click', async () => {
+        const picked = await ipc.invoke('ag-ko-proj-pick-folder').catch(() => null);
+        if (picked?.ok && picked.path) {
+          selectedWs = picked.path;
+          syncWsDisp();
+        }
+      });
+      wsClearBtn.addEventListener('click', () => { selectedWs = ''; syncWsDisp(); });
+      wsRow.append(wsDisp, wsPickBtn, wsClearBtn);
+
+      const recentChips = document.createElement('div');
+      recentChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
+      const recents = loadRecentFolders();
+      for (const rf of recents) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'ag-proj-secondary-btn';
+        chip.style.cssText = 'padding:3px 8px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        chip.title = rf;
+        const parts = rf.replace(/[\\/]+$/, '').split(/[\\/]/);
+        chip.textContent = parts[parts.length - 1] || rf;
+        chip.addEventListener('click', () => { selectedWs = rf; syncWsDisp(); });
+        recentChips.appendChild(chip);
+      }
+
       const lbl2 = document.createElement('div');
       lbl2.className = 'ag-proj-label';
       lbl2.textContent = '공유 컨텍스트 / 작업 규칙 (선택)';
@@ -1618,11 +1725,14 @@
       submitBtn.addEventListener('click', async () => {
         const title = titleIn.value.trim();
         if (!title) { errEl.textContent = '이름을 입력하세요.'; return; }
+        const workspacePath = selectedWs.trim();
+        if (workspacePath) rememberRecentFolder(workspacePath);
         submitBtn.disabled = true;
         submitBtn.textContent = '생성 중...';
         errEl.textContent = '';
         const res = await ipc.invoke('ag-ko-proj-create', {
           title,
+          workspacePath,
           context: ctxIn.value.trim(),
           lang: detectAppLang(),
         });
@@ -1643,7 +1753,9 @@
 
       backdrop.addEventListener('click', ev => { if (ev.target === backdrop) closeModal(); });
       actions.append(cancelBtn, submitBtn);
-      modal.append(heading, lbl1, titleIn, lbl2, ctxIn, errEl, actions);
+      modal.append(heading, lbl1, titleIn, lblWs, wsRow);
+      if (recents.length) modal.appendChild(recentChips);
+      modal.append(lbl2, ctxIn, errEl, actions);
       backdrop.appendChild(modal);
       document.body.appendChild(backdrop);
       setTimeout(() => titleIn.focus(), 40);

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, ipcMain } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -214,9 +214,12 @@ function defaultControlTowerInstructions(title, lang) {
   ].join('\n');
 }
 
-function buildControlTowerPrompt(title, context, instructions, lang) {
+function buildControlTowerPrompt(title, context, instructions, lang, workspacePath) {
   const l = normalizeAppLang(lang);
   const baseInst = (instructions && instructions.trim()) ? instructions.trim() : defaultControlTowerInstructions(title, l);
+  const ws = String(workspacePath || '').trim();
+  const wsHeader = l === 'en' ? '[Workspace Folder]' : '[작업 폴더]';
+  const wsBlock = ws ? `\n\n${wsHeader}\n${ws}` : '';
   const ctxHeader = l === 'en' ? '[Shared Context]' : '[공유 컨텍스트]';
   const ctxBlock = context && context.trim()
     ? `\n\n${ctxHeader}\n${context.trim()}`
@@ -224,7 +227,23 @@ function buildControlTowerPrompt(title, context, instructions, lang) {
   const footer = l === 'en'
     ? '\n\nThis Control Tower has just been created. Briefly confirm in one line that you are ready, and wait for the user\'s first instruction.'
     : '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
-  return baseInst + ctxBlock + footer;
+  return baseInst + wsBlock + ctxBlock + footer;
+}
+
+async function resolveWorkspaceProjectId(workspacePath) {
+  const raw = String(workspacePath || '').trim();
+  if (!raw) return '';
+  const norm = p => String(p || '').replace(/^file:\/\/\/?/i, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const target = norm(raw);
+  try {
+    const res = await callLocalLs('product.v1.ProjectService', 'ListProjects', { pageSize: 100 }, 2000);
+    const list = res?.projects || [];
+    for (const p of list) {
+      const cands = [p?.path, p?.rootPath, p?.workspacePath, p?.uri, p?.workspaceUri].filter(Boolean);
+      if (cands.some(c => norm(c) === target) && p?.id) return String(p.id);
+    }
+  } catch {}
+  return '';
 }
 
 const SUBAGENT_TRANSCRIPT_CACHE = new Map(); // convId -> { mtimeMs, size, found }
@@ -394,20 +413,41 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
   };
 });
 
+ipcMain.handle('ag-ko-proj-pick-folder', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return { ok: false, path: '' };
+  try {
+    const res = await dialog.showOpenDialog(win, {
+      properties: ['openDirectory'],
+      title: '컨트롤 타워 작업 폴더 선택',
+    });
+    if (res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) {
+      return { ok: false, canceled: true, path: '' };
+    }
+    return { ok: true, path: res.filePaths[0] };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err), path: '' };
+  }
+});
+
 ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
   if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
   const title = stripCtTag(payload?.title || '');
   const context = String(payload?.context || '').trim();
+  const workspacePath = String(payload?.workspacePath || '').trim();
   const lang = normalizeAppLang(payload?.lang);
   const instructions = String(payload?.instructions || '').trim() || defaultControlTowerInstructions(title || (lang === 'en' ? 'Control Tower' : '컨트롤 타워'), lang);
-  const workspaceProjectId = String(payload?.projectId || '').trim();
+  let workspaceProjectId = String(payload?.projectId || '').trim();
   if (!title) return { ok: false, error: lang === 'en' ? 'Please enter a Control Tower name.' : '컨트롤 타워 이름을 입력하세요.' };
 
   try {
+    if (!workspaceProjectId && workspacePath) {
+      workspaceProjectId = await resolveWorkspaceProjectId(workspacePath);
+    }
     const reqBody = {
       title: formatCtTitle(title, false),
       tags: ['ag-project'],
-      prompt: [{ text: buildControlTowerPrompt(title, context, instructions, lang) }],
+      prompt: [{ text: buildControlTowerPrompt(title, context, instructions, lang, workspacePath) }],
     };
     if (workspaceProjectId) reqBody.projectId = workspaceProjectId;
 
@@ -423,6 +463,7 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
       id: convId,
       title,
       context,
+      workspacePath,
       instructions,
       lang,
       archived: false,
@@ -464,6 +505,9 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
   }
   if (typeof payload.context === 'string') {
     proj.context = payload.context;
+  }
+  if (typeof payload.workspacePath === 'string') {
+    proj.workspacePath = payload.workspacePath.trim();
   }
   if (typeof payload.instructions === 'string') {
     proj.instructions = payload.instructions;
@@ -638,12 +682,15 @@ ipcMain.handle('ag-ko-proj-create-thread', async (event, payload) => {
     const instNote = instText
       ? `\n\n[컨트롤 타워 "${proj.title}" 공통 지침 — 반드시 준수]\n${instText}`
       : '';
+    const wsNote = proj.workspacePath && proj.workspacePath.trim()
+      ? `\n\n[작업 폴더]\n${proj.workspacePath.trim()}`
+      : '';
     const ctxNote = proj.context && proj.context.trim()
       ? `\n\n[컨트롤 타워 "${proj.title}" 공유 컨텍스트]\n${proj.context.trim()}`
       : '';
     const fullPrompt = promptText
-      ? `[상위 컨트롤 타워: ${proj.title}]${instNote}${ctxNote}\n\n${promptText}`
-      : (instNote || ctxNote ? `[상위 컨트롤 타워: ${proj.title}]${instNote}${ctxNote}\n\n위 지침과 컨텍스트를 숙지하고 작업 지시를 기다리세요.` : '');
+      ? `[상위 컨트롤 타워: ${proj.title}]${instNote}${wsNote}${ctxNote}\n\n${promptText}`
+      : (instNote || wsNote || ctxNote ? `[상위 컨트롤 타워: ${proj.title}]${instNote}${wsNote}${ctxNote}\n\n위 지침과 컨텍스트를 숙지하고 작업 지시를 기다리세요.` : '');
 
     const reqBody = {
       title,

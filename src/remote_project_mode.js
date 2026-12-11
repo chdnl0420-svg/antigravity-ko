@@ -73,6 +73,46 @@
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
     const HIDDEN_CTS_KEY = 'ag_ct_hidden_v1';
+    const RECENT_FOLDERS_KEY = 'ag_ct_recent_folders_v1';
+    let ipc = null;
+    try { ipc = require('electron').ipcRenderer; } catch {}
+    function loadRecentFolders() {
+      try {
+        const raw = localStorage.getItem(RECENT_FOLDERS_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 5) : [];
+      } catch { return []; }
+    }
+    function rememberRecentFolder(folder) {
+      const f = String(folder || '').trim();
+      if (!f) return;
+      const next = [f, ...loadRecentFolders().filter(x => x.toLowerCase() !== f.toLowerCase())].slice(0, 5);
+      try { localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(next)); } catch {}
+    }
+    function detectWorkspaceCandidates() {
+      const out = [];
+      const seen = new Set();
+      const add = v => {
+        const s = String(v || '').trim();
+        if (!s || s.length > 180 || /^(?:프로젝트 없음|No project|이 컴퓨터|This computer)$/i.test(s)) return;
+        const k = s.toLowerCase();
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push(s);
+      };
+      for (const rf of loadRecentFolders()) add(rf);
+      try {
+        const btns = deepQueryAll('button, [role="button"]');
+        for (let i = 0; i < btns.length; i++) {
+          const b = btns[i];
+          if (b.closest && b.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal')) continue;
+          const al = String(b.getAttribute?.('aria-label') || '');
+          const tx = String(b.textContent || '').replace(/[▾▼⌄∨]/g, '').trim();
+          if (/project|workspace|folder|프로젝트|폴더/i.test(al) && tx && tx.length <= 80) add(tx);
+        }
+      } catch {}
+      return out.slice(0, 8);
+    }
     const EXACT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const SUBAGENT_CARD_STATUS_RE = /(?:시작됨|완료됨|실행 중|작업 중|Started|Completed|Running|Parent Agent)/i;
     const IGNORE_THREAD_LABEL_RE = /(?:타이머|\btimer\b|개\s*스레드\s*실행|subagents?\s*running|스레드\s*결과\s*대기|Waiting\s+for\s+subagent)/i;
@@ -451,6 +491,7 @@
             addNew: '+ New', archive: 'Archive', restore: 'Restore', del: 'Delete',
             confirmDel: name => `Remove "${name}" from Control Tower list?\n(You can also delete the conversation from its native menu.)`,
             modalTitle: 'New Control Tower', nameLbl: 'Control Tower Name', namePh: 'e.g. Antigravity',
+            wsLbl: 'Workspace Folder (Optional)', wsNone: 'No folder (optional)', pickFolder: 'Select Folder',
             cancel: 'Cancel', create: 'Create',
             threads: 'Threads', context: 'Context', open: 'Open', noThreads: 'No threads yet',
             ctxLabel: 'Shared Context', ctxPlaceholder: 'Enter shared project background, rules, or paths for this Control Tower and its threads...',
@@ -462,6 +503,7 @@
             addNew: '+ 새로 만들기', archive: '보관', restore: '복원', del: '삭제',
             confirmDel: name => `"${name}" 컨트롤 타워를 목록에서 제거할까요?\n(대화 자체 삭제는 기본 사이드바 메뉴에서도 가능합니다.)`,
             modalTitle: '새 컨트롤 타워 만들기', nameLbl: '컨트롤 타워 이름', namePh: '예: 안티그래비티',
+            wsLbl: '작업 폴더 (선택)', wsNone: '폴더 없음 (선택 안 함)', pickFolder: '폴더 선택',
             cancel: '취소', create: '생성',
             threads: '스레드', context: '컨텍스트', open: '열기', noThreads: '생성된 스레드 없음',
             ctxLabel: '공유 컨텍스트', ctxPlaceholder: '컨트롤 타워와 하위 스레드가 공유할 프로젝트 배경, 규칙, 경로 등을 입력하세요...',
@@ -503,14 +545,17 @@
       ].join('\n');
     }
 
-    function buildNewControlTowerPrompt(title, context, isEn) {
+    function buildNewControlTowerPrompt(title, context, isEn, workspacePath) {
       const base = defaultControlTowerInstructions(title, isEn);
+      const ws = String(workspacePath || '').trim();
+      const wsHdr = isEn ? '[Workspace Folder]' : '[작업 폴더]';
+      const wsBlock = ws ? `\n\n${wsHdr}\n${ws}` : '';
       const ctxHdr = isEn ? '[Shared Context]' : '[공유 컨텍스트]';
       const ctxBlock = context && context.trim() ? `\n\n${ctxHdr}\n${context.trim()}` : '';
       const footer = isEn
         ? '\n\nThis Control Tower has just been created. Briefly confirm in one line that you are ready, and wait for the user\'s first instruction.'
         : '\n\n지금은 컨트롤 타워가 방금 생성된 상태입니다. 준비가 완료되었음을 한 줄로 짧게 알리고, 사용자의 첫 작업 지시를 기다리세요.';
-      return base + ctxBlock + footer;
+      return base + wsBlock + ctxBlock + footer;
     }
 
     function openCreateControlTowerModal() {
@@ -524,8 +569,48 @@
       const ttl = document.createElement('div'); ttl.className = 'ag-rct-modal-title'; ttl.textContent = lbl.modalTitle;
       const nLbl = document.createElement('div'); nLbl.className = 'ag-rct-ctx-lbl'; nLbl.textContent = lbl.nameLbl;
       const nInp = document.createElement('input'); nInp.type = 'text'; nInp.className = 'ag-rct-input'; nInp.placeholder = lbl.namePh;
+
+      let selectedWs = '';
+      const wsLbl = document.createElement('div'); wsLbl.className = 'ag-rct-ctx-lbl'; wsLbl.textContent = lbl.wsLbl;
+      const wsRow = document.createElement('div'); wsRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const wsDisp = document.createElement('div'); wsDisp.className = 'ag-rct-input';
+      wsDisp.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none;';
+      const wsClearB = document.createElement('button'); wsClearB.type = 'button'; wsClearB.className = 'ag-rct-open-btn sec';
+      wsClearB.style.cssText = 'padding:0 8px;height:30px;'; wsClearB.textContent = '✕';
+      const syncWsDisp = () => {
+        wsDisp.textContent = selectedWs || lbl.wsNone;
+        wsDisp.title = selectedWs || '';
+        wsDisp.style.color = selectedWs ? '#e2e8f0' : '#64748b';
+        wsClearB.style.display = selectedWs ? 'inline-flex' : 'none';
+      };
+      syncWsDisp();
+      wsClearB.addEventListener('click', () => { selectedWs = ''; syncWsDisp(); });
+      wsRow.appendChild(wsDisp);
+      if (ipc) {
+        const pickB = document.createElement('button'); pickB.type = 'button'; pickB.className = 'ag-rct-open-btn sec';
+        pickB.textContent = lbl.pickFolder;
+        pickB.addEventListener('click', async () => {
+          const picked = await ipc.invoke('ag-ko-proj-pick-folder').catch(() => null);
+          if (picked?.ok && picked.path) { selectedWs = picked.path; syncWsDisp(); }
+        });
+        wsRow.appendChild(pickB);
+      }
+      wsRow.appendChild(wsClearB);
+
+      const cands = detectWorkspaceCandidates();
+      const chipsWrap = document.createElement('div'); chipsWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
+      for (const cf of cands) {
+        const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'ag-rct-open-btn sec';
+        chip.style.cssText = 'height:24px;padding:0 8px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;';
+        chip.title = cf;
+        const parts = cf.replace(/[\\/]+$/, '').split(/[\\/]/);
+        chip.textContent = parts[parts.length - 1] || cf;
+        chip.addEventListener('click', () => { selectedWs = cf; syncWsDisp(); });
+        chipsWrap.appendChild(chip);
+      }
+
       const cLbl = document.createElement('div'); cLbl.className = 'ag-rct-ctx-lbl'; cLbl.textContent = lbl.ctxLabel;
-      const cTa = document.createElement('textarea'); cTa.className = 'ag-rct-ctx-ta'; cTa.style.minHeight = '110px'; cTa.placeholder = lbl.ctxPlaceholder;
+      const cTa = document.createElement('textarea'); cTa.className = 'ag-rct-ctx-ta'; cTa.style.minHeight = '100px'; cTa.placeholder = lbl.ctxPlaceholder;
       const acts = document.createElement('div'); acts.className = 'ag-rct-ctx-acts';
       const cancelB = document.createElement('button'); cancelB.type = 'button'; cancelB.className = 'ag-rct-open-btn sec'; cancelB.textContent = lbl.cancel;
       const createB = document.createElement('button'); createB.type = 'button'; createB.className = 'ag-rct-open-btn primary'; createB.textContent = lbl.create;
@@ -534,7 +619,9 @@
       cancelB.addEventListener('click', closeModal);
       createB.addEventListener('click', () => {
         const name = (nInp.value || '').trim() || lbl.ct;
+        const ws = selectedWs.trim();
         const ctx = (cTa.value || '').trim();
+        if (ws) rememberRecentFolder(ws);
         closeModal();
         const newChatBtn = deepQueryAll('button, a, [role="button"]').find(el => {
           if (el.closest('#ag-rct-group, #ag-rct-pane')) return false;
@@ -543,7 +630,9 @@
         });
         if (newChatBtn) { try { newChatBtn.click(); } catch {} }
         else { try { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); } catch {} }
-        const prompt = buildNewControlTowerPrompt(name, ctx, detectAppLang() === 'en');
+        const isEn = detectAppLang() === 'en';
+        const prompt = buildNewControlTowerPrompt(name, ctx, isEn, ws);
+        const savedCtx = [ws ? `${isEn ? '[Workspace Folder]' : '[작업 폴더]'}\n${ws}` : '', ctx].filter(Boolean).join('\n\n');
         setTimeout(() => {
           sendMessageToCurrentChat(prompt);
           let tries = 0;
@@ -552,7 +641,7 @@
             const cid = getCurrentConvId();
             if (cid) {
               rememberKnownCt(cid, name);
-              if (ctx) saveContextFor(cid, ctx);
+              if (savedCtx) saveContextFor(cid, savedCtx);
               styleSidebar(true);
               clearInterval(watch);
             } else if (tries >= 25) clearInterval(watch);
@@ -560,7 +649,9 @@
         }, 350);
       });
       acts.append(cancelB, createB);
-      box.append(ttl, nLbl, nInp, cLbl, cTa, acts);
+      box.append(ttl, nLbl, nInp, wsLbl, wsRow);
+      if (cands.length) box.appendChild(chipsWrap);
+      box.append(cLbl, cTa, acts);
       bg.appendChild(box);
       document.body.appendChild(bg);
       setTimeout(() => { try { nInp.focus(); } catch {} }, 40);

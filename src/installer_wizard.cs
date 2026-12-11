@@ -84,6 +84,20 @@ namespace AntigravityKoInstaller
         }
     }
 
+    internal sealed class TimeoutWebClient : WebClient
+    {
+        private readonly int _timeoutMs;
+        public TimeoutWebClient(int timeoutMs) { _timeoutMs = timeoutMs; }
+        protected override WebRequest GetWebRequest(Uri address)
+        {
+            var req = base.GetWebRequest(address);
+            if (req != null) req.Timeout = _timeoutMs;
+            var httpReq = req as HttpWebRequest;
+            if (httpReq != null) httpReq.ReadWriteTimeout = _timeoutMs;
+            return req;
+        }
+    }
+
     internal static class InstallerCore
     {
         public static bool IsValidAntigravityDir(string dir)
@@ -165,7 +179,7 @@ namespace AntigravityKoInstaller
         {
             try
             {
-                using (var wc = new WebClient())
+                using (var wc = new TimeoutWebClient(8000))
                 {
                     wc.Encoding = Encoding.UTF8;
                     wc.Headers[HttpRequestHeader.UserAgent] = "Antigravity-ko-Installer/1.0";
@@ -196,18 +210,48 @@ namespace AntigravityKoInstaller
             catch { }
         }
 
+        private static void SafeExtractZip(string zipPath, string extractDir)
+        {
+            Directory.CreateDirectory(extractDir);
+            string baseFull = Path.GetFullPath(extractDir);
+            if (!baseFull.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                baseFull += Path.DirectorySeparatorChar;
+
+            using (var archive = ZipFile.OpenRead(zipPath))
+            {
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.FullName)) continue;
+                    string destPath = Path.GetFullPath(Path.Combine(extractDir, entry.FullName));
+                    if (!destPath.StartsWith(baseFull, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("압축 파일에 허용되지 않은 경로가 포함되어 있습니다: " + entry.FullName);
+
+                    if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                    {
+                        Directory.CreateDirectory(destPath);
+                    }
+                    else
+                    {
+                        string parent = Path.GetDirectoryName(destPath);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        entry.ExtractToFile(destPath, true);
+                    }
+                }
+            }
+        }
+
         public static string DownloadAndExtractPatch(string tempRoot, string commitSha)
         {
             string zipPath = Path.Combine(tempRoot, "antigravity-ko.zip");
             string extractDir = Path.Combine(tempRoot, "extracted");
 
-            using (var wc = new WebClient())
+            using (var wc = new TimeoutWebClient(30000))
             {
                 wc.Headers[HttpRequestHeader.UserAgent] = "Antigravity-ko-Installer/1.0";
                 wc.DownloadFile(Program.ZipDownloadUrl, zipPath);
             }
 
-            ZipFile.ExtractToDirectory(zipPath, extractDir);
+            SafeExtractZip(zipPath, extractDir);
 
             string patchRoot = extractDir;
             if (!File.Exists(Path.Combine(patchRoot, "patch.js")))
@@ -255,6 +299,8 @@ namespace AntigravityKoInstaller
             {
                 Thread.Sleep(200);
             }
+            if (Process.GetProcessesByName("Antigravity").Length > 0)
+                throw new InvalidOperationException("실행 중인 Antigravity를 직접 종료한 뒤 다시 실행해 주세요.");
             // 파일 잠금 해제를 위한 짧은 안정화 대기
             Thread.Sleep(350);
         }
@@ -307,20 +353,38 @@ namespace AntigravityKoInstaller
                 if (!string.IsNullOrEmpty(commitSha)) psi.EnvironmentVariables["AG_KO_COMMIT_SHA"] = commitSha;
 
                 var sb = new StringBuilder();
-                using (var proc = Process.Start(psi))
+                var sbLock = new object();
+                using (var proc = new Process { StartInfo = psi })
                 {
-                    if (proc == null) return new ExecResult { ExitCode = -1, Output = "프로세스를 시작하지 못했습니다." };
-                    string stdout = proc.StandardOutput.ReadToEnd();
-                    string stderr = proc.StandardError.ReadToEnd();
-                    proc.WaitForExit(120000);
-                    if (!proc.HasExited)
+                    proc.OutputDataReceived += (s, ev) =>
+                    {
+                        if (!string.IsNullOrEmpty(ev.Data))
+                        {
+                            lock (sbLock) sb.AppendLine(ev.Data);
+                        }
+                    };
+                    proc.ErrorDataReceived += (s, ev) =>
+                    {
+                        if (!string.IsNullOrEmpty(ev.Data))
+                        {
+                            lock (sbLock) sb.AppendLine(ev.Data);
+                        }
+                    };
+                    if (!proc.Start()) return new ExecResult { ExitCode = -1, Output = "프로세스를 시작하지 못했습니다." };
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    bool exited = proc.WaitForExit(120000);
+                    if (!exited)
                     {
                         try { proc.Kill(); } catch { }
                         return new ExecResult { ExitCode = -2, Output = "패치 실행 시간이 초과되었습니다." };
                     }
-                    if (!string.IsNullOrWhiteSpace(stdout)) sb.AppendLine(stdout.Trim());
-                    if (!string.IsNullOrWhiteSpace(stderr)) sb.AppendLine(stderr.Trim());
-                    return new ExecResult { ExitCode = proc.ExitCode, Output = sb.ToString().Trim() };
+                    // 비동기 출력 버퍼 플러시 대기
+                    proc.WaitForExit();
+                    lock (sbLock)
+                    {
+                        return new ExecResult { ExitCode = proc.ExitCode, Output = sb.ToString().Trim() };
+                    }
                 }
             }
             catch (Exception ex)
@@ -455,7 +519,14 @@ namespace AntigravityKoInstaller
             _restoreBtn = MakeButton("원본 복구", new Point(226, 304), new Size(100, 32), Color.FromArgb(51, 65, 85));
             _restoreBtn.Visible = !restoreMode;
             _restoreBtn.Enabled = false;
-            _restoreBtn.Click += (s, e) => StartWorkflow(true);
+            _restoreBtn.Click += (s, e) =>
+            {
+                if (_busy) return;
+                var ans = MessageBox.Show(this,
+                    "Antigravity를 종료하고 한글 패치 이전 원본으로 복구할까요?",
+                    "원본 복구 확인", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (ans == DialogResult.Yes) StartWorkflow(true);
+            };
 
             _closeBtn = MakeButton("닫기", new Point(336, 304), new Size(100, 32), Color.FromArgb(51, 65, 85));
             _closeBtn.Enabled = false;
@@ -463,6 +534,10 @@ namespace AntigravityKoInstaller
 
             Controls.AddRange(new Control[] { _titleLbl, _subLbl, _progress, _statusLbl, _browseBtn, _restoreBtn, _closeBtn });
 
+            FormClosing += (s, e) =>
+            {
+                if (_busy) e.Cancel = true;
+            };
             Shown += (s, e) => StartWorkflow(_initialRestore);
         }
 
@@ -482,32 +557,39 @@ namespace AntigravityKoInstaller
             return b;
         }
 
-        private void SetStep(int index, string state, string[] stepNames)
+        private void SafeUi(Action action)
         {
-            if (InvokeRequired)
+            if (IsDisposed || !IsHandleCreated) return;
+            try
             {
-                BeginInvoke(new Action(() => SetStep(index, state, stepNames)));
-                return;
+                if (InvokeRequired) BeginInvoke(new Action(() => { if (!IsDisposed) action(); }));
+                else action();
             }
-            if (index < 0 || index >= _stepLabels.Length) return;
-            string prefix = state == "done" ? "✓  " : state == "active" ? "●  " : state == "fail" ? "✕  " : "○  ";
-            Color color = state == "done" ? Color.FromArgb(134, 239, 172)
-                        : state == "active" ? Color.FromArgb(96, 165, 250)
-                        : state == "fail" ? Color.FromArgb(248, 113, 113)
-                        : Color.FromArgb(148, 163, 184);
-            _stepLabels[index].Text = prefix + stepNames[index];
-            _stepLabels[index].ForeColor = color;
+            catch { }
         }
 
-        private void SetProgress(int value, string status)
+        private void SetStep(int index, string state, string[] stepNames)
         {
-            if (InvokeRequired)
+            SafeUi(() =>
             {
-                BeginInvoke(new Action(() => SetProgress(value, status)));
-                return;
-            }
-            _progress.Value = Math.Max(0, Math.Min(100, value));
-            _statusLbl.Text = status ?? "";
+                if (index < 0 || index >= _stepLabels.Length) return;
+                string prefix = state == "done" ? "✓  " : state == "active" ? "●  " : state == "fail" ? "✕  " : "○  ";
+                Color color = state == "done" ? Color.FromArgb(134, 239, 172)
+                            : state == "active" ? Color.FromArgb(96, 165, 250)
+                            : state == "fail" ? Color.FromArgb(248, 113, 113)
+                            : Color.FromArgb(148, 163, 184);
+                _stepLabels[index].Text = prefix + stepNames[index];
+                _stepLabels[index].ForeColor = color;
+            });
+        }
+
+        private void SetProgress(int? value, string status)
+        {
+            SafeUi(() =>
+            {
+                if (value.HasValue) _progress.Value = Math.Max(0, Math.Min(100, value.Value));
+                _statusLbl.Text = status ?? "";
+            });
         }
 
         private void OnPickFolder()
@@ -565,12 +647,12 @@ namespace AntigravityKoInstaller
                 {
                     SetStep(0, "fail", names);
                     SetProgress(10, "Antigravity 설치 폴더를 자동으로 찾지 못했습니다. 아래 [폴더 선택]을 눌러 주세요.");
-                    BeginInvoke(new Action(() =>
+                    SafeUi(() =>
                     {
                         _browseBtn.Visible = true;
                         _closeBtn.Enabled = true;
                         _busy = false;
-                    }));
+                    });
                     return;
                 }
                 _selectedAppDir = appDir;
@@ -626,21 +708,21 @@ namespace AntigravityKoInstaller
             catch (Exception ex)
             {
                 SetStep(currentStep, "fail", names);
-                SetProgress(_progress.Value, "오류: " + ex.Message.Split('\n')[0]);
-                BeginInvoke(new Action(() =>
+                SetProgress(null, "오류: " + ex.Message.Split('\n')[0]);
+                SafeUi(() =>
                 {
                     MessageBox.Show(this, ex.Message, "설치 오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }));
+                });
             }
             finally
             {
                 InstallerCore.SafeDeleteDir(tempRoot);
-                BeginInvoke(new Action(() =>
+                SafeUi(() =>
                 {
                     _closeBtn.Enabled = true;
                     _restoreBtn.Enabled = !string.IsNullOrEmpty(_selectedAppDir);
                     _busy = false;
-                }));
+                });
             }
         }
     }

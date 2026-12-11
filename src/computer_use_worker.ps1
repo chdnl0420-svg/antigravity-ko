@@ -9,7 +9,45 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
 $StateFile = Join-Path $StateDir 'worker.json'
 $ShotDir = Join-Path $StateDir 'screenshots'
+$ShotMaxBytes = 500L * 1024L * 1024L
 New-Item -ItemType Directory -Force -Path $ShotDir | Out-Null
+
+function Prune-ScreenshotDir {
+  param(
+    [string]$Dir = $ShotDir,
+    [long]$MaxBytes = $ShotMaxBytes,
+    [string]$KeepPath = ''
+  )
+  try {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return }
+    $keepFull = ''
+    if ($KeepPath) {
+      try { $keepFull = [System.IO.Path]::GetFullPath($KeepPath).ToLowerInvariant() } catch {}
+    }
+    $imgExts = @('.png', '.jpg', '.jpeg', '.webp')
+    $files = @(Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue | Where-Object {
+      $imgExts -contains $_.Extension.ToLowerInvariant()
+    })
+    if ($files.Count -eq 0) { return }
+    [long]$total = 0L
+    foreach ($f in $files) { $total += [long]$f.Length }
+    if ($total -le $MaxBytes) { return }
+
+    $sorted = @($files | Sort-Object LastWriteTimeUtc, Name)
+    foreach ($f in $sorted) {
+      if ($total -le $MaxBytes) { break }
+      $fullLower = ''
+      try { $fullLower = [System.IO.Path]::GetFullPath($f.FullName).ToLowerInvariant() } catch {}
+      if ($keepFull -and $fullLower -eq $keepFull) { continue }
+      try {
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+        $total -= [long]$f.Length
+      } catch {}
+    }
+  } catch {}
+}
+
+Prune-ScreenshotDir -Dir $ShotDir -MaxBytes $ShotMaxBytes -KeepPath ''
 
 $csCode = @'
 using System;
@@ -1048,6 +1086,7 @@ function Handle-Action([string]$action, $p) {
       $outPath = if ($p.savePath) { [string]$p.savePath } else { Join-Path $ShotDir ("screen_" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".png") }
       $dims = [AgComputerUseNative]::CaptureScreen($outPath, $x, $y, $w, $h, $monIdx)
       $size = (Get-Item -LiteralPath $outPath).Length
+      Prune-ScreenshotDir -Dir $ShotDir -MaxBytes $ShotMaxBytes -KeepPath $outPath
       return @{
         ok       = $true
         path     = $outPath

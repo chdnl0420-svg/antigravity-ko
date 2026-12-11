@@ -129,7 +129,7 @@ async function ensureLocalServer(mediaDir) {
   try {
     const child = spawn('node', [serverJs], {
       cwd: mediaDir,
-      detached: true,
+      detached: false,
       stdio: 'ignore',
       windowsHide: true,
     });
@@ -360,7 +360,7 @@ async function startDetachedTunnel(mediaDir) {
   try {
     const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${MEDIA_PORT}`], {
       cwd: mediaDir,
-      detached: true,
+      detached: false,
       stdio: ['ignore', fd, fd],
       windowsHide: true,
     });

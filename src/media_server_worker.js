@@ -1020,16 +1020,5 @@ function getLanIps() {
 }
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log('=====================================================');
-  console.log(' Antigravity 미디어 스트리밍 서버 실행 중');
-  console.log('=====================================================');
-  for (const ip of getLanIps()) {
-    console.log(` 로컬 Wi-Fi 주소 : http://${ip}:${PORT}`);
-  }
-  console.log(` 스트리밍 토큰   : ${TOKEN}`);
-  console.log(` 허용 폴더       : ${config.allowedRoots.join(', ')}`);
-  console.log('-----------------------------------------------------');
-  console.log(' 앱 설정 → [원격 미디어 스트리밍 서버] 에 위 주소와 토큰을 입력하세요.');
-  console.log(' 외부(LTE/5G)에서도 쓰려면 Cloudflare Tunnel / Tailscale 주소를 넣으세요.');
-  console.log('=====================================================');
+  // 백그라운드 무창 실행: 불필요한 구 수동 설정 배너를 출력하지 않음
 });

@@ -118,7 +118,12 @@
       const winSuffixes = new Set(
         out.filter(p => /^[A-Z]:\//.test(p)).map(p => p.slice(2).toLowerCase())
       );
-      const filtered = out.filter(p => !(p.startsWith('/') && winSuffixes.has(p.toLowerCase())));
+      let filtered = out.filter(p => !(p.startsWith('/') && winSuffixes.has(p.toLowerCase())));
+      // 실제 프로젝트 폴더가 1개 이상 있으면 단순 사용자 홈 디렉토리(예: C:/Users/NX3GAMES)는 제외
+      const hasRealProject = filtered.some(p => !/^[A-Z]:\/Users\/[^/]+$/i.test(p));
+      if (hasRealProject) {
+        filtered = filtered.filter(p => !/^[A-Z]:\/Users\/[^/]+$/i.test(p));
+      }
       return limit ? filtered.slice(0, limit) : filtered;
     }
     function loadKnownWorkspaces() {
@@ -364,26 +369,106 @@
       }
       return { data: null, raw: str ? `${str}\n${utf8Raw}` : utf8Raw };
     }
+    function rctExtractProjectFolderUris(data, rawText) {
+      const out = [];
+      const seen = new Set();
+      const add = v => {
+        const n = normalizeWorkspacePath(v);
+        if (!n) return;
+        const k = n.toLowerCase();
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push(n);
+      };
+      try {
+        const root = data && (data.project || data.response?.project || data.response || data);
+        const resources = root?.projectResources?.resources;
+        if (Array.isArray(resources)) {
+          for (const r of resources) {
+            add(r?.folderUri);
+            add(r?.gitFolder?.folderUri);
+            add(r?.workspaceUri);
+          }
+        }
+        if (!out.length && root && !root.sidecar) {
+          add(root.folderUri);
+          add(root.rootPath);
+          add(root.workspaceUri);
+        }
+      } catch {}
+      if (!out.length && typeof rawText === 'string' && rawText.length >= 6) {
+        parseWorkspacesFromPayload(rawText);
+      }
+      return out;
+    }
+
     async function rctFetchRemoteWorkspaces() {
       if (!rctProxySpy.url || !rctProxySpy.uuid) return loadKnownWorkspaces();
-      const calls = [
-        rctCallProxyRpc('/product.v1.ProjectService/ListProjects', { pageSize: 100 }).catch(() => null),
+      // 실제 Antigravity LS 계약: LanguageServerService/ListProjects → projectIds → ReadProject({ id })
+      const [listProjRes, trajRes] = await Promise.all([
+        rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/ListProjects', {}).catch(() => null),
         rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories', {}).catch(() => null),
-        rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetWorkspaceInfos', {}).catch(() => null),
-      ];
-      const results = await Promise.all(calls);
-      for (const r of results) {
-        if (!r) continue;
-        if (r.raw) parseWorkspacesFromPayload(r.raw);
-        const root = r.data && (r.data.response || r.data);
-        const summaries = root && (root.trajectorySummaries || root.summaries);
-        if (summaries && typeof summaries === 'object') {
-          for (const s of Object.values(summaries)) {
-            if (Array.isArray(s?.trajectoryMetadata?.workspaceUris)) s.trajectoryMetadata.workspaceUris.forEach(rememberKnownWorkspace);
-            if (Array.isArray(s?.workspaces)) s.workspaces.forEach(w => rememberKnownWorkspace(w?.workspaceFolderAbsoluteUri || w?.uri || w?.path));
+      ]);
+      const found = [];
+      const seen = new Set();
+      const addWs = ws => {
+        const n = normalizeWorkspacePath(ws);
+        if (!n) return;
+        const k = n.toLowerCase();
+        if (seen.has(k)) return;
+        seen.add(k);
+        found.push(n);
+        rememberKnownWorkspace(n);
+      };
+
+      const projectIds = [];
+      if (listProjRes) {
+        const root = listProjRes.data && (listProjRes.data.response || listProjRes.data);
+        if (Array.isArray(root?.projectIds)) {
+          for (const id of root.projectIds) {
+            const s = String(id || '').trim();
+            if (s && s !== 'outside-of-project' && s !== 'default-cli-project') projectIds.push(s);
+          }
+        } else if (typeof listProjRes.raw === 'string') {
+          const idRe = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/gi;
+          let m;
+          const idSeen = new Set();
+          while ((m = idRe.exec(listProjRes.raw)) !== null && projectIds.length < 24) {
+            const k = m[1].toLowerCase();
+            if (!idSeen.has(k)) { idSeen.add(k); projectIds.push(m[1]); }
           }
         }
       }
+
+      if (projectIds.length) {
+        const readResults = await Promise.all(
+          projectIds.slice(0, 24).map(id =>
+            rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/ReadProject', { id }).catch(() => null)
+          )
+        );
+        for (const rr of readResults) {
+          if (!rr) continue;
+          for (const ws of rctExtractProjectFolderUris(rr.data, rr.raw)) addWs(ws);
+        }
+      }
+
+      if (trajRes) {
+        if (trajRes.raw) parseWorkspacesFromPayload(trajRes.raw);
+        const root = trajRes.data && (trajRes.data.response || trajRes.data);
+        const summaries = root && (root.trajectorySummaries || root.summaries);
+        if (summaries && typeof summaries === 'object') {
+          for (const s of Object.values(summaries)) {
+            if (Array.isArray(s?.trajectoryMetadata?.workspaceUris)) s.trajectoryMetadata.workspaceUris.forEach(addWs);
+            if (Array.isArray(s?.workspaces)) s.workspaces.forEach(w => addWs(w?.workspaceFolderAbsoluteUri || w?.uri || w?.path));
+          }
+        }
+      }
+
+      if (!found.length) {
+        const wsInfoRes = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetWorkspaceInfos', {}).catch(() => null);
+        if (wsInfoRes && wsInfoRes.raw) parseWorkspacesFromPayload(wsInfoRes.raw);
+      }
+
       return loadKnownWorkspaces();
     }
 
@@ -463,7 +548,7 @@
               : 'RUN_STATE_IDLE';
             upsert(
               cid,
-              s.summary || s.title || s.annotations?.title || s.trajectoryMetadata?.title || '',
+              s.trajectoryMetadata?.subagentSpec?.role || s.summary || s.title || s.annotations?.title || s.trajectoryMetadata?.title || '',
               rs,
               s.lastModifiedTime || s.updateTime || s.createdTime || ''
             );
@@ -519,6 +604,80 @@
       return threads.slice();
     }
 
+    function rctParseTrajectoryStepsToItems(steps) {
+      const items = [];
+      if (!Array.isArray(steps)) return items;
+      for (const s of steps) {
+        if (!s || typeof s !== 'object') continue;
+        const type = String(s.type || '');
+        const status = String(s.status || '');
+        const time = String(s.metadata?.completedAt || s.metadata?.createdAt || s.metadata?.startedAt || '');
+        if (type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' && s.systemMessage?.message) {
+          let msg = String(s.systemMessage.message || '').trim();
+          const cm = /content=([\s\S]+)$/.exec(msg);
+          if (cm) msg = cm[1].trim();
+          if (msg) items.push({ kind: 'instruction', label: '상위 지시', text: msg.slice(0, 1200), status, time });
+        } else if (type === 'CORTEX_STEP_TYPE_USER_INPUT' && s.userInput) {
+          const txt = String(s.userInput.userResponse || s.userInput.text || s.userInput.items?.map(x => x?.text || '').join('\n') || '').trim();
+          if (txt) items.push({ kind: 'instruction', label: '지시', text: txt.slice(0, 1200), status, time });
+        } else if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && s.plannerResponse) {
+          const resp = String(s.plannerResponse.modifiedResponse || s.plannerResponse.response || '').trim();
+          if (resp) {
+            items.push({ kind: 'assistant', label: '스레드 응답', text: resp.slice(0, 2000), status, time });
+          } else if (Array.isArray(s.plannerResponse.toolCalls) && s.plannerResponse.toolCalls.length) {
+            const names = s.plannerResponse.toolCalls.map(tc => tc?.name).filter(Boolean).join(', ');
+            if (names) items.push({ kind: 'tool', label: '도구 호출', text: names, status, time });
+          }
+        } else if (type === 'CORTEX_STEP_TYPE_RUN_COMMAND' && s.runCommand) {
+          const summary = String(s.runCommand.toolSummary || '').trim();
+          const cmd = String(s.runCommand.commandLine || '').trim().replace(/\s+/g, ' ');
+          const txt = summary ? `${summary}${cmd ? `\n$ ${cmd.slice(0, 160)}` : ''}` : `$ ${cmd.slice(0, 200)}`;
+          if (txt.trim()) items.push({ kind: 'tool', label: '명령 실행', text: txt, status, time });
+        } else if (type === 'CORTEX_STEP_TYPE_GENERIC' && s.generic) {
+          const g = s.generic;
+          const tName = String(g.toolName || g.name || '').trim();
+          const tSum = String(g.args?.toolSummary || g.args?.Message || g.args?.Path || '').trim();
+          const txt = tSum ? (tName ? `${tName}: ${tSum.slice(0, 300)}` : tSum.slice(0, 300)) : tName;
+          if (txt) items.push({ kind: 'tool', label: '작업', text: txt, status, time });
+        } else if (/VIEW_FILE|EDIT_FILE|WRITE_TO_FILE|GREP_SEARCH|FIND_BY_NAME/i.test(type)) {
+          const body = s.viewFile || s.editFile || s.writeToFile || s.grepSearch || s.findByName || {};
+          const p = String(body.absolutePath || body.path || body.targetFile || body.query || '').trim();
+          const shortType = type.replace(/^CORTEX_STEP_TYPE_/, '');
+          if (p) items.push({ kind: 'tool', label: shortType, text: p, status, time });
+        }
+      }
+      return items.slice(-40);
+    }
+
+    async function rctFetchRemoteThreadDetail(threadId) {
+      const tid = String(threadId || '').trim();
+      if (!RCT_UUID_EXACT_RE.test(tid)) return { ok: false, threadId: tid, items: [], error: 'INVALID_THREAD_ID' };
+      if (!rctProxySpy.url || !rctProxySpy.uuid) return { ok: false, threadId: tid, items: [], error: '원격 프록시 세션 대기 중' };
+      let stepCount = 0;
+      let runState = 'RUN_STATE_IDLE';
+      let title = '';
+      try {
+        const trajRes = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories', {});
+        const root = trajRes?.data && (trajRes.data.response || trajRes.data);
+        const summaries = root && (root.trajectorySummaries || root.summaries);
+        const t = summaries && (summaries[tid] || Object.entries(summaries).find(([k]) => k.toLowerCase() === tid.toLowerCase())?.[1]);
+        if (t) {
+          stepCount = Number(t.stepCount || 0);
+          runState = (t.status === 'CASCADE_RUN_STATUS_RUNNING' || t.runState === 'RUN_STATE_RUNNING') ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
+          title = String(t.trajectoryMetadata?.subagentSpec?.role || t.summary || t.title || '').trim();
+        }
+      } catch {}
+      const stepOffset = Math.max(0, stepCount - 35);
+      const stepsRes = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectorySteps', {
+        cascadeId: tid,
+        stepOffset,
+      }).catch(() => null);
+      if (!stepsRes) return { ok: false, threadId: tid, runState, title, stepCount, items: [], error: '스레드 내용 조회 실패' };
+      const sRoot = stepsRes.data && (stepsRes.data.response || stepsRes.data);
+      const items = rctParseTrajectoryStepsToItems(sRoot?.steps || []);
+      return { ok: true, threadId: tid, runState, title, stepCount, items };
+    }
+
     if (window === window.top) {
       window.addEventListener('message', async ev => {
         if (!ev || !ev.data || !ev.source) return;
@@ -536,8 +695,76 @@
           } catch {
             ev.source.postMessage({ type: 'AG_THREADS_RESPONSE', reqId: ev.data.reqId, ok: false, threads: [] }, '*');
           }
+        } else if (ev.data.type === 'AG_THREAD_DETAIL_REQUEST') {
+          try {
+            const res = await rctFetchRemoteThreadDetail(ev.data.threadId);
+            ev.source.postMessage({ type: 'AG_THREAD_DETAIL_RESPONSE', reqId: ev.data.reqId, ...res }, '*');
+          } catch {
+            ev.source.postMessage({ type: 'AG_THREAD_DETAIL_RESPONSE', reqId: ev.data.reqId, ok: false, threadId: ev.data.threadId || '', items: [] }, '*');
+          }
         }
       });
+    }
+    function requestRemoteThreadDetailViaBridge(threadId, force) {
+      return new Promise(resolve => {
+        try {
+          const tid = String(threadId || '').trim();
+          if (!RCT_UUID_EXACT_RE.test(tid)) { resolve({ ok: false, items: [] }); return; }
+          if (window === window.top) {
+            rctFetchRemoteThreadDetail(tid).then(resolve).catch(() => resolve({ ok: false, items: [] }));
+            return;
+          }
+          const reqId = 'rtdet_' + Math.random().toString(36).slice(2);
+          let done = false;
+          const finish = res => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(res || { ok: false, items: [] });
+          };
+          const onMsg = ev => {
+            if (ev && ev.data && ev.data.type === 'AG_THREAD_DETAIL_RESPONSE' && ev.data.reqId === reqId) {
+              finish(ev.data);
+            }
+          };
+          const timer = setTimeout(() => finish({ ok: false, items: [], error: '시간 초과' }), 5000);
+          window.addEventListener('message', onMsg);
+          window.top.postMessage({ type: 'AG_THREAD_DETAIL_REQUEST', reqId, threadId: tid, force: Boolean(force) }, '*');
+        } catch {
+          resolve({ ok: false, items: [] });
+        }
+      });
+    }
+    const rctThreadDetailCache = new Map();
+    let rctThreadDetailAutoTimer = null;
+    function rctEnsureThreadDetailLoaded(tid, force) {
+      if (!tid || !RCT_UUID_EXACT_RE.test(tid)) return;
+      const prev = rctThreadDetailCache.get(tid);
+      if (prev && prev.loading) return;
+      if (!force && prev && Date.now() - prev.at < 3000) return;
+      rctThreadDetailCache.set(tid, { loading: true, at: Date.now(), data: prev?.data || null, error: '' });
+      if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
+      requestRemoteThreadDetailViaBridge(tid, force).then(res => {
+        if (res && res.ok) {
+          rctThreadDetailCache.set(tid, { loading: false, at: Date.now(), data: res, error: '' });
+          if (res.title && activeProjectId) recordThread(activeProjectId, tid, res.title, res.runState || 'RUN_STATE_IDLE');
+        } else {
+          rctThreadDetailCache.set(tid, { loading: false, at: Date.now(), data: prev?.data || null, error: res?.error || '' });
+        }
+        if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
+      }).catch(() => {
+        rctThreadDetailCache.set(tid, { loading: false, at: Date.now(), data: prev?.data || null, error: '조회 실패' });
+        if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
+      });
+    }
+    function rctFormatDetailTime(iso) {
+      if (!iso) return '';
+      try {
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch { return ''; }
     }
     function requestRemoteThreadsViaBridge(projectConvId, force) {
       return new Promise(resolve => {
@@ -2069,41 +2296,88 @@
         threadFrameFallback = false;
       }
       if (cur) {
+        const detState = rctThreadDetailCache.get(cur.id);
+        const liveRun = detState?.data?.runState || cur.runState || 'RUN_STATE_IDLE';
+        const isRunning = liveRun === 'RUN_STATE_RUNNING';
         selDot.style.display = 'inline-block';
-        selDot.className = 'ag-rct-dot ' + (cur.runState === 'RUN_STATE_RUNNING' ? 'running' : 'idle');
-        selTitle.textContent = cur.title || '스레드';
-        if (!threadFrameFallback) {
-          if (!threadFrameEl || threadFrameConvId !== cur.id || threadFrameEl.parentNode !== bodyEl) {
-            while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
-            const fr = document.createElement('iframe');
-            fr.className = 'ag-rct-frame';
-            fr.name = `ag-ct-thread-embed:${cur.id}`;
-            fr.setAttribute('data-ag-ko-skip', '1');
-            const targetId = cur.id;
-            const onFail = () => {
-              if (selectedThreadId === targetId && fr === threadFrameEl) {
-                threadFrameFallback = true; threadFrameEl = null; threadFrameConvId = '';
-                renderPane();
-              }
-            };
-            fr.addEventListener('error', onFail);
-            fr.addEventListener('load', () => {
-              if (isFrameErrorPage(fr)) { onFail(); return; }
-              setTimeout(() => { if (selectedThreadId === targetId && fr === threadFrameEl && isFrameErrorPage(fr)) onFail(); }, 700);
-            });
-            fr.src = buildThreadEmbedUrl(cur.id);
-            threadFrameEl = fr;
-            threadFrameConvId = cur.id;
-            bodyEl.appendChild(fr);
-          }
-        } else {
+        selDot.className = 'ag-rct-dot ' + (isRunning ? 'running' : 'idle');
+        selTitle.textContent = detState?.data?.title || cur.title || '스레드';
+
+        if (!detState || (!detState.loading && !detState.data && Date.now() - detState.at > 4000)) {
+          rctEnsureThreadDetailLoaded(cur.id, false);
+        }
+        if (rctThreadDetailAutoTimer) { clearTimeout(rctThreadDetailAutoTimer); rctThreadDetailAutoTimer = null; }
+        if (!paneCollapsed && activePaneTab === 'threads' && isRunning) {
+          rctThreadDetailAutoTimer = setTimeout(() => {
+            if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === cur.id) {
+              rctEnsureThreadDetailLoaded(cur.id, true);
+            }
+          }, 3500);
+        }
+
+        const items = detState?.data?.items || [];
+        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${items[items.length - 1]?.text?.slice(0, 40) || ''}|${detState?.error || ''}`;
+        if (bodyEl.dataset.agDetailSig !== sig) {
+          bodyEl.dataset.agDetailSig = sig;
+          threadFrameEl = null; threadFrameConvId = '';
           while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
-          const msg = document.createElement('div');
-          msg.style.cssText = 'margin:auto;padding:24px;text-align:center;color:#94a3b8;font-size:12px;line-height:1.6;';
-          msg.textContent = '임베드 화면을 열 수 없어 상단 [열기] 버튼으로 스레드로 이동해 주세요.';
-          bodyEl.appendChild(msg);
+
+          const wrap = document.createElement('div');
+          wrap.style.cssText = 'flex:1 1 auto;min-height:0;display:flex;flex-direction:column;background:#0d1017;color:#e2e8f0;overflow:hidden;';
+
+          const subHdr = document.createElement('div');
+          subHdr.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.14);background:#111827;';
+          const badge = document.createElement('span');
+          badge.style.cssText = `font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:${isRunning ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.16)'};color:${isRunning ? '#86efac' : '#cbd5e1'};`;
+          badge.textContent = isRunning ? '● 실행 중' : '대기 중';
+          const refBtn = document.createElement('button');
+          refBtn.type = 'button';
+          refBtn.className = 'ag-rct-open-btn sec';
+          refBtn.style.cssText = 'height:24px;padding:0 8px;font-size:11px;';
+          refBtn.textContent = detState?.loading ? '불러오는 중…' : '새로고침';
+          refBtn.disabled = Boolean(detState?.loading);
+          refBtn.addEventListener('click', () => rctEnsureThreadDetailLoaded(cur.id, true));
+          subHdr.append(badge, refBtn);
+
+          const scroller = document.createElement('div');
+          scroller.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;';
+
+          if (!items.length) {
+            const emptyMsg = document.createElement('div');
+            emptyMsg.style.cssText = 'margin:auto;padding:24px 12px;text-align:center;color:#94a3b8;font-size:12px;line-height:1.6;';
+            emptyMsg.textContent = detState?.loading
+              ? '스레드 내용을 불러오는 중…'
+              : (detState?.error ? `스레드 내용을 불러오지 못했습니다 (${detState.error}).` : '표시할 작업 내역이 아직 없습니다.');
+            scroller.appendChild(emptyMsg);
+          } else {
+            for (const it of items) {
+              const card = document.createElement('div');
+              const isInst = it.kind === 'instruction';
+              const isAsst = it.kind === 'assistant';
+              card.style.cssText = `padding:8px 10px;border-radius:9px;border:1px solid ${isInst ? 'rgba(96,165,250,0.28)' : isAsst ? 'rgba(52,211,153,0.24)' : 'rgba(148,163,184,0.16)'};background:${isInst ? 'rgba(30,58,138,0.22)' : isAsst ? 'rgba(15,23,42,0.92)' : 'rgba(30,41,59,0.45)'};display:flex;flex-direction:column;gap:4px;`;
+              const meta = document.createElement('div');
+              meta.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;';
+              const lblEl = document.createElement('span');
+              lblEl.style.cssText = `font-weight:600;color:${isInst ? '#93c5fd' : isAsst ? '#6ee7b7' : '#94a3b8'};`;
+              lblEl.textContent = it.label || (isInst ? '지시' : isAsst ? '응답' : '작업');
+              const tmEl = document.createElement('span');
+              tmEl.style.cssText = 'color:#64748b;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+              tmEl.textContent = rctFormatDetailTime(it.time);
+              meta.append(lblEl, tmEl);
+              const txtEl = document.createElement('div');
+              txtEl.style.cssText = `font-size:${isAsst || isInst ? '12px' : '11px'};line-height:1.5;color:${isAsst || isInst ? '#e2e8f0' : '#cbd5e1'};white-space:pre-wrap;word-break:break-word;${!isAsst && !isInst ? 'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' : ''}`;
+              txtEl.textContent = it.text || '';
+              card.append(meta, txtEl);
+              scroller.appendChild(card);
+            }
+          }
+
+          wrap.append(subHdr, scroller);
+          bodyEl.appendChild(wrap);
+          setTimeout(() => { try { scroller.scrollTop = scroller.scrollHeight; } catch {} }, 20);
         }
       } else {
+        bodyEl.dataset.agDetailSig = '';
         threadFrameEl = null; threadFrameConvId = '';
         while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
         selDot.style.display = 'none'; selTitle.textContent = lbl.noThreads;

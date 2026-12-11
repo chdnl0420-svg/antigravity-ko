@@ -51,9 +51,22 @@
       const style = document.createElement('style');
       style.id = 'ag-ko-sidebar-tabs-style';
       style.textContent = `
-        html.ag-ko-remote-active #root {
+        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]),
+        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]) * {
           visibility: hidden !important;
           pointer-events: none !important;
+        }
+        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]) {
+          opacity: 0 !important;
+        }
+        html.ag-ko-remote-active body::before {
+          content: '';
+          position: fixed;
+          top: 0; left: 0; right: 0;
+          height: var(--ag-ko-remote-top, 40px);
+          background: var(--background, #0f1115);
+          -webkit-app-region: drag;
+          z-index: 99990;
         }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
@@ -489,6 +502,7 @@
       const overlayHeight = navigator.windowControlsOverlay?.getTitlebarAreaRect?.()?.height || 0;
       const barBottom = tabBar && tabBar.isConnected ? Math.ceil(tabBar.getBoundingClientRect().bottom + 6) : 0;
       const top = Math.max(40, Math.ceil(overlayHeight), barBottom);
+      document.documentElement.style.setProperty('--ag-ko-remote-top', `${top}px`);
       return {
         x: 0,
         y: top,

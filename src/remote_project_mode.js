@@ -766,6 +766,47 @@
         return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       } catch { return ''; }
     }
+    function rctRenderReadableMarkdownHtml(raw) {
+      const esc = s => String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+      const inline = s => {
+        let h = esc(s);
+        h = h.replace(/`([^`\n]{1,120})`/g, '<code style="background:rgba(148,163,184,0.18);padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#e2e8f0;">$1</code>');
+        h = h.replace(/\*\*([^*\n]{1,200})\*\*/g, '<strong style="color:#f8fafc;font-weight:700;">$1</strong>');
+        return h;
+      };
+      const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+      const blocks = [];
+      let ulItems = [];
+      const flushUl = () => {
+        if (!ulItems.length) return;
+        blocks.push(`<ul style="margin:4px 0;padding-left:18px;display:flex;flex-direction:column;gap:3px;">${ulItems.join('')}</ul>`);
+        ulItems = [];
+      };
+      for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i].trim();
+        if (!ln) { flushUl(); continue; }
+        const hm = /^#{1,4}\s+(.+)$/.exec(ln);
+        if (hm) {
+          flushUl();
+          blocks.push(`<div style="font-size:12.5px;font-weight:700;color:#f8fafc;margin:6px 0 2px;">${inline(hm[1])}</div>`);
+          continue;
+        }
+        const bm = /^(?:[-*•]|\d+[.)])\s+(.+)$/.exec(ln);
+        if (bm) {
+          ulItems.push(`<li style="line-height:1.55;">${inline(bm[1])}</li>`);
+          continue;
+        }
+        flushUl();
+        blocks.push(`<p style="margin:3px 0;line-height:1.55;">${inline(ln)}</p>`);
+      }
+      flushUl();
+      return blocks.join('');
+    }
     function requestRemoteThreadsViaBridge(projectConvId, force) {
       return new Promise(resolve => {
         try {
@@ -1371,10 +1412,10 @@
           '2. [Priority 1 — Non-overlapping work] For the same files/repo/build target, or follow-ups/fixes/extensions to an existing thread\'s work, do NOT spawn a new thread — always send instructions via `send_message` to that existing thread\'s `conversationId`.',
           '3. [Priority 2 — Reuse idle threads first] Even for independent/parallelizable work, check `manage_subagents(Action="list")` first; if an idle thread exists, reuse it via `send_message` instead of spawning a new one.',
           '4. [Priority 3 — Minimal new threads] Only when no idle thread exists and all existing threads are busy, spawn the minimum needed new threads (keep active threads within 2–3) via `invoke_subagent(TypeName="self", Role="<task>", Prompt="...")` for truly independent work. Never grow threads unboundedly.',
-          '5. Always include this Control Tower\'s shared instructions and shared context when delegating to child threads.',
+          '5. Always include this Control Tower\'s shared instructions, shared context, and the readable-writing rule (plain everyday language, conclusion first, short bullets/paragraphs, no raw code/log dumps) whenever delegating to or messaging child threads.',
           '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
           '7. [Thread health monitoring, active supervision & interim updates] Instruct child threads to send brief 1–2 line progress updates at key milestones, and proactively check `manage_subagents(Action="list")` via `schedule` timer to supervise and recover any stalled/errored threads.',
-          '8. [Communicate clearly for humans — Karpathy Principles] Surface assumptions first, keep solutions simple, make surgical changes only, and explain in plain language with verifiable proof.',
+          '8. [Communicate clearly for humans — Karpathy Principles (apply to child threads too)] Surface assumptions first, keep solutions simple, make surgical changes only, and explain in plain everyday language with conclusion first, short bullets/paragraphs, no raw code/log dumps, and verifiable proof. Instruct child threads to follow this readable-writing style too.',
           '9. When a child thread finishes and reports back, always summarize the key results concisely including **Before vs After**.',
         ].join('\n');
       }
@@ -1386,10 +1427,10 @@
         '2. [우선순위 1 — 중첩 금지 작업] 같은 파일·저장소·빌드 대상이거나 기존 스레드 작업의 연장·수정·추가 지시는 새 스레드를 만들지 말고 반드시 해당 기존 스레드의 `conversationId`로 `send_message`를 보내 작업을 추가하세요.',
         '3. [우선순위 2 — 노는 스레드 우선 재사용] 독립 작업(병렬 가능)이라도 새 스레드를 생성하기 전에 먼저 `manage_subagents(Action="list")` 등으로 대기(노는) 중인 스레드가 있는지 확인하고, 노는 스레드가 있으면 새 스레드를 만들지 말고 그 스레드에 `send_message`로 위임하세요.',
         '4. [우선순위 3 — 새 스레드 최소 생성] 노는 스레드가 없고 모든 기존 스레드가 작업 중일 때, 중첩 처리해도 되는 독립 작업(서로 다른 파일·저장소, 독립 조사 등)에 한해서만 `invoke_subagent(TypeName="self", Role="<작업명>", Prompt="...")`로 최소한(동시 활성 스레드 2~3개 이내)으로 새 스레드를 생성하세요. 스레드를 무제한으로 계속 늘리지 마세요.',
-        '5. 자식 스레드에 작업을 위임할 때 이 컨트롤 타워의 공통 지침과 공유 컨텍스트를 반드시 포함하세요.',
+        '5. 자식 스레드에 작업을 위임하거나 메시지를 보낼 때 이 컨트롤 타워의 공통 지침·공유 컨텍스트와 함께 "읽기 쉽게 작성하기(쉬운 일상 한국어, 핵심 결론 먼저, 짧은 불릿·문단 분리, 불필요한 원시 코드·로그 나열 금지)" 원칙을 반드시 함께 지시하세요.',
         '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요.',
         '7. [스레드 능동 감시 · 중간 진행 안내 및 오류 복구] 여러 단계 작업 시 자식 스레드가 주요 단계마다 1~2줄 중간 보고를 보내도록 지시하고, `schedule` 타이머로 `manage_subagents(Action="list")`를 점검하며 비정상 중단 시 즉시 복구하세요.',
-        '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙] ① 가정 먼저 밝히기 ② 단순함 우선 ③ 핵심만 외과적으로 변경 ④ 쉬운 말과 검증 근거 제시.',
+        '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙 (자식 스레드에도 동일 적용)] ① 가정 먼저 밝히기 ② 단순함 우선 ③ 핵심만 외과적으로 변경 ④ 쉬운 일상 한국어로 핵심 결론부터 적고 짧은 불릿·문단 분리, 원시 코드·로그 나열 금지. 자식 스레드 채팅 내용에도 동일하게 적용하세요.',
         '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후**를 항상 간결하게 정리해 사용자에게 보고하세요.',
       ].join('\n');
     }
@@ -2365,8 +2406,29 @@
               tmEl.textContent = rctFormatDetailTime(it.time);
               meta.append(lblEl, tmEl);
               const txtEl = document.createElement('div');
-              txtEl.style.cssText = `font-size:${isAsst || isInst ? '12px' : '11px'};line-height:1.5;color:${isAsst || isInst ? '#e2e8f0' : '#cbd5e1'};white-space:pre-wrap;word-break:break-word;${!isAsst && !isInst ? 'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' : ''}`;
-              txtEl.textContent = it.text || '';
+              const rawText = String(it.text || '');
+              if (isInst && rawText.length > 260) {
+                let expanded = false;
+                const bodyBox = document.createElement('div');
+                bodyBox.style.cssText = 'font-size:12px;line-height:1.55;color:#e2e8f0;word-break:break-word;';
+                const previewText = rawText.slice(0, 200).trim() + '…';
+                const togBtn = document.createElement('button');
+                togBtn.type = 'button';
+                togBtn.style.cssText = 'align-self:flex-start;margin-top:4px;padding:2px 8px;border:1px solid rgba(147,197,253,0.35);border-radius:6px;background:rgba(30,58,138,0.35);color:#93c5fd;font-size:11px;cursor:pointer;';
+                const syncInst = () => {
+                  bodyBox.innerHTML = rctRenderReadableMarkdownHtml(expanded ? rawText : previewText);
+                  togBtn.textContent = expanded ? '접기' : '전체 지시 펼치기';
+                };
+                syncInst();
+                togBtn.addEventListener('click', () => { expanded = !expanded; syncInst(); });
+                txtEl.append(bodyBox, togBtn);
+              } else if (isAsst || isInst) {
+                txtEl.style.cssText = 'font-size:12px;line-height:1.55;color:#e2e8f0;word-break:break-word;';
+                txtEl.innerHTML = rctRenderReadableMarkdownHtml(rawText);
+              } else {
+                txtEl.style.cssText = 'font-size:11px;line-height:1.5;color:#cbd5e1;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+                txtEl.textContent = rawText;
+              }
               card.append(meta, txtEl);
               scroller.appendChild(card);
             }

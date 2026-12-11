@@ -50,7 +50,16 @@
     const UUID_RE = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i;
     const MEDIA_CFG_KEY = 'ag_ko_remote_media_cfg';
     let csrf = null, groups = null, fetchedAt = 0, inflight = null;
-    let ctUsage = null, ctUsageConvId = '', cachedRemoteMediaCfg = null;
+    const ctUsageCache = new Map(); // convId -> usage result
+    let ctUsage = null, ctUsageConvId = '', ctUsageLoading = false, ctUsageError = '', cachedRemoteMediaCfg = null;
+
+    function ensureSpinnerStyle() {
+      if (document.getElementById('ag-ko-usage-spin-style')) return;
+      const st = document.createElement('style');
+      st.id = 'ag-ko-usage-spin-style';
+      st.textContent = '@keyframes ag-ko-usage-spin{to{transform:rotate(360deg)}}.ag-ko-usage-spin{display:inline-block;width:12px;height:12px;border:2px solid rgba(129,140,248,.28);border-top-color:#818cf8;border-radius:50%;animation:ag-ko-usage-spin .75s linear infinite;flex-shrink:0}';
+      (document.head || document.documentElement).appendChild(st);
+    }
 
     if (isRemoteWeb) {
       window.addEventListener('message', ev => {
@@ -95,22 +104,75 @@
 
     async function loadCtUsage() {
       const convId = getCurrentConvId();
-      if (convId !== ctUsageConvId) ctUsage = null;
       ctUsageConvId = convId;
-      if (!convId) { ctUsage = null; return null; }
+      ctUsageError = '';
+      if (!convId || isRemoteWeb || !ipc) {
+        ctUsage = null;
+        ctUsageLoading = false;
+        return null;
+      }
+      // 직전 캐시가 있으면 0ms 즉시 표시하고 백그라운드에서 최신값 갱신
+      const cached = ctUsageCache.get(convId) || null;
+      ctUsage = cached;
+      ctUsageLoading = true;
+      if (pop) { fillPop(); place(); }
       try {
-        let res = null;
-        if (!isRemoteWeb && ipc) {
-          res = await ipc.invoke('ag-ko-proj-usage', { conversationId: convId, windowDays: 7 });
-        }
+        const res = await ipc.invoke('ag-ko-proj-usage', { conversationId: convId, windowDays: 7 });
         if (ctUsageConvId === convId) {
-          ctUsage = (res && res.isControlTower) ? res : null;
+          if (res && res.isControlTower) {
+            ctUsage = res;
+            ctUsageCache.set(convId, res);
+            if (ctUsageCache.size > 30) {
+              const firstKey = ctUsageCache.keys().next().value;
+              ctUsageCache.delete(firstKey);
+            }
+          } else {
+            ctUsage = null;
+            ctUsageCache.delete(convId);
+          }
+          ctUsageError = '';
         }
       } catch {
-        if (ctUsageConvId === convId) ctUsage = null;
+        if (ctUsageConvId === convId) {
+          if (!ctUsage) ctUsageError = '최근 7일 토큰 사용량을 불러오지 못했어요.';
+        }
+      } finally {
+        if (ctUsageConvId === convId) ctUsageLoading = false;
       }
       if (pop) { fillPop(); place(); }
       return ctUsage;
+    }
+
+    function makeCtLoadingSection() {
+      ensureSpinnerStyle();
+      const sec = document.createElement('div');
+      sec.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(127,127,127,.22)';
+      const head = document.createElement('div');
+      head.style.cssText = 'font-weight:600;font-size:12px;color:#c7d2fe;margin-bottom:4px';
+      head.textContent = '컨트롤 타워 · 최근 7일 토큰 사용량';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:11.5px;opacity:.8';
+      if (ctUsageError) {
+        row.style.color = '#fca5a5';
+        row.textContent = ctUsageError;
+      } else {
+        const sp = document.createElement('span');
+        sp.className = 'ag-ko-usage-spin';
+        const txt = document.createElement('span');
+        txt.textContent = '최근 7일 토큰 사용량 불러오는 중…';
+        row.append(sp, txt);
+      }
+      sec.append(head, row);
+      return sec;
+    }
+
+    function appendCtSectionIfNeeded() {
+      if (!pop) return;
+      if (ctUsage && ctUsage.isControlTower) {
+        pop.appendChild(makeCtSection(ctUsage));
+      } else if (!isRemoteWeb && ipc && ctUsageConvId && (ctUsageLoading || ctUsageError)) {
+        pop.appendChild(makeCtLoadingSection());
+      }
     }
 
     function fmtTok(n) {
@@ -347,14 +409,14 @@
         const d = document.createElement('div');
         d.textContent = '사용량을 불러오는 중…';
         pop.appendChild(d);
-        if (ctUsage && ctUsage.isControlTower) pop.appendChild(makeCtSection(ctUsage));
+        appendCtSectionIfNeeded();
         return;
       }
       if (!groups.length) {
         const d = document.createElement('div');
         d.textContent = '사용량 정보를 가져오지 못했어요.';
         pop.appendChild(d);
-        if (ctUsage && ctUsage.isControlTower) pop.appendChild(makeCtSection(ctUsage));
+        appendCtSectionIfNeeded();
         return;
       }
       const HIDE_USAGE_GROUP_RE = /claude|gpt|chatgpt|클로드|챗지피티/i;
@@ -394,9 +456,7 @@
         }
         pop.appendChild(gWrap);
       }
-      if (ctUsage && ctUsage.isControlTower) {
-        pop.appendChild(makeCtSection(ctUsage));
-      }
+      appendCtSectionIfNeeded();
       const foot = document.createElement('div');
       foot.style.cssText = 'opacity:.5;font-size:11px;margin-top:6px';
       foot.textContent = `${new Date(fetchedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준`;
@@ -418,6 +478,11 @@
       pop.className = 'compact-tooltip surface-glass bg-card text-secondary-foreground border border-border rounded-md text-sm';
       pop.style.cssText += ';position:fixed;z-index:9000;width:300px;max-height:calc(100vh - 24px);overflow-y:auto;padding:10px 12px;line-height:1.45';
       document.body.appendChild(pop);
+      const cid = getCurrentConvId();
+      ctUsageConvId = cid;
+      ctUsageError = '';
+      ctUsage = cid ? (ctUsageCache.get(cid) || null) : null;
+      ctUsageLoading = Boolean(cid && !isRemoteWeb && ipc);
       fillPop(); place();
       load(true).then(() => place());
       loadCtUsage();

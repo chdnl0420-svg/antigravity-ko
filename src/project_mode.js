@@ -1334,16 +1334,32 @@
       return Math.round(v).toLocaleString('ko-KR') + unit;
     }
 
+    const usageCache = new Map(); // pid -> usageData
+    let usageError = '';
+
     async function loadUsageData() {
       const pid = activeProjectId;
-      if (!pid) { usageData = null; return; }
+      if (!pid) { usageData = null; usageError = ''; return; }
+      const cached = usageCache.get(pid) || null;
+      if (cached) usageData = cached;
+      usageError = '';
       usageLoading = true;
       if (activeTab === 'usage') renderPane();
       try {
         const res = await ipc.invoke('ag-ko-proj-usage', { conversationId: pid, windowDays: 7 });
-        if (pid === activeProjectId) usageData = (res && res.isControlTower) ? res : null;
+        if (pid === activeProjectId) {
+          if (res && res.isControlTower) {
+            usageData = res;
+            usageCache.set(pid, res);
+          } else {
+            usageData = null;
+            usageCache.delete(pid);
+          }
+        }
       } catch {
-        if (pid === activeProjectId) usageData = null;
+        if (pid === activeProjectId && !usageData) {
+          usageError = '최근 7일 토큰 사용량을 불러오지 못했어요.';
+        }
       } finally {
         usageLoading = false;
         if (activeTab === 'usage') renderPane();
@@ -1369,8 +1385,22 @@
       if (usageLoading && !usageData) {
         const ld = document.createElement('div');
         ld.className = 'ag-proj-empty';
-        ld.textContent = '토큰 사용량을 계산하는 중...';
+        ld.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;';
+        const sp = document.createElement('span');
+        sp.style.cssText = 'display:inline-block;width:13px;height:13px;border:2px solid rgba(129,140,248,.28);border-top-color:#818cf8;border-radius:50%;animation:ag-ko-usage-spin .75s linear infinite;';
+        const tx = document.createElement('span');
+        tx.textContent = '최근 7일 토큰 사용량 불러오는 중…';
+        ld.append(sp, tx);
         wrap.appendChild(ld);
+        container.appendChild(wrap);
+        return;
+      }
+      if (usageError && !usageData) {
+        const er = document.createElement('div');
+        er.className = 'ag-proj-empty';
+        er.style.color = '#fca5a5';
+        er.textContent = usageError;
+        wrap.appendChild(er);
         container.appendChild(wrap);
         return;
       }

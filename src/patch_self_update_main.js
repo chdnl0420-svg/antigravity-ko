@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
-const { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP } = require('./update_files');
+const { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP, PATCH_INSTALLER_URL } = require('./update_files');
 
 const CHECK_INTERVAL_MS = 2 * 60 * 1000;
 let installedCommit = null;
@@ -178,53 +178,56 @@ function getStatus() {
   return { available, currentCommit: current, latestCommit: latestCommit || '', updating, error: lastError };
 }
 
+const MIN_INSTALLER_BYTES = 50 * 1024;
+
+async function downloadInstallerExe(url, destPath) {
+  const res = await fetch(url, {
+    redirect: 'follow',
+    headers: { 'User-Agent': 'antigravity-ko' },
+    signal: AbortSignal.timeout(30000),
+  });
+  if (res.status !== 200) {
+    throw new Error(`설치 프로그램 다운로드 실패 (HTTP ${res.status})`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < MIN_INSTALLER_BYTES) {
+    throw new Error(`설치 파일 크기가 비정상입니다 (${buf.length} bytes).`);
+  }
+  // Windows PE 실행 파일 매직 바이트('MZ') 검증
+  if (buf[0] !== 0x4d || buf[1] !== 0x5a) {
+    throw new Error('올바른 Windows 실행 파일(PE)이 아닙니다.');
+  }
+  fs.writeFileSync(destPath, buf);
+}
+
 async function startSelfUpdate() {
   if (updating) return { ok: false, error: '이미 업데이트를 진행 중이에요.' };
   updating = true;
   const appDir = path.dirname(process.execPath);
-  const patchDir = path.join(appDir, PATCH_FOLDER);
   let jobDir;
   try {
-    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const launcher = path.join(process.env.SystemRoot, 'System32', 'wscript.exe');
-    const workerSrc = path.join(patchDir, 'src', 'self_update_worker.ps1');
-    const vbsSrc = path.join(patchDir, 'src', 'update_patch_launcher.vbs');
-    fs.accessSync(powershell);
-    fs.accessSync(launcher);
-    fs.accessSync(workerSrc);
-    fs.accessSync(vbsSrc);
-
     jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ko-selfupdate-'));
-    const srcDir = path.join(jobDir, 'src');
-    fs.mkdirSync(srcDir, { recursive: true });
-    fs.copyFileSync(workerSrc, path.join(srcDir, 'self_update_worker.ps1'));
-    fs.copyFileSync(vbsSrc, path.join(srcDir, 'update_patch_launcher.vbs'));
+    const installerExePath = path.join(jobDir, 'Antigravity-ko-Installer.exe');
+    await downloadInstallerExe(PATCH_INSTALLER_URL, installerExePath);
 
-    const logs = path.join(app.getPath('userData'), 'logs');
-    fs.mkdirSync(logs, { recursive: true });
-    fs.writeFileSync(path.join(jobDir, 'job.json'), JSON.stringify({
-      appDir, ownerPid: process.pid, logFile: path.join(logs, 'ko-self-update.log'),
-      repoUrl: PATCH_REPO_URL, repoBranch: PATCH_REPO_BRANCH, repoZip: PATCH_REPO_ZIP,
-    }));
+    const worker = spawn(installerExePath, [
+      '--app-dir', appDir,
+      '--wait-pid', String(process.pid),
+    ], { cwd: jobDir, detached: true, windowsHide: false, stdio: 'ignore' });
 
-    const worker = spawn(launcher, [
-      '//B', '//Nologo', path.join(srcDir, 'update_patch_launcher.vbs'),
-      powershell, path.join(srcDir, 'self_update_worker.ps1'),
-    ], { cwd: appDir, detached: true, windowsHide: true, stdio: 'ignore' });
-    let stopped = false;
-    worker.once('error', () => { stopped = true; });
-    worker.once('exit', () => { stopped = true; });
+    let spawnErr = null;
+    worker.once('error', err => { spawnErr = err; });
+    await delay(100);
+    if (spawnErr) throw spawnErr;
 
-    const ready = path.join(jobDir, 'ready');
-    for (let i = 0; i < 50 && !stopped && !fs.existsSync(ready); i++) await delay(100);
-    if (stopped || !fs.existsSync(ready)) throw new Error('패치 업데이트 도우미를 시작하지 못했어요.');
     worker.unref();
-
-    setTimeout(() => app.quit(), 150);
+    setTimeout(() => app.quit(), 200);
     return { ok: true };
   } catch (error) {
     updating = false;
-    if (jobDir) fs.rmSync(jobDir, { recursive: true, force: true });
+    if (jobDir) {
+      try { fs.rmSync(jobDir, { recursive: true, force: true }); } catch {}
+    }
     const msg = error?.message || '패치 업데이트를 시작하지 못했어요.';
     dialog.showErrorBox('패치 업데이트', msg);
     return { ok: false, error: msg };

@@ -40,24 +40,40 @@ namespace AntigravityKoInstaller
             bool dryRun = args.Any(a => string.Equals(a, "--dry-run", StringComparison.OrdinalIgnoreCase)
                                      || string.Equals(a, "--check", StringComparison.OrdinalIgnoreCase));
             bool restoreMode = args.Any(a => string.Equals(a, "--restore", StringComparison.OrdinalIgnoreCase));
+            string appDirArg = GetArgValue(args, "--app-dir");
+            int waitPid = 0;
+            int.TryParse(GetArgValue(args, "--wait-pid") ?? "", out waitPid);
 
             if (dryRun)
             {
-                return RunDryCheck();
+                return RunDryCheck(appDirArg);
             }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new InstallerForm(restoreMode));
+            Application.Run(new InstallerForm(restoreMode, appDirArg, waitPid));
             return 0;
         }
 
-        private static int RunDryCheck()
+        private static string GetArgValue(string[] args, string flag)
+        {
+            if (args == null) return null;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                    return (args[i + 1] ?? "").Trim().Trim('"');
+            }
+            return null;
+        }
+
+        private static int RunDryCheck(string appDirArg)
         {
             string tempRoot = null;
             try
             {
-                string appDir = InstallerCore.DetectAntigravityDir();
+                string appDir = InstallerCore.IsValidAntigravityDir(appDirArg)
+                    ? appDirArg
+                    : InstallerCore.DetectAntigravityDir();
                 Console.WriteLine("APP_DIR=" + (appDir ?? "(not-found)"));
 
                 string sha = InstallerCore.FetchLatestCommitSha();
@@ -273,6 +289,19 @@ namespace AntigravityKoInstaller
             return patchRoot;
         }
 
+        public static void WaitForPidExit(int pid, int maxSeconds)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using (var proc = Process.GetProcessById(pid))
+                {
+                    if (!proc.HasExited) proc.WaitForExit(Math.Max(1, maxSeconds) * 1000);
+                }
+            }
+            catch { }
+        }
+
         public static void StopRunningAntigravity()
         {
             var procs = Process.GetProcessesByName("Antigravity");
@@ -410,6 +439,7 @@ namespace AntigravityKoInstaller
     internal sealed class InstallerForm : Form
     {
         private readonly bool _initialRestore;
+        private readonly int _waitPid;
         private readonly Label _titleLbl;
         private readonly Label _subLbl;
         private readonly Label _statusLbl;
@@ -439,9 +469,11 @@ namespace AntigravityKoInstaller
             "Antigravity 다시 실행"
         };
 
-        public InstallerForm(bool restoreMode)
+        public InstallerForm(bool restoreMode, string initialAppDir, int waitPid)
         {
             _initialRestore = restoreMode;
+            _waitPid = waitPid;
+            if (InstallerCore.IsValidAntigravityDir(initialAppDir)) _selectedAppDir = initialAppDir;
             Text = "Antigravity 한글 패치 설치 마법사";
             ClientSize = new Size(460, 355);
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -679,10 +711,11 @@ namespace AntigravityKoInstaller
                 }
                 SetStep(1, "done", names);
 
-                // 3단계: 실행 중인 Antigravity 종료
+                // 3단계: 실행 중인 Antigravity 종료 (--wait-pid가 있으면 먼저 정상 종료 대기)
                 currentStep = 2;
                 SetStep(2, "active", names);
                 SetProgress(55, "실행 중인 Antigravity를 안전하게 종료하고 있습니다...");
+                if (_waitPid > 0) InstallerCore.WaitForPidExit(_waitPid, 6);
                 InstallerCore.StopRunningAntigravity();
                 SetStep(2, "done", names);
 

@@ -7,6 +7,7 @@ const PATCH_FOLDER = 'ko-patch';
 const PATCH_REPO_URL = 'https://github.com/chdnl0420-svg/antigravity-ko.git';
 const PATCH_REPO_BRANCH = 'main';
 const PATCH_REPO_ZIP = 'https://github.com/chdnl0420-svg/antigravity-ko/archive/refs/heads/main.zip';
+const PATCH_INSTALLER_URL = 'https://github.com/chdnl0420-svg/antigravity-ko/releases/latest/download/Antigravity-ko-Installer.exe';
 const PATCH_FILES = [
   'patch.js', 'data/dict.json', 'data/templates.json', 'data/models.json',
   'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js',
@@ -30,4 +31,4 @@ function copyPatch(from, to) {
   }
 }
 
-module.exports = { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP, copyPatch };
+module.exports = { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP, PATCH_INSTALLER_URL, copyPatch };

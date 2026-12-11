@@ -47,6 +47,17 @@
       // 경과 시간 "1h 2m 3s" / "4m 23s" / "15s" (숫자만)
       const dur = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(s);
       if (dur && (dur[1] || dur[2] || dur[3])) return [dur[1] && dur[1] + '시간', dur[2] && dur[2] + '분', dur[3] && dur[3] + '초'].filter(Boolean).join(' ');
+      // 컴퓨터 사용 스크린샷 읽기 문구 → 자연스러운 한국어 ("화면 확인 중" / "화면 확인 완료")
+      if (/(?:screen|screenshot)_/i.test(s)) {
+        const scrProgEn = /^(?:Reading|Viewing|Analyzing|Inspecting|Opening|Loading)\s+(?:[^\s"'<>|]*[\\/])?(?:screen|screenshot)_[A-Za-z0-9_-]+(?:\.(?:png|jpe?g|webp|bmp|gif))?(\s*(?:\.{2,}|…))?$/i.exec(s);
+        if (scrProgEn) return '화면 확인 중' + (scrProgEn[1] || '');
+        const scrProgKo = /^(?:[^\s"'<>|]*[\\/])?(?:screen|screenshot)_[A-Za-z0-9_-]+(?:\.(?:png|jpe?g|webp|bmp|gif))?\s*(?:파일을\s*)?(?:읽는\s*중|확인\s*중|분석\s*중|보는\s*중)(\s*(?:\.{2,}|…))?$/i.exec(s);
+        if (scrProgKo) return '화면 확인 중' + (scrProgKo[1] || '');
+        const scrDoneEn = /^(?:Read|Viewed|Analyzed|Inspected|Opened|Loaded)\s+(?:[^\s"'<>|]*[\\/])?(?:screen|screenshot)_[A-Za-z0-9_-]+(?:\.(?:png|jpe?g|webp|bmp|gif))?$/i.exec(s);
+        if (scrDoneEn) return '화면 확인 완료';
+        const scrDoneKo = /^(?:[^\s"'<>|]*[\\/])?(?:screen|screenshot)_[A-Za-z0-9_-]+(?:\.(?:png|jpe?g|webp|bmp|gif))?\s*(?:파일을\s*)?(?:읽음|읽기\s*완료|읽었습니다|확인함|확인\s*완료|분석함|분석\s*완료|봄)$/i.exec(s);
+        if (scrDoneKo) return '화면 확인 완료';
+      }
       // CT 안에서만 subagent / 서브에이전트 문구를 스레드로 통일
       if (isCt) {
         const timerSub = /^(?:Waiting\s+for\s+)?(?:(?:(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s+)?(timer))?(?:\s*,\s*)?(?:(\d+)\s+subagents?\s+running)?(?:\s+(대기\s*중))?(\s*(?:\.{2,}|…))?$/i.exec(s);

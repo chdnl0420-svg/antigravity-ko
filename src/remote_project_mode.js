@@ -120,15 +120,27 @@
       return list;
     }
 
+    const SHORTCUT_EXACT_RE = /^(?:(?:Ctrl|Cmd|Command|Alt|Opt|Option|Shift|Meta|⌘|⌃|⌥|⇧)(?:\s*\+\s*|\s*))+[A-Za-z0-9]+$/i;
+    const SHORTCUT_TAIL_RE = /\s*(?:(?:Ctrl|Cmd|Command|Alt|Opt|Option|Shift|Meta)\s*\+\s*(?:(?:Ctrl|Cmd|Command|Alt|Opt|Option|Shift|Meta)\s*\+\s*)*[A-Za-z0-9]+|[⌘⌃⌥⇧]+\s*\+?\s*[A-Za-z0-9]+)$/i;
+    function stripShortcutTail(s) {
+      let out = String(s || '').trim();
+      for (let i = 0; i < 3; i++) {
+        const next = out.replace(SHORTCUT_TAIL_RE, '').trim();
+        if (next === out) break;
+        out = next;
+      }
+      return out;
+    }
+
     function stripCtTag(s) {
       return String(s || '').replace(CT_TAG_RE, '').trim();
     }
 
     function splitTitleAndTime(rawText) {
-      const cleaned = stripCtTag(rawText);
+      const cleaned = stripShortcutTail(stripCtTag(rawText));
       const tm = REL_TIME_TAIL_RE.exec(cleaned);
       if (tm && tm.index > 0) {
-        const title = cleaned.slice(0, tm.index).trim();
+        const title = stripShortcutTail(cleaned.slice(0, tm.index));
         const timeText = tm[1].trim();
         if (title) return { title, timeText };
       }
@@ -141,6 +153,7 @@
         const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
         let n;
         while ((n = walker.nextNode())) {
+          if (n.parentElement && n.parentElement.closest && n.parentElement.closest('kbd')) continue;
           const t = (n.nodeValue || '').trim();
           if (t) texts.push(t);
         }
@@ -149,8 +162,14 @@
       const tagM = CT_TAG_RE.exec(fullText) || (texts[0] ? CT_TAG_RE.exec(texts[0]) : null);
       let timeText = '';
       let titleParts = texts.slice();
+      while (titleParts.length >= 2 && SHORTCUT_EXACT_RE.test(titleParts[titleParts.length - 1])) {
+        titleParts.pop();
+      }
       if (titleParts.length >= 2 && REL_TIME_EXACT_RE.test(titleParts[titleParts.length - 1])) {
         timeText = titleParts.pop();
+      }
+      while (titleParts.length >= 2 && SHORTCUT_EXACT_RE.test(titleParts[titleParts.length - 1])) {
+        titleParts.pop();
       }
       const joinedTitle = titleParts.length ? titleParts.join(' ') : fullText;
       const split = splitTitleAndTime(joinedTitle);
@@ -174,12 +193,11 @@
 
     function detectAppLang() {
       try {
-        const docLang = String(document.documentElement?.lang || '').trim().toLowerCase();
-        if (docLang.startsWith('en')) return 'en';
-        if (docLang.startsWith('ko')) return 'ko';
+        if (window.__AG_KO_DISABLED__ || (window.__AG_REMOTE_CONFIG__ && window.__AG_REMOTE_CONFIG__.enableKoTranslator === false)) return 'en';
+        if (window.__agKoApplied || window.__agKoUsage || /[가-힣]/.test(document.querySelector('[data-testid="conversation-list-sidebar"]')?.textContent || '')) {
+          return 'ko';
+        }
       } catch {}
-      try { if (window.__agKoApplied) return 'ko'; } catch {}
-      try { return String(navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en'; } catch {}
       return 'ko';
     }
 

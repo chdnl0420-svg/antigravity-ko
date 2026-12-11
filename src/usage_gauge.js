@@ -115,7 +115,7 @@
 
     function fmtTok(n) {
       const v = Number(n || 0);
-      const isEn = String(document.documentElement?.lang || '').toLowerCase().startsWith('en') && !window.__agKoApplied;
+      const isEn = Boolean(window.__AG_KO_DISABLED__ || (window.__AG_REMOTE_CONFIG__ && window.__AG_REMOTE_CONFIG__.enableKoTranslator === false));
       const unit = isEn ? ' tokens' : ' 토큰';
       if (!Number.isFinite(v) || v <= 0) return '0' + unit;
       const trimDec = (num, digits) => num.toFixed(digits).replace(/\.?0+$/, '');

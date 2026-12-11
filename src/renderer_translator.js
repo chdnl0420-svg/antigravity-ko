@@ -43,6 +43,15 @@
       // 경과 시간 "1h 2m 3s" / "4m 23s" / "15s" (숫자만)
       const dur = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(s);
       if (dur && (dur[1] || dur[2] || dur[3])) return [dur[1] && dur[1] + '시간', dur[2] && dur[2] + '분', dur[3] && dur[3] + '초'].filter(Boolean).join(' ');
+      // 타이머·스레드 실행 조합: "1m 15s timer, 1 subagent running ..." / "2 subagents running" / "45s timer"
+      const timerSub = /^(?:(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s+timer)?(?:\s*,\s*)?(?:(\d+)\s+subagents?\s+running)?(\s*(?:\.{2,}|…))?$/i.exec(s);
+      if (timerSub && (timerSub[1] || timerSub[2] || timerSub[3] || timerSub[4])) {
+        const parts = [];
+        const tStr = [timerSub[1] && timerSub[1] + '시간', timerSub[2] && timerSub[2] + '분', timerSub[3] && timerSub[3] + '초'].filter(Boolean).join(' ');
+        if (tStr) parts.push(`${tStr} 타이머`);
+        if (timerSub[4]) parts.push(`${timerSub[4]}개 스레드 실행 중`);
+        if (parts.length) return parts.join(', ') + (timerSub[5] || '');
+      }
       if (cache.has(s)) return cache.get(s);
       let out = null;
       for (const t of TPLS) {

@@ -235,6 +235,8 @@ function apply() {
   addFile('computer_use_main.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_main.js')));
   addFile('computer_use_mcp.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_mcp.js')));
   addFile('computer_use_worker.ps1', fs.readFileSync(path.join(HERE, 'src', 'computer_use_worker.ps1')));
+  addFile('computer_use_launcher.cs', fs.readFileSync(path.join(HERE, 'src', 'computer_use_launcher.cs')));
+  addFile('antigravity.ico', fs.readFileSync(path.join(HERE, 'assets', 'antigravity.ico')));
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase + '\n' +

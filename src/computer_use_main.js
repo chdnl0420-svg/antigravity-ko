@@ -1,7 +1,8 @@
 'use strict';
 
 const { app, ipcMain } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,6 +13,10 @@ const STATE_FILE = path.join(RUNTIME_DIR, 'worker.json');
 const SETTINGS_FILE = path.join(RUNTIME_DIR, 'settings.json');
 const WORKER_DST = path.join(RUNTIME_DIR, 'computer_use_worker.ps1');
 const MCP_DST = path.join(RUNTIME_DIR, 'computer_use_mcp.js');
+const LAUNCHER_CS_DST = path.join(RUNTIME_DIR, 'computer_use_launcher.cs');
+const LAUNCHER_ICO_DST = path.join(RUNTIME_DIR, 'antigravity.ico');
+const LAUNCHER_EXE_DST = path.join(RUNTIME_DIR, 'AntigravityComputerUse.exe');
+const LAUNCHER_HASH_FILE = path.join(RUNTIME_DIR, 'launcher.sha256');
 
 let workerChild = null;
 let startInFlight = false;
@@ -44,11 +49,64 @@ function syncRuntimeFiles() {
   const pairs = [
     [path.join(__dirname, 'computer_use_worker.ps1'), WORKER_DST],
     [path.join(__dirname, 'computer_use_mcp.js'), MCP_DST],
+    [path.join(__dirname, 'computer_use_launcher.cs'), LAUNCHER_CS_DST],
+    [path.join(__dirname, 'antigravity.ico'), LAUNCHER_ICO_DST],
   ];
   for (const [src, dst] of pairs) {
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, dst);
     }
+  }
+  if (!fs.existsSync(LAUNCHER_ICO_DST)) {
+    const altIco = path.join(__dirname, '..', 'assets', 'antigravity.ico');
+    if (fs.existsSync(altIco)) fs.copyFileSync(altIco, LAUNCHER_ICO_DST);
+  }
+}
+
+function findCscExe() {
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    path.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    path.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+function ensureLauncherExe(dir = RUNTIME_DIR) {
+  if (process.platform !== 'win32') return null;
+  const csPath = path.join(dir, 'computer_use_launcher.cs');
+  const icoPath = path.join(dir, 'antigravity.ico');
+  const exePath = path.join(dir, 'AntigravityComputerUse.exe');
+  const hashFile = path.join(dir, 'launcher.sha256');
+  if (!fs.existsSync(csPath)) return null;
+
+  try {
+    const h = crypto.createHash('sha256');
+    h.update(fs.readFileSync(csPath));
+    if (fs.existsSync(icoPath)) h.update(fs.readFileSync(icoPath));
+    const desiredHash = h.digest('hex');
+
+    if (fs.existsSync(exePath) && fs.existsSync(hashFile)) {
+      const prevHash = fs.readFileSync(hashFile, 'utf8').trim();
+      if (prevHash === desiredHash) return exePath;
+    }
+
+    const csc = findCscExe();
+    if (!csc) return fs.existsSync(exePath) ? exePath : null;
+
+    const tmpExe = `${exePath}.${process.pid}.tmp.exe`;
+    const args = ['/target:winexe', '/nologo', '/optimize+', '/utf8output', '/codepage:65001'];
+    if (fs.existsSync(icoPath)) args.push(`/win32icon:${icoPath}`);
+    args.push(`/out:${tmpExe}`, csPath);
+    execFileSync(csc, args, { windowsHide: true, stdio: 'ignore', timeout: 15000 });
+    fs.renameSync(tmpExe, exePath);
+    fs.writeFileSync(hashFile, desiredHash + '\n', 'utf8');
+    return exePath;
+  } catch {
+    return fs.existsSync(exePath) ? exePath : null;
   }
 }
 
@@ -122,16 +180,21 @@ function checkExistingWorkerAlive() {
   });
 }
 
-function buildRunAsCommand(scriptPath, stateDir) {
+function buildRunAsCommand(scriptPath, stateDir, launcherExePath) {
   const escScript = String(scriptPath).replace(/'/g, "''");
   const escDir = String(stateDir).replace(/'/g, "''");
+  if (launcherExePath && fs.existsSync(launcherExePath)) {
+    const escExe = String(launcherExePath).replace(/'/g, "''");
+    return `Start-Process -FilePath '${escExe}' -Verb RunAs -ArgumentList @('${escScript}','${escDir}')`;
+  }
   return `Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','${escScript}','-StateDir','${escDir}')`;
 }
 
 function spawnElevatedWorker() {
   return new Promise(resolve => {
     try {
-      const psCmd = buildRunAsCommand(WORKER_DST, RUNTIME_DIR);
+      const launcherExe = ensureLauncherExe(RUNTIME_DIR);
+      const psCmd = buildRunAsCommand(WORKER_DST, RUNTIME_DIR, launcherExe);
       const launcher = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
         detached: false,
         stdio: 'ignore',
@@ -265,6 +328,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 function init() {
   if (process.platform !== 'win32') return;
   try { syncRuntimeFiles(); } catch (e) { console.warn('[ag-ko] computer_use sync failed:', e && e.message); }
+  try { ensureLauncherExe(RUNTIME_DIR); } catch {}
   try { ensureMcpConfigRegistered(); } catch (e) { console.warn('[ag-ko] computer_use mcp register failed:', e && e.message); }
   if (loadSettings().enabled) {
     void startBackgroundWorker();
@@ -280,6 +344,7 @@ if (app && typeof app.isReady === 'function') {
 module.exports = {
   loadSettings,
   saveSettings,
+  ensureLauncherExe,
   buildRunAsCommand,
   syncRuntimeFiles,
   ensureMcpConfigRegistered,

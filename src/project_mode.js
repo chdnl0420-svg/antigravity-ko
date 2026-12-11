@@ -2423,6 +2423,58 @@
         syncThreadView();
       }
     });
+    function resolveThreadIdFromChatLink(linkEl, curProjId, threads) {
+      if (!linkEl) return '';
+      const pLow = String(curProjId || '').toLowerCase();
+      const href = String(linkEl.getAttribute?.('href') || '').trim();
+      const lowerHref = href.toLowerCase();
+      // 일반 외부 웹 링크나 로컬 file:// 링크는 절대 가로채지 않음
+      if (/^file:/i.test(lowerHref)) return '';
+      if (/^https?:\/\//i.test(lowerHref) && !/\/c\/[a-f0-9-]{36}/i.test(lowerHref)) return '';
+      if (/^conversation:\/\//i.test(lowerHref) || /\/c\/[a-f0-9-]{36}/i.test(lowerHref)) {
+        const m = UUID_RE.exec(href);
+        if (m && m[1].toLowerCase() !== pLow) return m[1];
+      }
+      const attrId = String(linkEl.getAttribute?.('data-cascade-id') || linkEl.getAttribute?.('data-conversation-id') || '').trim();
+      if (attrId && UUID_RE.test(attrId) && attrId.toLowerCase() !== pLow) return attrId;
+      if (!href || href === '#' || /^javascript:/i.test(lowerHref) || /^conversation:/i.test(lowerHref)) {
+        const txt = String(linkEl.textContent || '').replace(/^[\s∷•●·]+/, '').replace(/[\s>›»→]+$/, '').trim().toLowerCase();
+        if (txt && txt.length >= 2 && Array.isArray(threads) && threads.length) {
+          const exact = threads.find(t => String(t?.title || '').trim().toLowerCase() === txt);
+          if (exact && exact.id) return exact.id;
+          const partial = threads.filter(t => {
+            const tt = String(t?.title || '').trim().toLowerCase();
+            return tt && (tt.includes(txt) || txt.includes(tt));
+          });
+          if (partial.length === 1 && partial[0].id) return partial[0].id;
+        }
+      }
+      return '';
+    }
+
+    document.addEventListener('click', ev => {
+      if (!activeProjectId || isRemoteTabActive() || !ev || !ev.target || !ev.target.closest) return;
+      if (ev.target.closest('#ag-ko-ct-group, #ag-ko-project-pane, .ag-proj-modal-bg, [data-testid="agent-input-box"]')) return;
+      if (!ev.target.closest('[data-testid="conversation-view"], [data-markdown-root]')) return;
+      const link = ev.target.closest('a, button[data-cascade-id], [role="link"]');
+      if (!link) return;
+      const tid = resolveThreadIdFromChatLink(link, activeProjectId, threadsList);
+      if (!tid) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      paneCollapsed = false;
+      activeTab = 'threads';
+      selectedThreadId = tid;
+      try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {}
+      if (!threadsList.some(t => t && t.id === tid)) {
+        const cleanLbl = String(link.textContent || '').replace(/^[\s∷•●·]+/, '').replace(/[\s>›»→]+$/, '').trim() || '스레드';
+        threadsList = [{ id: tid, title: cleanLbl, runState: 'RUN_STATE_IDLE' }, ...threadsList];
+        void refreshThreads();
+      }
+      renderPane();
+      syncThreadView();
+    }, true);
+
     window.addEventListener('resize', () => { if (activeProjectId) syncThreadView(); });
     window.addEventListener('popstate', () => { setTimeout(() => checkActiveConversation(false), 60); });
     window.addEventListener('ag-ko-sidebar-tab-change', () => {

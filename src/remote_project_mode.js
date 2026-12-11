@@ -69,11 +69,15 @@
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
     const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v1';
+    const KNOWN_CTS_KEY = 'ag_rct_known_cts';
+    const SUBAGENT_CARD_STATUS_RE = /(?:시작됨|완료됨|실행 중|작업 중|Started|Completed|Running|Parent Agent)/i;
     const COLLAPSED_KEY = 'ag_ko_remote_proj_collapsed';
     const PANE_W = 400;
 
     let domProjects = {}; // id -> { id, title, timeText, archived, order }
+    let knownCts = {}; // id -> { id, title, seenAt }
     let threadsByProject = {};
+    const domThreadEls = {}; // threadId -> live DOM element
     let activeProjectId = '';
     let selectedThreadId = '';
     let paneCollapsed = false;
@@ -91,6 +95,13 @@
         if (parsed && typeof parsed === 'object') threadsByProject = parsed;
       }
     } catch {}
+    try {
+      const rawCts = localStorage.getItem(KNOWN_CTS_KEY);
+      if (rawCts) {
+        const parsed = JSON.parse(rawCts);
+        if (parsed && typeof parsed === 'object') knownCts = parsed;
+      }
+    } catch {}
 
     let saveCacheTimer = null;
     function scheduleSaveThreadsCache() {
@@ -101,16 +112,42 @@
       }, 400);
     }
 
-    function recordThread(projId, threadId, title, runState) {
+    let saveKnownCtsTimer = null;
+    function rememberKnownCt(id, title) {
+      if (!id || !UUID_RE.test(id)) return;
+      const cleanTitle = stripShortcutTail(stripCtTag(title || '')) || knownCts[id]?.title || '컨트롤 타워';
+      const prev = knownCts[id];
+      if (prev && prev.title === cleanTitle) return;
+      knownCts[id] = { id, title: cleanTitle, seenAt: Date.now() };
+      if (!saveKnownCtsTimer) {
+        saveKnownCtsTimer = setTimeout(() => {
+          saveKnownCtsTimer = null;
+          try { localStorage.setItem(KNOWN_CTS_KEY, JSON.stringify(knownCts)); } catch {}
+        }, 300);
+      }
+    }
+
+    function isKnownOrMarkedCt(convId) {
+      if (convId && (domProjects[convId] || knownCts[convId])) return true;
+      try {
+        if (deepQueryAll('[data-ag-ct-header="1"]').length > 0) return true;
+        if (document.title && CT_TAG_RE.test(document.title)) return true;
+      } catch {}
+      return false;
+    }
+
+    function recordThread(projId, threadId, title, runState, domEl) {
       if (!projId || !threadId || projId.toLowerCase() === threadId.toLowerCase()) return false;
-      if (!UUID_RE.test(projId) || !UUID_RE.test(threadId)) return false;
+      const isDomSynthetic = String(threadId).startsWith('dom-thread:');
+      if (!isDomSynthetic && (!UUID_RE.test(projId) || !UUID_RE.test(threadId))) return false;
+      if (domEl) domThreadEls[threadId] = domEl;
       const bucket = threadsByProject[projId] || (threadsByProject[projId] = {});
       const prev = bucket[threadId];
       const cleanTitle = stripCtTag(title || '') || prev?.title || '스레드';
       const nextState = runState || prev?.runState || 'RUN_STATE_IDLE';
       if (prev && prev.title === cleanTitle && prev.runState === nextState) return false;
-      bucket[threadId] = { id: threadId, title: cleanTitle, runState: nextState, seenAt: prev?.seenAt || Date.now() };
-      scheduleSaveThreadsCache();
+      bucket[threadId] = { id: threadId, title: cleanTitle, runState: nextState, seenAt: prev?.seenAt || Date.now(), isDom: isDomSynthetic };
+      if (!isDomSynthetic) scheduleSaveThreadsCache();
       return true;
     }
 
@@ -302,6 +339,11 @@
 
     function openRemoteConv(convId) {
       if (!convId) return;
+      const domEl = domThreadEls[convId];
+      if (domEl && domEl.isConnected && String(convId).startsWith('dom-thread:')) {
+        try { domEl.click(); } catch {}
+        return;
+      }
       const proj = domProjects[convId];
       if (proj && proj.rowEl && proj.rowEl.isConnected) {
         const wasHidden = proj.rowEl.classList.contains('ag-rct-hidden');
@@ -350,7 +392,7 @@
       }
 
       const targetProjId = fallbackProjId || getCurrentConvId();
-      if (targetProjId && domProjects[targetProjId]) {
+      if (targetProjId && isKnownOrMarkedCt(targetProjId)) {
         const subRe = /"conversationId"\s*:\s*"([a-f0-9-]{36})"/gi;
         let sm;
         while ((sm = subRe.exec(text)) !== null) {
@@ -410,7 +452,7 @@
     }
 
     function scanDomForThreads(projId) {
-      if (!projId || !domProjects[projId]) return false;
+      if (!projId) return false;
       let changed = false;
       const view = document.querySelector('[data-testid="conversation-view"]') || document.querySelector('main') || document.body;
       if (!view) return false;
@@ -423,7 +465,7 @@
         const m = UUID_RE.exec(raw);
         if (!m || m[1].toLowerCase() === projId.toLowerCase()) continue;
         const title = (el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-        if (recordThread(projId, m[1], title, '')) changed = true;
+        if (recordThread(projId, m[1], title, '', el)) changed = true;
       }
 
       const cards = view.querySelectorAll('pre, code, [data-testid*="subagent" i], [data-testid*="tool" i]');
@@ -434,9 +476,44 @@
         }
       }
 
+      const clickables = view.querySelectorAll('button, a, [role="button"], [tabindex="0"], div[class*="cursor-pointer"]');
+      const seenCards = [];
+      let domIdx = 0;
+      for (let i = 0; i < clickables.length; i++) {
+        const el = clickables[i];
+        if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane, header, nav, aside')) continue;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length < 2 || txt.length > 220) continue;
+        const hasGlyph = txt.includes('∷');
+        const hasStatus = SUBAGENT_CARD_STATUS_RE.test(txt);
+        if (!hasGlyph && !(hasStatus && el.closest && el.closest('[data-testid*="subagent" i], [data-testid*="tool" i], [data-testid="agent-response"]'))) continue;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (r && (r.height > 180 || r.width < 60)) continue;
+        if (seenCards.some(prev => prev.contains(el) || el.contains(prev))) continue;
+        seenCards.push(el);
+
+        const rawId = el.getAttribute('data-cascade-id') || el.getAttribute('href') || el.querySelector?.('a[href*="/c/"]')?.getAttribute('href') || '';
+        const idM = UUID_RE.exec(rawId);
+        const runState = /(?:실행 중|작업 중|시작됨|Running|Started)/i.test(txt) && !/(?:완료됨|Completed)/i.test(txt)
+          ? 'RUN_STATE_RUNNING'
+          : 'RUN_STATE_IDLE';
+        const cleanCardTitle = txt
+          .replace(/∷/g, ' ')
+          .replace(/(?:시작됨|완료됨|실행 중|작업 중|대기 중|Started|Completed|Running|Parent Agent)/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 72) || `스레드 ${domIdx + 1}`;
+        const tid = (idM && idM[1].toLowerCase() !== projId.toLowerCase())
+          ? idM[1]
+          : `dom-thread:${domIdx}:${cleanCardTitle.slice(0, 24)}`;
+        domIdx++;
+        if (recordThread(projId, tid, cleanCardTitle, runState, el)) changed = true;
+      }
+
       const bucket = threadsByProject[projId];
       if (bucket) {
         for (const tid of Object.keys(bucket)) {
+          if (String(tid).startsWith('dom-thread:')) continue;
           const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${tid}"]`);
           if (row) {
             const meta = extractRowMeta(row);
@@ -484,8 +561,9 @@
       input.addEventListener('blur', restorePrefix, true);
     }
 
-    function stripTagFromTextNodes(rootEl) {
-      if (!rootEl) return;
+    function stripTagFromTextNodes(rootEl, markHeader) {
+      if (!rootEl) return false;
+      let stripped = false;
       try {
         const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
         let node;
@@ -493,9 +571,12 @@
           const v = node.nodeValue || '';
           if (CT_TAG_RE.test(v.trimStart())) {
             node.nodeValue = v.replace(/^(\s*)\[CT(?:-(?:보관|ARCHIVED))?\]\s*/i, '$1');
+            stripped = true;
           }
         }
+        if (stripped && markHeader && rootEl.dataset) rootEl.dataset.agCtHeader = '1';
       } catch {}
+      return stripped;
     }
 
     function injectStyles(targetRoot) {
@@ -661,7 +742,7 @@
       ensurePane();
       if (!paneEl || !expandEl) return;
       const lbl = getCtLabels();
-      const isProj = Boolean(activeProjectId && domProjects[activeProjectId]);
+      const isProj = Boolean(activeProjectId);
       const list = isProj ? getThreadsForProject(activeProjectId) : [];
       expandEl.textContent = `${lbl.threads} ${list.length}`;
       if (!isProj) {
@@ -943,18 +1024,25 @@
             order: i,
             rowEl: row,
           };
-          stripTagFromTextNodes(row);
+          rememberKnownCt(cid, next[cid].title);
+          stripTagFromTextNodes(row, false);
         }
       }
-      domProjects = next;
+      if (rows.length > 0) domProjects = next;
 
       const headers = document.querySelectorAll('[data-main-content-header="true"], header, h1, h2, [data-testid="conversation-title"]');
+      let headerWasCt = false;
       for (let i = 0; i < headers.length; i++) {
         if (headers[i].closest && headers[i].closest('#ag-rct-group, #ag-rct-pane')) continue;
-        stripTagFromTextNodes(headers[i]);
+        if (stripTagFromTextNodes(headers[i], true) || headers[i].dataset?.agCtHeader === '1') headerWasCt = true;
       }
       if (document.title && CT_TAG_RE.test(document.title)) {
+        headerWasCt = true;
         document.title = stripCtTag(document.title);
+      }
+      if (headerWasCt) {
+        const curId = getCurrentConvId();
+        if (curId) rememberKnownCt(curId, document.title || '');
       }
       const inputs = document.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="file"])');
       for (let i = 0; i < inputs.length; i++) guardRenameInput(inputs[i]);
@@ -984,7 +1072,8 @@
 
       scanSidebarForControlTowers();
       const curCid = getCurrentConvId();
-      const nextActive = (curCid && domProjects[curCid]) ? curCid : '';
+      const isCtNow = isKnownOrMarkedCt(curCid);
+      const nextActive = isCtNow ? (curCid || '__active_ct__') : '';
       if (nextActive !== activeProjectId) {
         activeProjectId = nextActive;
         dropdownOpen = false;

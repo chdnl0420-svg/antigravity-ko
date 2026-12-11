@@ -71,7 +71,9 @@
     const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v1';
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
+    const EXACT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const SUBAGENT_CARD_STATUS_RE = /(?:시작됨|완료됨|실행 중|작업 중|Started|Completed|Running|Parent Agent)/i;
+    const IGNORE_THREAD_LABEL_RE = /(?:타이머|\btimer\b|개\s*스레드\s*실행|subagents?\s*running|스레드\s*결과\s*대기|Waiting\s+for\s+subagent)/i;
     const COLLAPSED_KEY = 'ag_ko_remote_proj_collapsed';
     const PANE_W = 400;
 
@@ -238,15 +240,98 @@
       if (!projId || !threadId || projId.toLowerCase() === threadId.toLowerCase()) return false;
       const isDomSynthetic = String(threadId).startsWith('dom-thread:');
       if (!isDomSynthetic && (!UUID_RE.test(projId) || !UUID_RE.test(threadId))) return false;
+      const cleanTitle = stripCtTag(title || '') || '';
+      if (cleanTitle && IGNORE_THREAD_LABEL_RE.test(cleanTitle)) return false;
       if (domEl) domThreadEls[threadId] = domEl;
       const bucket = threadsByProject[projId] || (threadsByProject[projId] = {});
       const prev = bucket[threadId];
-      const cleanTitle = stripCtTag(title || '') || prev?.title || '스레드';
+      const finalTitle = cleanTitle || prev?.title || '스레드';
+      if (IGNORE_THREAD_LABEL_RE.test(finalTitle)) return false;
       const nextState = runState || prev?.runState || 'RUN_STATE_IDLE';
-      if (prev && prev.title === cleanTitle && prev.runState === nextState) return false;
-      bucket[threadId] = { id: threadId, title: cleanTitle, runState: nextState, seenAt: prev?.seenAt || Date.now(), isDom: isDomSynthetic };
+      if (prev && prev.title === finalTitle && prev.runState === nextState) return false;
+      bucket[threadId] = { id: threadId, title: finalTitle, runState: nextState, seenAt: prev?.seenAt || Date.now(), isDom: isDomSynthetic };
       if (!isDomSynthetic) scheduleSaveThreadsCache();
       return true;
+    }
+
+    function extractUuidFromObject(obj, excludeId, depth, seen) {
+      if (!obj || depth > 4) return '';
+      const ex = String(excludeId || '').toLowerCase();
+      if (typeof obj === 'string') {
+        const s = obj.trim();
+        if (EXACT_UUID_RE.test(s) && s.toLowerCase() !== ex) return s;
+        if (s.includes('/c/')) {
+          const m = UUID_RE.exec(s);
+          if (m && m[1].toLowerCase() !== ex) return m[1];
+        }
+        return '';
+      }
+      if (typeof obj !== 'object') return '';
+      if (typeof Node !== 'undefined' && obj instanceof Node) return '';
+      if (seen.has(obj)) return '';
+      seen.add(obj);
+      if (Array.isArray(obj)) {
+        const lim = Math.min(obj.length, 40);
+        for (let i = 0; i < lim; i++) {
+          const hit = extractUuidFromObject(obj[i], ex, depth + 1, seen);
+          if (hit) return hit;
+        }
+        return '';
+      }
+      const keys = Object.keys(obj);
+      const priority = [];
+      const rest = [];
+      for (let i = 0; i < keys.length && i < 50; i++) {
+        const k = keys[i];
+        if (k === 'children' || k === '_owner' || k === 'stateNode' || k === 'return' || k === 'sibling' || k === 'child' || k === 'parentNode' || k === 'alternate') continue;
+        if (/conversation|cascade|subagent|thread|child|session|trajectory|href|url|path|id$/i.test(k)) priority.push(k);
+        else rest.push(k);
+      }
+      const ordered = priority.concat(rest);
+      for (let i = 0; i < ordered.length && i < 40; i++) {
+        let v;
+        try { v = obj[ordered[i]]; } catch { continue; }
+        const hit = extractUuidFromObject(v, ex, depth + 1, seen);
+        if (hit) return hit;
+      }
+      return '';
+    }
+
+    function extractUuidFromElement(el, excludeId) {
+      if (!el) return '';
+      const ex = String(excludeId || '').toLowerCase();
+      const seen = new Set();
+      let cur = el;
+      for (let up = 0; up < 7 && cur && cur !== document.body && cur !== document.documentElement; up++, cur = cur.parentElement) {
+        try {
+          const attrs = [cur.getAttribute?.('data-cascade-id'), cur.getAttribute?.('data-conversation-id'), cur.getAttribute?.('href')];
+          for (const a of attrs) {
+            if (!a) continue;
+            const m = UUID_RE.exec(a);
+            if (m && m[1].toLowerCase() !== ex) return m[1];
+          }
+          const keys = Object.keys(cur);
+          for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (k.startsWith('__reactProps$')) {
+              const hit = extractUuidFromObject(cur[k], ex, 0, seen);
+              if (hit) return hit;
+            } else if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+              let f = cur[k];
+              for (let hop = 0; hop < 6 && f; hop++, f = f.return) {
+                const hit = extractUuidFromObject(f.memoizedProps || f.pendingProps, ex, 0, seen)
+                  || extractUuidFromObject(f.memoizedState, ex, 1, seen);
+                if (hit) return hit;
+              }
+            }
+          }
+          if (Array.isArray(cur.__ngContext__)) {
+            const hit = extractUuidFromObject(cur.__ngContext__, ex, 0, seen);
+            if (hit) return hit;
+          }
+        } catch {}
+      }
+      return '';
     }
 
     function getThreadsForProject(projId) {
@@ -485,19 +570,20 @@
 
     function parseThreadsFromPayload(text, fallbackProjId) {
       if (!text || text.length < 36 || text.length > 2_000_000) return false;
-      if (!text.includes('conversationId') && !text.includes('parentConversationId') && !text.includes('subagent')) return false;
       let changed = false;
 
-      const parentRe = /"parentConversationId"\s*:\s*"([a-f0-9-]{36})"/gi;
-      let pm;
-      while ((pm = parentRe.exec(text)) !== null) {
-        const pId = pm[1];
-        const slice = text.slice(Math.max(0, pm.index - 450), Math.min(text.length, pm.index + 450));
-        const idM = /"(?:id|conversationId)"\s*:\s*"([a-f0-9-]{36})"/i.exec(slice);
-        if (idM && idM[1].toLowerCase() !== pId.toLowerCase()) {
-          const titleM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(slice);
-          const runM = /"runState"\s*:\s*"(RUN_STATE_[A-Z_]+)"/i.exec(slice);
-          if (recordThread(pId, idM[1], titleM ? titleM[1] : '', runM ? runM[1] : '')) changed = true;
+      if (text.includes('parentConversationId')) {
+        const parentRe = /"parentConversationId"\s*:\s*"([a-f0-9-]{36})"/gi;
+        let pm;
+        while ((pm = parentRe.exec(text)) !== null) {
+          const pId = pm[1];
+          const slice = text.slice(Math.max(0, pm.index - 450), Math.min(text.length, pm.index + 450));
+          const idM = /"(?:id|conversationId)"\s*:\s*"([a-f0-9-]{36})"/i.exec(slice);
+          if (idM && idM[1].toLowerCase() !== pId.toLowerCase()) {
+            const titleM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(slice);
+            const runM = /"runState"\s*:\s*"(RUN_STATE_[A-Z_]+)"/i.exec(slice);
+            if (recordThread(pId, idM[1], titleM ? titleM[1] : '', runM ? runM[1] : '')) changed = true;
+          }
         }
       }
 
@@ -513,6 +599,21 @@
           const roleM = /"(?:Role|role|title)"\s*:\s*"([^"\\]{1,100})"/i.exec(before);
           const runM = /"runState"\s*:\s*"(RUN_STATE_[A-Z_]+)"/i.exec(before);
           if (recordThread(targetProjId, tid, roleM ? roleM[1] : '', runM ? runM[1] : '')) changed = true;
+        }
+        if (/subagent|invoke_subagent|Role/i.test(text)) {
+          const rawUuidRe = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/gi;
+          let um;
+          let hits = 0;
+          while ((um = rawUuidRe.exec(text)) !== null && hits < 30) {
+            const tid = um[1];
+            if (tid.toLowerCase() === targetProjId.toLowerCase()) continue;
+            const win = text.slice(Math.max(0, um.index - 260), Math.min(text.length, um.index + 260));
+            if (!/subagent|invoke_subagent|Created the following subagent/i.test(win)) continue;
+            hits++;
+            const roleM = /"(?:Role|role|title)"\s*:\s*"([^"\\]{1,100})"/i.exec(win)
+              || /Role[^A-Za-z0-9가-힣]{1,8}([A-Za-z0-9가-힣 _-]{2,60})/i.exec(win);
+            if (recordThread(targetProjId, tid, roleM ? roleM[1].trim() : '', '')) changed = true;
+          }
         }
       }
       return changed;
@@ -531,10 +632,17 @@
               p.then(res => {
                 if (!res || !res.ok || typeof res.clone !== 'function') return;
                 const ct = String(res.headers?.get('content-type') || '').toLowerCase();
-                if (!ct.includes('json') && !ct.includes('text') && !ct.includes('stream')) return;
-                res.clone().text().then(txt => {
-                  if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
-                }).catch(() => {});
+                if (ct.includes('json') || ct.includes('text') || ct.includes('stream')) {
+                  res.clone().text().then(txt => {
+                    if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
+                  }).catch(() => {});
+                } else if (ct.includes('proto') || ct.includes('connect') || ct.includes('grpc') || ct.includes('octet-stream')) {
+                  res.clone().arrayBuffer().then(buf => {
+                    if (!buf || buf.byteLength > 2_000_000) return;
+                    const txt = new TextDecoder('latin1').decode(buf);
+                    if (parseThreadsFromPayload(txt, snapProjId)) renderPane();
+                  }).catch(() => {});
+                }
               }).catch(() => {});
             } catch {}
             return p;
@@ -586,6 +694,15 @@
         }
       }
 
+      const prevBucket = threadsByProject[projId];
+      if (prevBucket) {
+        for (const k of Object.keys(prevBucket)) {
+          if (IGNORE_THREAD_LABEL_RE.test(prevBucket[k]?.title || '')) {
+            delete prevBucket[k];
+            changed = true;
+          }
+        }
+      }
       const clickables = view.querySelectorAll('button, a, [role="button"], [tabindex="0"], div[class*="cursor-pointer"]');
       const seenCards = [];
       let domIdx = 0;
@@ -594,6 +711,7 @@
         if (el.closest && el.closest('[data-testid="conversation-list-sidebar"], #ag-rct-group, #ag-rct-pane, header, nav, aside')) continue;
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!txt || txt.length < 2 || txt.length > 220) continue;
+        if (IGNORE_THREAD_LABEL_RE.test(txt)) continue;
         const hasGlyph = txt.includes('∷');
         const hasStatus = SUBAGENT_CARD_STATUS_RE.test(txt);
         if (!hasGlyph && !(hasStatus && el.closest && el.closest('[data-testid*="subagent" i], [data-testid*="tool" i], [data-testid="agent-response"]'))) continue;
@@ -604,6 +722,7 @@
 
         const rawId = el.getAttribute('data-cascade-id') || el.getAttribute('href') || el.querySelector?.('a[href*="/c/"]')?.getAttribute('href') || '';
         const idM = UUID_RE.exec(rawId);
+        const reactUuid = (idM && idM[1].toLowerCase() !== projId.toLowerCase()) ? idM[1] : extractUuidFromElement(el, projId);
         const runState = /(?:실행 중|작업 중|시작됨|Running|Started)/i.test(txt) && !/(?:완료됨|Completed)/i.test(txt)
           ? 'RUN_STATE_RUNNING'
           : 'RUN_STATE_IDLE';
@@ -613,9 +732,8 @@
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 72) || `스레드 ${domIdx + 1}`;
-        const tid = (idM && idM[1].toLowerCase() !== projId.toLowerCase())
-          ? idM[1]
-          : `dom-thread:${domIdx}:${cleanCardTitle.slice(0, 24)}`;
+        if (IGNORE_THREAD_LABEL_RE.test(cleanCardTitle)) continue;
+        const tid = reactUuid || `dom-thread:${domIdx}:${cleanCardTitle.slice(0, 24)}`;
         domIdx++;
         if (recordThread(projId, tid, cleanCardTitle, runState, el)) changed = true;
       }
@@ -740,12 +858,12 @@
         }
         #ag-rct-pane.open { display: flex !important; }
         .ag-rct-tabs { display: flex !important; align-items: center !important; gap: 4px !important; height: 38px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #0f131d !important; flex-shrink: 0 !important; user-select: none !important; }
-        .ag-rct-tab { display: inline-flex !important; align-items: center !important; gap: 5px !important; height: 26px !important; padding: 0 10px !important; border-radius: 6px !important; border: 1px solid transparent !important; background: transparent !important; color: #94a3b8 !important; font-size: 12px !important; font-weight: 500 !important; cursor: pointer !important; }
+        .ag-rct-tab { display: inline-flex !important; align-items: center !important; gap: 5px !important; height: 26px !important; padding: 0 10px !important; border-radius: 6px !important; border: 1px solid transparent !important; background: transparent !important; color: #94a3b8 !important; font-size: 12px !important; font-weight: 500 !important; cursor: pointer !important; white-space: nowrap !important; flex-shrink: 0 !important; }
         .ag-rct-tab.active { background: rgba(99, 102, 241, 0.2) !important; border-color: rgba(129, 140, 248, 0.38) !important; color: #e0e7ff !important; font-weight: 600 !important; }
         .ag-rct-spacer { flex: 1 1 auto !important; }
         .ag-rct-tbar { position: relative !important; display: flex !important; align-items: center !important; gap: 6px !important; height: 40px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #111520 !important; flex-shrink: 0 !important; }
         .ag-rct-select { display: flex !important; align-items: center !important; gap: 7px !important; flex: 1 1 auto !important; min-width: 0 !important; height: 28px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.2) !important; background: rgba(255, 255, 255, 0.04) !important; color: #f1f5f9 !important; font-size: 12px !important; cursor: pointer !important; }
-        .ag-rct-open-btn { height: 26px !important; padding: 0 9px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; flex-shrink: 0 !important; }
+        .ag-rct-open-btn { height: 26px !important; padding: 0 10px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; white-space: nowrap !important; flex-shrink: 0 !important; }
         .ag-rct-open-btn.primary { border-color: transparent !important; background: #4f46e5 !important; color: #fff !important; height: 30px !important; padding: 0 12px !important; font-size: 12px !important; }
         .ag-rct-open-btn.sec { border-color: rgba(148, 163, 184, 0.25) !important; background: transparent !important; color: #cbd5e1 !important; height: 30px !important; padding: 0 12px !important; font-size: 12px !important; }
         .ag-rct-icon { width: 26px !important; height: 26px !important; border-radius: 6px !important; border: none !important; background: transparent !important; color: #94a3b8 !important; font-size: 14px !important; cursor: pointer !important; flex-shrink: 0 !important; }

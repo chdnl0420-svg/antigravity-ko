@@ -354,14 +354,260 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
     window.__agKoThreadPane = true;
     if (window.__agKoThreadPanePhInstalled) return;
     window.__agKoThreadPanePhInstalled = true;
+
     const patchPlaceholder = () => {
       const ph = document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"] ~ div, [data-testid="agent-input-box"] [placeholder]');
       if (ph && ph.getAttribute && ph.getAttribute('placeholder')) {
         ph.setAttribute('placeholder', '이 스레드의 방향을 지시하세요...');
       }
     };
+
+    // 스레드 패널 내부에서 Antigravity 기본 보조 분할창(검색/파일/곁가지 질문 등)을 자동 숨김하고,
+    // 실제 콘텐츠로 분할창이 열렸을 때는 우측 상단 닫기 버튼으로 즉시 닫을 수 있게 한다.
+    const EMPTY_AUX_PRIMARY_RE = /(?:검색하거나\s*URL\s*입력|Search\s+or\s+enter\s+URL)/i;
+    const EMPTY_AUX_HINTS = [
+      /(?:파일\s*열기|Open\s+file)/i,
+      /(?:곁가지\s*질문|Side\s+question)/i,
+      /(?:백그라운드\s*작업|Background\s+tasks?)/i,
+      /(?:브라우저|Browser)/i,
+      /(?:아티팩트|Artifacts?)/i,
+    ];
+    let userDismissedSplit = false;
+    let lastToggleClickAt = 0;
+
+    const hasExplicitAuxText = el => {
+      try {
+        const txt = String(el?.textContent || '').trim();
+        if (!txt) return false;
+        if (EMPTY_AUX_PRIMARY_RE.test(txt)) return true;
+        let hits = 0;
+        for (let i = 0; i < EMPTY_AUX_HINTS.length; i++) {
+          if (EMPTY_AUX_HINTS[i].test(txt)) hits++;
+        }
+        return hits >= 3 && txt.length < 360;
+      } catch {
+        return false;
+      }
+    };
+
+    const isEmptyAuxSplit = (el, allowBlankText) => {
+      try {
+        const txt = String(el?.textContent || '').trim();
+        if (!txt) return Boolean(allowBlankText);
+        return hasExplicitAuxText(el);
+      } catch {
+        return false;
+      }
+    };
+
+    const isSeparatorEl = el => {
+      if (!el || !el.getAttribute) return false;
+      const role = String(el.getAttribute('role') || '').toLowerCase();
+      if (role === 'separator') return true;
+      if (el.getAttribute('data-panel-resize-handle-id') != null) return true;
+      const cls = String(el.className || '');
+      return /resize-handle|resizer|split-handle/i.test(cls);
+    };
+
+    const isSafeAuxCandidate = (el, convView) => {
+      if (!el || el === convView) return false;
+      if (el.id === 'ag-tp-close-split-btn') return false;
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'aside' || tag === 'nav' || tag === 'script' || tag === 'style') return false;
+      if (el.contains && el.contains(convView)) return false;
+      if (convView.contains && convView.contains(el)) return false;
+      if (el.querySelector && el.querySelector('[data-testid="agent-input-box"]')) return false;
+      return true;
+    };
+
+    const findAuxSplitLayout = () => {
+      const convView = document.querySelector('[data-testid="conversation-view"]');
+      if (!convView) return null;
+      let cur = convView;
+      for (let up = 0; up < 10 && cur && cur.parentElement; up++) {
+        const parent = cur.parentElement;
+        const kids = Array.from(parent.children || []);
+        if (kids.length >= 2) {
+          const separators = [];
+          const auxPanes = [];
+          for (let i = 0; i < kids.length; i++) {
+            const sib = kids[i];
+            if (sib === cur) continue;
+            if (isSeparatorEl(sib)) {
+              separators.push(sib);
+              continue;
+            }
+            if (!isSafeAuxCandidate(sib, convView)) continue;
+            const hasExplicitAttr = sib.getAttribute('data-panel') != null
+              || sib.getAttribute('data-panel-id') != null
+              || /aux-sidebar|right-sidebar|artifact-pane|secondary-sidebar/i.test(String(sib.getAttribute('data-testid') || ''));
+            if (hasExplicitAttr) {
+              auxPanes.push({ el: sib, explicit: true });
+            } else if (hasExplicitAuxText(sib)) {
+              auxPanes.push({ el: sib, explicit: false });
+            }
+          }
+          // 구분선(separator)이 있는데 명시적 속성이 없는 일반 패널 형제도 함께 수집
+          if (separators.length > 0 && auxPanes.length === 0) {
+            for (let i = 0; i < kids.length; i++) {
+              const sib = kids[i];
+              if (sib === cur || isSeparatorEl(sib)) continue;
+              if (!isSafeAuxCandidate(sib, convView)) continue;
+              const r = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
+              if (!r || r.width > 60) auxPanes.push({ el: sib, explicit: true });
+            }
+          }
+          if (auxPanes.length > 0) {
+            return { convBranch: cur, auxPanes, separators };
+          }
+        }
+        cur = parent;
+      }
+      return null;
+    };
+
+    const restoreHiddenAux = () => {
+      const hidden = document.querySelectorAll('[data-ag-tp-split-hidden="1"]');
+      for (let i = 0; i < hidden.length; i++) {
+        try {
+          hidden[i].removeAttribute('data-ag-tp-split-hidden');
+          hidden[i].style.removeProperty('display');
+        } catch {}
+      }
+      const expanded = document.querySelectorAll('[data-ag-tp-conv-expanded="1"]');
+      for (let i = 0; i < expanded.length; i++) {
+        try {
+          expanded[i].removeAttribute('data-ag-tp-conv-expanded');
+          expanded[i].style.removeProperty('flex');
+          expanded[i].style.removeProperty('width');
+          expanded[i].style.removeProperty('max-width');
+        } catch {}
+      }
+    };
+
+    const hideAuxLayout = (layout, tryNativeToggle) => {
+      if (!layout) return;
+      if (tryNativeToggle && Date.now() - lastToggleClickAt > 800) {
+        const toggleBtn = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+        if (toggleBtn && typeof toggleBtn.click === 'function') {
+          lastToggleClickAt = Date.now();
+          try { toggleBtn.click(); } catch {}
+        }
+      }
+      for (const paneObj of layout.auxPanes) {
+        const pane = paneObj && paneObj.el ? paneObj.el : paneObj;
+        try {
+          pane.setAttribute('data-ag-tp-split-hidden', '1');
+          pane.style.setProperty('display', 'none', 'important');
+        } catch {}
+      }
+      for (const sep of layout.separators) {
+        try {
+          sep.setAttribute('data-ag-tp-split-hidden', '1');
+          sep.style.setProperty('display', 'none', 'important');
+        } catch {}
+      }
+      if (layout.convBranch && layout.convBranch.style) {
+        try {
+          layout.convBranch.setAttribute('data-ag-tp-conv-expanded', '1');
+          layout.convBranch.style.setProperty('flex', '1 1 100%', 'important');
+          layout.convBranch.style.setProperty('width', '100%', 'important');
+          layout.convBranch.style.setProperty('max-width', '100%', 'important');
+        } catch {}
+      }
+    };
+
+    const removeCloseSplitBtn = () => {
+      const btn = document.getElementById('ag-tp-close-split-btn');
+      if (btn) btn.remove();
+    };
+
+    const ensureCloseSplitBtn = layout => {
+      let btn = document.getElementById('ag-tp-close-split-btn');
+      if (!btn && document.body) {
+        btn = document.createElement('button');
+        btn.id = 'ag-tp-close-split-btn';
+        btn.type = 'button';
+        btn.setAttribute('data-ag-ko-skip', '1');
+        btn.setAttribute('aria-label', '보조 분할창 닫기');
+        btn.textContent = '✕ 분할창 닫기';
+        btn.style.cssText = 'position:fixed;top:10px;right:12px;z-index:2147483000;padding:5px 11px;border-radius:999px;border:1px solid rgba(148,163,184,0.45);background:rgba(15,23,42,0.92);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.45);';
+        btn.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          userDismissedSplit = true;
+          const curLayout = findAuxSplitLayout() || layout;
+          hideAuxLayout(curLayout, true);
+          removeCloseSplitBtn();
+        });
+        document.body.appendChild(btn);
+      }
+    };
+
+    const syncAuxSplitGuard = () => {
+      const layout = findAuxSplitLayout();
+      if (!layout) {
+        removeCloseSplitBtn();
+        return;
+      }
+      const visiblePanes = layout.auxPanes.filter(p => {
+        const el = p && p.el ? p.el : p;
+        if (el.style && el.style.display === 'none') return false;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        return !r || r.width > 40;
+      });
+      if (visiblePanes.length === 0) {
+        removeCloseSplitBtn();
+        return;
+      }
+      const hasSep = layout.separators.length > 0;
+      const allEmpty = visiblePanes.every(p => isEmptyAuxSplit(p.el || p, Boolean(p.explicit || hasSep)));
+      if (userDismissedSplit || allEmpty) {
+        hideAuxLayout(layout, allEmpty);
+        removeCloseSplitBtn();
+      } else {
+        ensureCloseSplitBtn(layout);
+      }
+    };
+
+    document.addEventListener('click', ev => {
+      try {
+        const t = ev && ev.target;
+        if (!t || !t.closest) return;
+        if (t.closest('#ag-tp-close-split-btn, [data-testid="agent-input-box"]')) return;
+        if (!t.closest('[data-testid="conversation-view"]')) return;
+        // 복사/피드백/접기 등 일반 제어 버튼은 무시하고, 실제 링크·아티팩트 열기 클릭 시에만 수동 닫힘 잠금을 해제한다.
+        const isArtifactOrLink = Boolean(
+          t.closest('a[href], [data-href], [data-testid*="artifact" i], [data-testid*="file" i], [data-testid*="preview" i]')
+        );
+        if (isArtifactOrLink) {
+          if (userDismissedSplit) {
+            userDismissedSplit = false;
+            restoreHiddenAux();
+          }
+        }
+      } catch {}
+    }, true);
+
+    let splitTimer = null;
+    const scheduleSplitGuard = () => {
+      if (splitTimer) return;
+      splitTimer = setTimeout(() => {
+        splitTimer = null;
+        syncAuxSplitGuard();
+      }, 120);
+    };
+    try {
+      const obs = new MutationObserver(scheduleSplitGuard);
+      obs.observe(document.documentElement || document.body, { childList: true, subtree: true });
+    } catch {}
+
     patchPlaceholder();
-    setInterval(patchPlaceholder, 1500);
+    syncAuxSplitGuard();
+    setInterval(() => {
+      patchPlaceholder();
+      syncAuxSplitGuard();
+    }, 1500);
   } catch {}
 })();`;
 

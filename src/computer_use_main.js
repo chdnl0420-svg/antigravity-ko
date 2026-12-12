@@ -1,22 +1,26 @@
 'use strict';
 
 const { app, ipcMain } = require('electron');
-const { spawn, execFileSync } = require('node:child_process');
-const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {
+  atomicWriteJson,
+  ensureLauncherExe,
+  ensureDefaultSettings,
+  syncRuntimeFiles: syncRuntimeFilesCore,
+  resolveMcpRuntime,
+  registerMcpInFile,
+  setupComputerUse,
+} = require('./computer_use_setup');
 
 const RUNTIME_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'computer-use');
 const STATE_FILE = path.join(RUNTIME_DIR, 'worker.json');
 const SETTINGS_FILE = path.join(RUNTIME_DIR, 'settings.json');
 const WORKER_DST = path.join(RUNTIME_DIR, 'computer_use_worker.ps1');
 const MCP_DST = path.join(RUNTIME_DIR, 'computer_use_mcp.js');
-const LAUNCHER_CS_DST = path.join(RUNTIME_DIR, 'computer_use_launcher.cs');
-const LAUNCHER_ICO_DST = path.join(RUNTIME_DIR, 'antigravity.ico');
-const LAUNCHER_EXE_DST = path.join(RUNTIME_DIR, 'AntigravityComputerUse.exe');
-const LAUNCHER_HASH_FILE = path.join(RUNTIME_DIR, 'launcher.sha256');
 
 let workerChild = null;
 let startInFlight = false;
@@ -37,109 +41,24 @@ function saveSettings(next) {
   return obj;
 }
 
-function atomicWriteJson(filePath, obj) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, filePath);
-}
-
 function syncRuntimeFiles() {
-  fs.mkdirSync(RUNTIME_DIR, { recursive: true });
-  const pairs = [
-    [path.join(__dirname, 'computer_use_worker.ps1'), WORKER_DST],
-    [path.join(__dirname, 'computer_use_mcp.js'), MCP_DST],
-    [path.join(__dirname, 'computer_use_launcher.cs'), LAUNCHER_CS_DST],
-    [path.join(__dirname, 'antigravity.ico'), LAUNCHER_ICO_DST],
-  ];
-  for (const [src, dst] of pairs) {
-    if (fs.existsSync(src)) {
-      fs.copyFileSync(src, dst);
-    }
-  }
-  if (!fs.existsSync(LAUNCHER_ICO_DST)) {
-    const altIco = path.join(__dirname, '..', 'assets', 'antigravity.ico');
-    if (fs.existsSync(altIco)) fs.copyFileSync(altIco, LAUNCHER_ICO_DST);
-  }
-}
-
-function findCscExe() {
-  const winDir = process.env.WINDIR || 'C:\\Windows';
-  const candidates = [
-    path.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
-    path.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return null;
-}
-
-function ensureLauncherExe(dir = RUNTIME_DIR) {
-  if (process.platform !== 'win32') return null;
-  const csPath = path.join(dir, 'computer_use_launcher.cs');
-  const icoPath = path.join(dir, 'antigravity.ico');
-  const exePath = path.join(dir, 'AntigravityComputerUse.exe');
-  const hashFile = path.join(dir, 'launcher.sha256');
-  if (!fs.existsSync(csPath)) return null;
-
-  try {
-    const h = crypto.createHash('sha256');
-    h.update(fs.readFileSync(csPath));
-    if (fs.existsSync(icoPath)) h.update(fs.readFileSync(icoPath));
-    const desiredHash = h.digest('hex');
-
-    if (fs.existsSync(exePath) && fs.existsSync(hashFile)) {
-      const prevHash = fs.readFileSync(hashFile, 'utf8').trim();
-      if (prevHash === desiredHash) return exePath;
-    }
-
-    const csc = findCscExe();
-    if (!csc) return fs.existsSync(exePath) ? exePath : null;
-
-    const tmpExe = `${exePath}.${process.pid}.tmp.exe`;
-    const args = ['/target:winexe', '/nologo', '/optimize+', '/utf8output', '/codepage:65001'];
-    if (fs.existsSync(icoPath)) args.push(`/win32icon:${icoPath}`);
-    args.push(`/out:${tmpExe}`, csPath);
-    execFileSync(csc, args, { windowsHide: true, stdio: 'ignore', timeout: 15000 });
-    fs.renameSync(tmpExe, exePath);
-    fs.writeFileSync(hashFile, desiredHash + '\n', 'utf8');
-    return exePath;
-  } catch {
-    return fs.existsSync(exePath) ? exePath : null;
-  }
-}
-
-function registerMcpInFile(cfgPath) {
-  let parsed = {};
-  if (fs.existsSync(cfgPath)) {
-    try {
-      parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) || {};
-    } catch {
-      return;
-    }
-  }
-  if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
-    parsed.mcpServers = {};
-  }
-  const desired = {
-    command: 'node',
-    args: [MCP_DST],
-  };
-  const prev = parsed.mcpServers['antigravity-computer-use'];
-  if (prev && prev.command === desired.command && Array.isArray(prev.args) && prev.args[0] === desired.args[0]) {
-    return;
-  }
-  parsed.mcpServers['antigravity-computer-use'] = desired;
-  atomicWriteJson(cfgPath, parsed);
+  syncRuntimeFilesCore({
+    runtimeDir: RUNTIME_DIR,
+    srcDir: __dirname,
+    assetsDir: path.join(__dirname, '..', 'assets'),
+  });
 }
 
 function ensureMcpConfigRegistered() {
+  const desired = resolveMcpRuntime({
+    mcpScriptPath: MCP_DST,
+    antigravityExe: process.execPath,
+  });
   const configPrimary = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
   const configAlt = path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json');
-  try { registerMcpInFile(configPrimary); } catch {}
+  try { registerMcpInFile(configPrimary, desired); } catch {}
   if (fs.existsSync(configAlt)) {
-    try { registerMcpInFile(configAlt); } catch {}
+    try { registerMcpInFile(configAlt, desired); } catch {}
   }
 }
 
@@ -327,10 +246,20 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 
 function init() {
   if (process.platform !== 'win32') return;
-  try { syncRuntimeFiles(); } catch (e) { console.warn('[ag-ko] computer_use sync failed:', e && e.message); }
-  try { ensureLauncherExe(RUNTIME_DIR); } catch {}
-  try { ensureMcpConfigRegistered(); } catch (e) { console.warn('[ag-ko] computer_use mcp register failed:', e && e.message); }
-  if (loadSettings().enabled) {
+  try {
+    setupComputerUse({
+      homeDir: os.homedir(),
+      srcDir: __dirname,
+      assetsDir: path.join(__dirname, '..', 'assets'),
+      rulesDir: path.join(__dirname, '..', 'rules'),
+      fallbackRuleFile: path.join(__dirname, 'computer-use.md'),
+      antigravityExe: process.execPath,
+    });
+  } catch (e) {
+    console.warn('[ag-ko] computer_use auto setup failed:', e && e.message);
+  }
+  const cfg = ensureDefaultSettings(SETTINGS_FILE);
+  if (cfg.enabled) {
     void startBackgroundWorker();
   }
   app.on('before-quit', stopBackgroundWorker);

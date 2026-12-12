@@ -755,7 +755,26 @@
 
     if (window === window.top) {
       window.addEventListener('message', async ev => {
-        if (!ev || !ev.data || !ev.source) return;
+        if (!ev || !ev.data) return;
+        if (ev.data.type === 'AG_PROXY_SPY_SYNC' && ev.source === window) {
+          const prevUuid = rctProxySpy.uuid;
+          if (ev.data.url) rctProxySpy.url = String(ev.data.url);
+          if (ev.data.headers && typeof ev.data.headers === 'object' && Object.keys(ev.data.headers).length) {
+            rctProxySpy.headers = { ...ev.data.headers };
+          }
+          if (ev.data.mode) rctProxySpy.mode = String(ev.data.mode);
+          if (ev.data.uuid) rctProxySpy.uuid = String(ev.data.uuid);
+          if (rctProxySpy.url && rctProxySpy.uuid && prevUuid !== rctProxySpy.uuid) {
+            try {
+              const frames = document.querySelectorAll('iframe');
+              for (let i = 0; i < frames.length; i++) {
+                try { frames[i].contentWindow.postMessage({ type: 'AG_PROXY_READY' }, '*'); } catch {}
+              }
+            } catch {}
+          }
+          return;
+        }
+        if (!ev.source) return;
         if (ev.data.type === 'AG_PROJECTS_REQUEST') {
           try {
             const workspaces = await rctFetchRemoteWorkspaces();
@@ -3687,6 +3706,16 @@
     document.addEventListener('focusin', ev => {
       if (ev && ev.target && ev.target.tagName === 'INPUT') guardRenameInput(ev.target);
     }, true);
+
+    if (window !== window.top) {
+      window.addEventListener('message', ev => {
+        if (ev && ev.data && ev.data.type === 'AG_PROXY_READY') {
+          if (activeProjectId && RCT_UUID_EXACT_RE.test(activeProjectId)) {
+            syncRemoteThreadsForActive(true);
+          }
+        }
+      });
+    }
 
     installPassiveThreadSniffer();
     const start = () => {

@@ -355,6 +355,104 @@ function ensureRemoteView(ownerWin) {
     } catch {}
   })();`;
 
+  const PROXY_SPY_MAIN_WORLD_JS = `(() => {
+    try {
+      if (window.__agKoProxySpyMainInstalled) return;
+      window.__agKoProxySpyMainInstalled = true;
+      const PROXY_RE = /\\/ProxyCommand\\b|\\/ForwardProxyCommand\\b/;
+      const readVarint = (u8, pos) => {
+        let val = 0, shift = 0;
+        while (pos < u8.length) {
+          const b = u8[pos++];
+          val |= (b & 0x7f) << shift;
+          if ((b & 0x80) === 0) break;
+          shift += 7;
+        }
+        return [val >>> 0, pos];
+      };
+      const extractField1 = u8 => {
+        try {
+          let offset = 0;
+          if (u8.length > 5 && u8[0] === 0) {
+            const fl = (u8[1] << 24) | (u8[2] << 16) | (u8[3] << 8) | u8[4];
+            if (fl > 0 && fl <= u8.length - 5) offset = 5;
+          }
+          let pos = offset;
+          while (pos < u8.length) {
+            const [tag, p1] = readVarint(u8, pos); pos = p1;
+            const fnum = tag >>> 3, wtype = tag & 7;
+            if (wtype === 2) {
+              const [len, p2] = readVarint(u8, pos); pos = p2;
+              if (fnum === 1) return new TextDecoder().decode(u8.subarray(pos, pos + len));
+              pos += len;
+            } else if (wtype === 0) {
+              const [, p2] = readVarint(u8, pos); pos = p2;
+            } else break;
+          }
+        } catch {}
+        return null;
+      };
+      const inspect = (urlStr, headersObj, body) => {
+        if (!urlStr || !PROXY_RE.test(urlStr)) return;
+        try {
+          let mode = null, uuid = null;
+          if (typeof body === 'string' && body.trim().startsWith('[')) {
+            const arr = JSON.parse(body.trim());
+            if (Array.isArray(arr) && typeof arr[0] === 'string' && arr[0].length >= 8) {
+              mode = 'json';
+              uuid = arr[0];
+            }
+          } else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+            const u8 = body instanceof Uint8Array ? body : new Uint8Array(body);
+            const u = extractField1(u8);
+            if (u && u.length >= 8) {
+              const ct = Object.entries(headersObj || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '';
+              mode = /grpc-web/i.test(ct) ? 'grpc-web' : 'proto';
+              uuid = u;
+            }
+          }
+          if (uuid) {
+            window.postMessage({ type: 'AG_PROXY_SPY_SYNC', url: urlStr, headers: headersObj || {}, mode, uuid }, '*');
+          }
+        } catch {}
+      };
+      const origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+      if (origFetch) {
+        window.fetch = function (input, init) {
+          try {
+            const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+            if (urlStr && PROXY_RE.test(urlStr)) {
+              const hdrs = {};
+              const raw = (init && init.headers) || (input && input.headers);
+              if (raw && typeof raw.forEach === 'function') raw.forEach((v, k) => { hdrs[k] = v; });
+              else if (Array.isArray(raw)) raw.forEach(([k, v]) => { hdrs[k] = v; });
+              else if (raw && typeof raw === 'object') Object.assign(hdrs, raw);
+              inspect(urlStr, hdrs, init && init.body);
+            }
+          } catch {}
+          return origFetch.apply(window, arguments);
+        };
+      }
+      if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+        const origOpen = window.XMLHttpRequest.prototype.open;
+        const origSetHdr = window.XMLHttpRequest.prototype.setRequestHeader;
+        const origSend = window.XMLHttpRequest.prototype.send;
+        window.XMLHttpRequest.prototype.open = function (_m, u) {
+          try { this.__agSpyUrl = String(u || ''); this.__agSpyHdrs = {}; } catch {}
+          return origOpen.apply(this, arguments);
+        };
+        window.XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+          try { if (this.__agSpyHdrs) this.__agSpyHdrs[k] = v; } catch {}
+          return origSetHdr.apply(this, arguments);
+        };
+        window.XMLHttpRequest.prototype.send = function (body) {
+          try { if (this.__agSpyUrl) inspect(this.__agSpyUrl, this.__agSpyHdrs, body); } catch {}
+          return origSend.apply(this, arguments);
+        };
+      }
+    } catch {}
+  })();`;
+
   const applyKeepAliveToMain = () => {
     try {
       if (!view.webContents.isDestroyed()) {
@@ -363,6 +461,7 @@ function ensureRemoteView(ownerWin) {
         view.webContents.executeJavaScript(KEEPALIVE_MAIN_WORLD_JS, true).catch(() => {});
         view.webContents.executeJavaScript(NO_STRIKE_MAIN_WORLD_JS, true).catch(() => {});
         view.webContents.executeJavaScript(MEDIA_PROBE_MAIN_WORLD_JS, true).catch(() => {});
+        view.webContents.executeJavaScript(PROXY_SPY_MAIN_WORLD_JS, true).catch(() => {});
       }
     } catch {}
   };

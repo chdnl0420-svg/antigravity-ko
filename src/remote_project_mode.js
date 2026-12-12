@@ -2543,6 +2543,24 @@
         const p1 = document.createElementNS(NS, 'path');
         p1.setAttribute('d', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1');
         svg.append(r1, p1);
+      } else if (kind === 'image') {
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        const r1 = document.createElementNS(NS, 'rect');
+        r1.setAttribute('x', '3'); r1.setAttribute('y', '3'); r1.setAttribute('width', '18'); r1.setAttribute('height', '18'); r1.setAttribute('rx', '2');
+        const c1 = document.createElementNS(NS, 'circle');
+        c1.setAttribute('cx', '8.5'); c1.setAttribute('cy', '8.5'); c1.setAttribute('r', '1.5');
+        const pl = document.createElementNS(NS, 'polyline');
+        pl.setAttribute('points', '21 15 16 10 5 21');
+        svg.append(r1, c1, pl);
+      } else if (kind === 'file') {
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        const p1 = document.createElementNS(NS, 'path');
+        p1.setAttribute('d', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z');
+        const pl = document.createElementNS(NS, 'polyline');
+        pl.setAttribute('points', '14 2 14 8 20 8');
+        svg.append(p1, pl);
       }
       return svg;
     }
@@ -2594,11 +2612,21 @@
       for (let i = 0; i < list.length; i++) {
         const att = list[i];
         const chip = document.createElement('div');
-        chip.style.cssText = 'position:relative;width:48px;height:48px;border-radius:10px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;flex:0 0 auto;';
-        const img = document.createElement('img');
-        img.src = att.objectUrl;
-        img.alt = att.name || 'image';
-        img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:9px;display:block;';
+        if (att.objectUrl) {
+          chip.style.cssText = 'position:relative;width:48px;height:48px;border-radius:10px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;flex:0 0 auto;';
+          const img = document.createElement('img');
+          img.src = att.objectUrl;
+          img.alt = att.name || 'image';
+          img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:9px;display:block;';
+          chip.appendChild(img);
+        } else {
+          chip.style.cssText = 'position:relative;max-width:150px;height:32px;padding:0 10px;border-radius:9px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;color:#cbd5e1;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;';
+          chip.appendChild(makeComposerSvg('file'));
+          const fn = document.createElement('span');
+          fn.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          fn.textContent = att.name || 'file';
+          chip.appendChild(fn);
+        }
         const rm = document.createElement('button');
         rm.type = 'button';
         rm.textContent = '×';
@@ -2608,7 +2636,7 @@
           const arr = getThreadAttachments(composerBoundTid);
           const idx = arr.findIndex(x => x.id === att.id);
           if (idx >= 0) {
-            try { URL.revokeObjectURL(arr[idx].objectUrl); } catch {}
+            if (arr[idx].objectUrl) { try { URL.revokeObjectURL(arr[idx].objectUrl); } catch {} }
             arr.splice(idx, 1);
             if (!arr.length) rctThreadAttachments.delete(composerBoundTid);
             else rctThreadAttachments.set(composerBoundTid, arr);
@@ -2616,7 +2644,7 @@
           renderComposerAttachments();
           syncComposerSendBtn();
         });
-        chip.append(img, rm);
+        chip.appendChild(rm);
         composerAttachRow.appendChild(chip);
       }
     }
@@ -2756,10 +2784,99 @@
       composerAttachBtn = document.createElement('button');
       composerAttachBtn.type = 'button';
       composerAttachBtn.setAttribute('aria-label', '이미지 첨부');
-      composerAttachBtn.title = '이미지 첨부';
+      composerAttachBtn.title = '컨텍스트 추가';
       composerAttachBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:none;background:transparent;color:#94a3b8;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;transition:background 140ms ease,color 140ms ease;';
       composerAttachBtn.appendChild(makeComposerSvg('plus'));
-      composerAttachBtn.addEventListener('click', () => { composerFileInput.click(); });
+      const composerAnyFileInput = document.createElement('input');
+      composerAnyFileInput.type = 'file';
+      composerAnyFileInput.multiple = true;
+      composerAnyFileInput.style.display = 'none';
+      composerAnyFileInput.addEventListener('change', () => {
+        const tid = composerBoundTid;
+        const files = Array.from(composerAnyFileInput.files || []);
+        composerAnyFileInput.value = '';
+        if (!tid || !files.length) return;
+        for (const f of files) {
+          if (!f) continue;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const dataUrl = String(reader.result || '');
+            const commaIdx = dataUrl.indexOf(',');
+            const inlineData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1).trim() : '';
+            if (!inlineData) return;
+            const isImg = Boolean(f.type && f.type.startsWith('image/'));
+            const objectUrl = isImg ? URL.createObjectURL(f) : '';
+            const arr = getThreadAttachments(tid).slice();
+            arr.push({
+              id: 'att_' + Math.random().toString(36).slice(2),
+              name: f.name || 'file',
+              mimeType: f.type || 'application/octet-stream',
+              inlineData,
+              objectUrl,
+            });
+            rctThreadAttachments.set(tid, arr);
+            if (composerBoundTid === tid) {
+              if (composerErrEl) composerErrEl.style.display = 'none';
+              renderComposerAttachments();
+              syncComposerSendBtn();
+            }
+          };
+          reader.readAsDataURL(f);
+        }
+      });
+      function openThreadContextMenu(anchorBtn) {
+        const existing = document.querySelector('.ag-thread-ctx-menu');
+        if (existing) { existing.remove(); return; }
+        const menu = document.createElement('div');
+        menu.className = 'ag-thread-ctx-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('data-ag-ko-skip', '1');
+        const r = anchorBtn.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { left: 16, top: window.innerHeight - 120 };
+        const leftPx = Math.max(10, Math.min(window.innerWidth - 210, Math.round(r.left)));
+        const bottomPx = Math.max(12, Math.round(window.innerHeight - r.top + 8));
+        menu.style.cssText = `position:fixed;left:${leftPx}px;bottom:${bottomPx}px;z-index:2147483085;min-width:190px;padding:8px;border-radius:14px;background:#161922;border:1px solid rgba(148,163,184,0.28);box-shadow:0 12px 32px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:2px;color:#e2e8f0;`;
+        const hdr = document.createElement('div');
+        hdr.style.cssText = 'padding:4px 10px 6px;font-size:11.5px;font-weight:600;color:#94a3b8;';
+        hdr.textContent = '컨텍스트 추가';
+        const closeMenu = () => {
+          document.removeEventListener('pointerdown', onOutside, true);
+          window.removeEventListener('keydown', onKey, true);
+          menu.remove();
+        };
+        const onOutside = e => {
+          if (!menu.contains(e.target) && !anchorBtn.contains(e.target)) closeMenu();
+        };
+        const onKey = e => {
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); }
+        };
+        const mkItem = (iconKind, labelText, onClick) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('role', 'menuitem');
+          b.style.cssText = 'display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:none;border-radius:9px;background:transparent;color:#e2e8f0;font-size:14px;font-weight:400;text-align:left;cursor:pointer;';
+          const ic = makeComposerSvg(iconKind);
+          ic.style.color = '#9ca3af';
+          const sp = document.createElement('span');
+          sp.textContent = labelText;
+          b.append(ic, sp);
+          b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); closeMenu(); onClick(); });
+          return b;
+        };
+        const photoItem = mkItem('image', '사진', () => { composerFileInput.click(); });
+        const fileItem = mkItem('file', '파일', () => { composerAnyFileInput.click(); });
+        menu.append(hdr, photoItem, fileItem);
+        document.body.appendChild(menu);
+        setTimeout(() => {
+          document.addEventListener('pointerdown', onOutside, true);
+          window.addEventListener('keydown', onKey, true);
+        }, 0);
+      }
+      composerAttachBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openThreadContextMenu(composerAttachBtn);
+      });
+      compCard.appendChild(composerAnyFileInput);
       const selfBadge = document.createElement('span');
       selfBadge.style.cssText = 'flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;color:#9ca3af;font-size:12.5px;font-weight:500;user-select:none;';
       selfBadge.appendChild(makeComposerSvg('user'));
@@ -3113,8 +3230,10 @@
               } else if (entry.type === 'instruction') {
                 const it = entry.item;
                 const rawText = String(it.text || '');
+                const uWrap = document.createElement('div');
+                uWrap.style.cssText = 'align-self:flex-end;max-width:88%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;';
                 const bubble = document.createElement('div');
-                bubble.style.cssText = 'align-self:flex-end;max-width:88%;padding:10px 14px;border-radius:16px;background:#1e212b;border:1px solid rgba(255,255,255,0.06);color:#f1f5f9;display:flex;flex-direction:column;gap:6px;';
+                bubble.style.cssText = 'width:100%;padding:10px 14px;border-radius:16px;background:#1e212b;border:1px solid rgba(255,255,255,0.06);color:#f1f5f9;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;';
                 if (rawText.length > 260) {
                   let expanded = false;
                   const bodyBox = document.createElement('div');
@@ -3137,7 +3256,34 @@
                   bubble.appendChild(bodyBox);
                 }
                 hydrateRemoteImages(bubble, rawText);
-                scroller.appendChild(bubble);
+                const uFoot = document.createElement('div');
+                uFoot.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 4px;color:#64748b;font-size:11.5px;';
+                const uTm = document.createElement('span');
+                uTm.style.cssText = 'color:#64748b;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+                uTm.textContent = rctFormatDetailTime(it.time);
+                const uCopy = document.createElement('button');
+                uCopy.type = 'button';
+                uCopy.setAttribute('aria-label', '메시지 복사');
+                uCopy.title = '복사';
+                uCopy.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:2px 4px;border:none;border-radius:6px;background:transparent;color:#94a3b8;font-size:11.5px;cursor:pointer;';
+                uCopy.appendChild(makeComposerSvg('copy'));
+                uCopy.addEventListener('click', ev => {
+                  ev.preventDefault(); ev.stopPropagation();
+                  copyTextToClipboard(rawText).then(ok => {
+                    if (!ok) return;
+                    while (uCopy.firstChild) uCopy.removeChild(uCopy.firstChild);
+                    uCopy.textContent = '복사됨 ✓';
+                    uCopy.style.color = '#86efac';
+                    setTimeout(() => {
+                      uCopy.textContent = '';
+                      uCopy.style.color = '#94a3b8';
+                      uCopy.appendChild(makeComposerSvg('copy'));
+                    }, 1500);
+                  });
+                });
+                uFoot.append(uTm, uCopy);
+                uWrap.append(bubble, uFoot);
+                scroller.appendChild(uWrap);
               } else {
                 const it = entry.item;
                 const rawText = String(it.text || '');

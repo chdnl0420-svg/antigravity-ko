@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -432,6 +432,68 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
     projects,
     childIds: collectAllKnownChildIds(store),
   };
+});
+
+const LOCAL_IMG_EXT_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const MAX_LOCAL_IMG_BYTES = 20 * 1024 * 1024;
+
+function normalizeLocalImagePath(rawPath) {
+  let p = String(rawPath || '').trim();
+  if (!p || /^https?:\/\//i.test(p)) return '';
+  if (/^file:\/\//i.test(p)) p = p.replace(/^file:\/\//i, '');
+  p = p.replace(/[?#].*$/, '');
+  for (let i = 0; i < 3; i++) {
+    if (!/%[0-9A-Fa-f]{2}/.test(p)) break;
+    try {
+      const dec = decodeURIComponent(p);
+      if (dec === p) break;
+      p = dec;
+    } catch { break; }
+  }
+  if (/^\/+[A-Za-z]:/.test(p)) p = p.replace(/^\/+/, '');
+  return p;
+}
+
+async function readLocalImageFile(rawPath) {
+  const filePath = normalizeLocalImagePath(rawPath);
+  const extM = LOCAL_IMG_EXT_RE.exec(filePath);
+  if (!filePath || !extM) return { ok: false, error: '지원하지 않는 이미지 경로' };
+  try {
+    const st = await fs.promises.stat(filePath);
+    if (!st.isFile()) return { ok: false, error: '이미지 파일이 아닙니다' };
+    if (st.size <= 0 || st.size > MAX_LOCAL_IMG_BYTES) return { ok: false, error: '이미지 크기가 허용 범위를 초과했습니다 (최대 20MB)' };
+    const buf = await fs.promises.readFile(filePath);
+    const ext = extM[1].toLowerCase();
+    const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : (ext === 'gif' ? 'image/gif' : (ext === 'bmp' ? 'image/bmp' : 'image/png')));
+    const fileName = path.basename(filePath) || `image.${ext}`;
+    return {
+      ok: true,
+      dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
+      mimeType,
+      fileName,
+      path: filePath,
+    };
+  } catch (err) {
+    return { ok: false, error: String(err?.code || err?.message || '파일을 읽을 수 없습니다') };
+  }
+}
+
+ipcMain.handle('ag-ko-read-local-image', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false, error: 'INVALID_SENDER' };
+  return readLocalImageFile(payload?.path || '');
+});
+
+ipcMain.handle('ag-ko-reveal-local-image', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false };
+  const filePath = normalizeLocalImagePath(payload?.path || '');
+  if (!filePath || !LOCAL_IMG_EXT_RE.test(filePath)) return { ok: false };
+  try {
+    if (fs.existsSync(filePath)) {
+      shell.showItemInFolder(filePath);
+      return { ok: true };
+    }
+  } catch {}
+  return { ok: false };
 });
 
 ipcMain.handle('ag-ko-proj-pick-folder', async (event) => {

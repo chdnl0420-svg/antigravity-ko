@@ -446,8 +446,7 @@ namespace AntigravityKoInstaller
         private readonly ProgressBar _progress;
         private readonly Label[] _stepLabels;
         private readonly Button _browseBtn;
-        private readonly Button _restoreBtn;
-        private readonly Button _closeBtn;
+        private System.Windows.Forms.Timer _autoCloseTimer;
         private bool _busy;
         private string _selectedAppDir;
 
@@ -475,7 +474,7 @@ namespace AntigravityKoInstaller
             _waitPid = waitPid;
             if (InstallerCore.IsValidAntigravityDir(initialAppDir)) _selectedAppDir = initialAppDir;
             Text = "Antigravity 한글 패치 설치 마법사";
-            ClientSize = new Size(460, 355);
+            ClientSize = new Size(460, 308);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -548,27 +547,21 @@ namespace AntigravityKoInstaller
             _browseBtn.Visible = false;
             _browseBtn.Click += (s, e) => OnPickFolder();
 
-            _restoreBtn = MakeButton("원본 복구", new Point(226, 304), new Size(100, 32), Color.FromArgb(51, 65, 85));
-            _restoreBtn.Visible = !restoreMode;
-            _restoreBtn.Enabled = false;
-            _restoreBtn.Click += (s, e) =>
-            {
-                if (_busy) return;
-                var ans = MessageBox.Show(this,
-                    "Antigravity를 종료하고 한글 패치 이전 원본으로 복구할까요?",
-                    "원본 복구 확인", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (ans == DialogResult.Yes) StartWorkflow(true);
-            };
-
-            _closeBtn = MakeButton("닫기", new Point(336, 304), new Size(100, 32), Color.FromArgb(51, 65, 85));
-            _closeBtn.Enabled = false;
-            _closeBtn.Click += (s, e) => Close();
-
-            Controls.AddRange(new Control[] { _titleLbl, _subLbl, _progress, _statusLbl, _browseBtn, _restoreBtn, _closeBtn });
+            Controls.AddRange(new Control[] { _titleLbl, _subLbl, _progress, _statusLbl, _browseBtn });
 
             FormClosing += (s, e) =>
             {
-                if (_busy) e.Cancel = true;
+                if (_busy)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (_autoCloseTimer != null)
+                {
+                    _autoCloseTimer.Stop();
+                    _autoCloseTimer.Dispose();
+                    _autoCloseTimer = null;
+                }
             };
             Shown += (s, e) => StartWorkflow(_initialRestore);
         }
@@ -635,6 +628,7 @@ namespace AntigravityKoInstaller
                     {
                         _selectedAppDir = dlg.SelectedPath;
                         _browseBtn.Visible = false;
+                        ClientSize = new Size(460, 308);
                         StartWorkflow(_initialRestore);
                     }
                     else
@@ -651,20 +645,48 @@ namespace AntigravityKoInstaller
         {
             if (_busy) return;
             _busy = true;
+            if (_autoCloseTimer != null)
+            {
+                _autoCloseTimer.Stop();
+                _autoCloseTimer.Dispose();
+                _autoCloseTimer = null;
+            }
             string[] names = restore ? RestoreSteps : InstallSteps;
             _titleLbl.Text = restore ? "Antigravity 원본 복구" : "Antigravity 한글 패치 자동 설치";
-            _closeBtn.Enabled = false;
-            _restoreBtn.Enabled = false;
             _browseBtn.Visible = false;
+            ClientSize = new Size(460, 308);
             for (int i = 0; i < 5; i++) SetStep(i, "pending", names);
 
             Task.Run(() => RunWorkflowAsync(restore, names));
+        }
+
+        private void ScheduleAutoClose()
+        {
+            if (IsDisposed) return;
+            if (_autoCloseTimer != null)
+            {
+                _autoCloseTimer.Stop();
+                _autoCloseTimer.Dispose();
+            }
+            _autoCloseTimer = new System.Windows.Forms.Timer { Interval = 1200 };
+            _autoCloseTimer.Tick += (s, e) =>
+            {
+                if (_autoCloseTimer != null)
+                {
+                    _autoCloseTimer.Stop();
+                    _autoCloseTimer.Dispose();
+                    _autoCloseTimer = null;
+                }
+                if (!IsDisposed) Close();
+            };
+            _autoCloseTimer.Start();
         }
 
         private void RunWorkflowAsync(bool restore, string[] names)
         {
             string tempRoot = null;
             int currentStep = 0;
+            bool succeeded = false;
             try
             {
                 // 1단계: 설치 폴더 탐색
@@ -681,8 +703,8 @@ namespace AntigravityKoInstaller
                     SetProgress(10, "Antigravity 설치 폴더를 자동으로 찾지 못했습니다. 아래 [폴더 선택]을 눌러 주세요.");
                     SafeUi(() =>
                     {
+                        ClientSize = new Size(460, 350);
                         _browseBtn.Visible = true;
-                        _closeBtn.Enabled = true;
                         _busy = false;
                     });
                     return;
@@ -737,6 +759,7 @@ namespace AntigravityKoInstaller
                     ? "원본 복구가 완료되었습니다!"
                     : ("설치가 완료되었습니다!" + (sha.Length >= 7 ? " (버전 " + sha.Substring(0, 7) + ")" : ""));
                 SetProgress(100, doneMsg);
+                succeeded = true;
             }
             catch (Exception ex)
             {
@@ -752,9 +775,8 @@ namespace AntigravityKoInstaller
                 InstallerCore.SafeDeleteDir(tempRoot);
                 SafeUi(() =>
                 {
-                    _closeBtn.Enabled = true;
-                    _restoreBtn.Enabled = !string.IsNullOrEmpty(_selectedAppDir);
                     _busy = false;
+                    if (succeeded) ScheduleAutoClose();
                 });
             }
         }

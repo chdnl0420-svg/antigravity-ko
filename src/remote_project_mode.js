@@ -4414,23 +4414,137 @@
       });
     }
 
+    function matchThreadForChecklistItem(itemText, isInProgress, threads) {
+      if (!Array.isArray(threads) || !threads.length) return '';
+      const STOP = new Set(['작업', '단계', '진행', '완료', '예정', '확인', '수정', '처리', '구현', '테스트', '검증', '항목', 'step', 'task', 'done', 'pending']);
+      const rawTokens = String(itemText || '').toLowerCase().match(/[가-힣a-z0-9_]{2,}/g) || [];
+      const tokens = [];
+      const seenTok = new Set();
+      for (const tk of rawTokens) {
+        if (STOP.has(tk) || seenTok.has(tk)) continue;
+        seenTok.add(tk);
+        tokens.push(tk);
+      }
+      const isRun = t => Boolean(t && (t.running === true || t.runState === 'RUN_STATE_RUNNING' || t.status === 'CASCADE_RUN_STATUS_RUNNING'));
+
+      let bestId = '';
+      let bestScore = 0;
+      let bestRunning = false;
+      for (const t of threads) {
+        if (!t || !t.id) continue;
+        const titleCorpus = `${t.title || ''} ${t.role || ''}`.toLowerCase();
+        const actCorpus = String(t.activeAction || t.focus || '').toLowerCase();
+        const stepCorpus = Array.isArray(t.steps)
+          ? t.steps.map(s => String(s?.label || s?.step || s?.title || s?.text || '')).join(' ').toLowerCase()
+          : '';
+        let score = 0;
+        for (const tk of tokens) {
+          const lenBonus = tk.length >= 4 ? 0.5 : 0;
+          if (titleCorpus.includes(tk)) score += 3 + lenBonus;
+          else if (actCorpus.includes(tk)) score += 2 + lenBonus;
+          else if (stepCorpus.includes(tk)) score += 2 + lenBonus;
+        }
+        const run = isRun(t);
+        if (score > bestScore || (score > 0 && score === bestScore && run && !bestRunning)) {
+          bestScore = score;
+          bestId = t.id;
+          bestRunning = run;
+        }
+      }
+      if (bestId && bestScore > 0) return bestId;
+      const runningThread = threads.find(isRun);
+      if (runningThread && runningThread.id && (isInProgress || runningThread)) return runningThread.id;
+      return threads[0]?.id || '';
+    }
+
+    function extractChecklistItemFromTarget(target) {
+      if (!target || !target.closest) return null;
+      if (target.closest('a, button, input, textarea, select, [role="button"], [role="link"]')) return null;
+      if (!target.closest('[data-testid="conversation-view"], [data-markdown-root]')) return null;
+      let el = target.nodeType === 1 ? target : target.parentElement;
+      for (let depth = 0; el && depth < 5; depth++, el = el.parentElement) {
+        if (el.matches && el.matches('[data-testid="conversation-view"], [data-markdown-root], body')) break;
+        const svgs = el.querySelectorAll ? el.querySelectorAll('svg') : [];
+        if (svgs.length < 1 || svgs.length > 2) continue;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt.length < 2 || txt.length > 180) continue;
+        const parent = el.parentElement;
+        if (!parent || !parent.children) continue;
+        let siblingStepRows = 0;
+        for (let i = 0; i < parent.children.length; i++) {
+          const sib = parent.children[i];
+          const sibSvgs = sib.querySelectorAll ? sib.querySelectorAll('svg') : [];
+          const sibTxt = String(sib.textContent || '').replace(/\s+/g, ' ').trim();
+          if (sibSvgs.length >= 1 && sibSvgs.length <= 2 && sibTxt.length >= 2 && sibTxt.length <= 180) siblingStepRows++;
+        }
+        const parentBox = parent.parentElement || parent;
+        const boxTxt = String(parentBox.textContent || '').slice(0, 120);
+        const looksLikeChecklist = siblingStepRows >= 2 || /작업\s*목록|Steps|진행\s*중|예정/i.test(boxTxt) || el.tagName === 'LI';
+        if (!looksLikeChecklist) continue;
+        const svg0 = svgs[0];
+        const circles = svg0 && svg0.querySelectorAll ? svg0.querySelectorAll('circle').length : 0;
+        const isInProgress = Boolean(
+          /진행\s*중|in\s*progress/i.test(txt)
+          || el.querySelector('.animate-spin, [class*="spin"]')
+          || circles >= 3
+        );
+        return { el, text: txt, isInProgress };
+      }
+      return null;
+    }
+
+    document.addEventListener('pointerover', ev => {
+      if (!activeProjectId || !ev || !ev.target) return;
+      if (ev.target.closest && ev.target.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal, [data-testid="agent-input-box"]')) return;
+      const hit = extractChecklistItemFromTarget(ev.target);
+      if (hit && hit.el && hit.el.style.cursor !== 'pointer') {
+        hit.el.style.cursor = 'pointer';
+      }
+    }, true);
+
     document.addEventListener('click', ev => {
       if (!activeProjectId || !ev || !ev.target || !ev.target.closest) return;
       if (ev.target.closest('#ag-rct-group, #ag-rct-pane, #ag-rct-create-modal, [data-testid="agent-input-box"]')) return;
       if (!ev.target.closest('[data-testid="conversation-view"], [data-markdown-root]')) return;
       const link = ev.target.closest('a, button[data-cascade-id], [role="link"]');
-      if (!link) return;
-      const tid = resolveThreadIdFromChatLink(link, activeProjectId, getThreadsForProject(activeProjectId));
-      if (!tid) return;
+      if (link) {
+        const tid = resolveThreadIdFromChatLink(link, activeProjectId, getThreadsForProject(activeProjectId));
+        if (!tid) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        recordThread(activeProjectId, tid, String(link.textContent || '').replace(/^[\s∷•●·]+/, '').replace(/[\s>›»→]+$/, '').trim() || '스레드', 'RUN_STATE_IDLE');
+        selectedThreadId = tid;
+        activePaneTab = 'threads';
+        paneCollapsed = false;
+        dropdownOpen = false;
+        if (bodyEl) bodyEl.dataset.agDetailSig = '';
+        rctEnsureThreadDetailLoaded(tid, true);
+        renderPane();
+        return;
+      }
+      const chk = extractChecklistItemFromTarget(ev.target);
+      if (!chk) return;
+      const enriched = getThreadsForProject(activeProjectId).map(t => {
+        const det = rctThreadDetailCache.get(t.id)?.data;
+        return {
+          ...t,
+          title: det?.title || t.title,
+          runState: det?.runState || t.runState,
+          steps: Array.isArray(det?.taskSteps) ? det.taskSteps : [],
+          activeAction: det?.activeAction || '',
+        };
+      });
+      const matchedTid = matchThreadForChecklistItem(chk.text, chk.isInProgress, enriched);
+      if (!matchedTid) return;
       ev.preventDefault();
       ev.stopPropagation();
-      recordThread(activeProjectId, tid, String(link.textContent || '').replace(/^[\s∷•●·]+/, '').replace(/[\s>›»→]+$/, '').trim() || '스레드', 'RUN_STATE_IDLE');
-      selectedThreadId = tid;
+      selectedThreadId = matchedTid;
       activePaneTab = 'threads';
       paneCollapsed = false;
       dropdownOpen = false;
+      try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {}
       if (bodyEl) bodyEl.dataset.agDetailSig = '';
-      rctEnsureThreadDetailLoaded(tid, true);
+      rctEnsureThreadDetailLoaded(matchedTid, true);
       renderPane();
     }, true);
 

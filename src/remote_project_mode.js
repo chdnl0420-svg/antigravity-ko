@@ -937,13 +937,21 @@
       closeBtn.type = 'button';
       closeBtn.textContent = '닫기';
       closeBtn.style.cssText = 'padding:4px 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#f8fafc;cursor:pointer;';
-      closeBtn.addEventListener('click', () => bg.remove());
+      const close = () => {
+        window.removeEventListener('keydown', onKey, true);
+        bg.remove();
+      };
+      const onKey = ev => {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); }
+      };
+      closeBtn.addEventListener('click', close);
       hdr.append(title, closeBtn);
       const img = document.createElement('img');
       img.src = dataUrl;
       img.alt = fileName || '시안 이미지';
       img.style.cssText = 'max-width:90vw;max-height:80vh;border-radius:10px;object-fit:contain;box-shadow:0 16px 40px rgba(0,0,0,0.65);';
-      bg.addEventListener('click', ev => { if (ev.target === bg) bg.remove(); });
+      bg.addEventListener('click', ev => { if (ev.target === bg) close(); });
+      window.addEventListener('keydown', onKey, true);
       bg.append(hdr, img);
       document.body.appendChild(bg);
     }
@@ -3642,19 +3650,37 @@
       renderPane();
     }, true);
 
-    document.addEventListener('click', ev => {
-      const link = ev?.target?.closest ? ev.target.closest('a[href]') : null;
-      if (!link || (link.closest && link.closest('#ag-rct-group'))) return;
-      const href = String(link.getAttribute('href') || '').trim();
-      RCT_LOCAL_IMG_RE.lastIndex = 0;
-      const lm = RCT_LOCAL_IMG_RE.exec(href);
-      if (lm) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        requestRemoteImageViaBridge(lm[0]).then(res => {
-          if (res && res.ok && res.dataUrl) openRemoteImageModal(res.dataUrl, res.fileName || '시안 이미지');
-        });
+    function extractLocalImagePathFromTarget(target) {
+      if (!target || !target.closest) return '';
+      if (target.closest('#ag-rct-group, #ag-rct-img-modal')) return '';
+      const link = target.closest('a[href], [data-href]');
+      if (link) {
+        const href = String(link.getAttribute('href') || link.getAttribute('data-href') || '').trim();
+        if (!href || /^https?:\/\//i.test(href) || /^conversation:\/\//i.test(href)) return '';
+        RCT_LOCAL_IMG_RE.lastIndex = 0;
+        const lm = RCT_LOCAL_IMG_RE.exec(href);
+        if (lm) return lm[0];
+        return '';
       }
+      const code = target.closest('code');
+      if (code && !code.closest('pre')) {
+        const txt = String(code.textContent || '').trim();
+        if (!txt || /^https?:\/\//i.test(txt)) return '';
+        RCT_LOCAL_IMG_RE.lastIndex = 0;
+        const lm = RCT_LOCAL_IMG_RE.exec(txt);
+        if (lm && lm[0].length >= txt.length - 4) return lm[0];
+      }
+      return '';
+    }
+
+    document.addEventListener('click', ev => {
+      const imgPath = extractLocalImagePathFromTarget(ev?.target);
+      if (!imgPath) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      requestRemoteImageViaBridge(imgPath).then(res => {
+        if (res && res.ok && res.dataUrl) openRemoteImageModal(res.dataUrl, res.fileName || '시안 이미지');
+      });
     }, true);
 
     document.addEventListener('click', () => { if (dropdownOpen) { dropdownOpen = false; renderDropdown(); } });

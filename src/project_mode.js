@@ -2622,6 +2622,112 @@
       }, 3000);
     };
 
+    const LOCAL_IMG_LINK_RE = /(?:file:\/\/\/)?(?:[A-Za-z]:[\\/][^\s"'<>|)\]]+\.(?:png|jpe?g|webp|gif|bmp)|\/(?:Users|home|tmp|var)\/[^\s"'<>|)\]]+\.(?:png|jpe?g|webp|gif|bmp))/i;
+    function extractLocalImagePathFromTarget(target) {
+      if (!target || !target.closest) return '';
+      if (target.closest('#ag-ko-ct-group, #ag-ko-local-img-modal')) return '';
+      const link = target.closest('a[href], [data-href]');
+      if (link) {
+        const raw = String(link.getAttribute('href') || link.getAttribute('data-href') || '').trim();
+        if (!raw || /^https?:\/\//i.test(raw) || /^conversation:\/\//i.test(raw)) return '';
+        const m = LOCAL_IMG_LINK_RE.exec(raw);
+        if (m) return m[0];
+        return '';
+      }
+      const code = target.closest('code');
+      if (code && !code.closest('pre')) {
+        const txt = String(code.textContent || '').trim();
+        if (!txt || /^https?:\/\//i.test(txt)) return '';
+        const m = LOCAL_IMG_LINK_RE.exec(txt);
+        if (m && m[0].length >= txt.length - 4) return m[0];
+      }
+      return '';
+    }
+
+    function openLocalImageLightbox(dataUrl, fileName, filePath) {
+      const prev = document.getElementById('ag-ko-local-img-modal');
+      if (prev) prev.remove();
+      modalOpen = true;
+      syncThreadView();
+      try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility', { detail: { open: true } })); } catch {}
+
+      const bg = document.createElement('div');
+      bg.id = 'ag-ko-local-img-modal';
+      bg.setAttribute('data-ag-ko-skip', '1');
+      bg.style.cssText = 'position:fixed;inset:0;z-index:2147483090;background:rgba(2,6,23,0.9);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;gap:12px;';
+
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'width:min(90vw,920px);display:flex;align-items:center;justify-content:space-between;gap:10px;color:#f1f5f9;font-size:13px;font-weight:600;';
+      const titleEl = document.createElement('span');
+      titleEl.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;';
+      titleEl.textContent = fileName || '이미지 미리보기';
+      titleEl.title = filePath || fileName || '';
+      const acts = document.createElement('div');
+      acts.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-shrink:0;';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.textContent = '경로 복사';
+      copyBtn.style.cssText = 'padding:5px 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#cbd5e1;font-size:12px;cursor:pointer;';
+      copyBtn.addEventListener('click', () => {
+        if (!filePath) return;
+        navigator.clipboard?.writeText(filePath).then(() => {
+          copyBtn.textContent = '복사됨 ✓';
+          setTimeout(() => { copyBtn.textContent = '경로 복사'; }, 1500);
+        }).catch(() => {});
+      });
+
+      const revealBtn = document.createElement('button');
+      revealBtn.type = 'button';
+      revealBtn.textContent = '폴더 열기';
+      revealBtn.style.cssText = 'padding:5px 10px;border-radius:7px;border:1px solid rgba(96,165,250,0.45);background:rgba(59,130,246,0.2);color:#93c5fd;font-size:12px;cursor:pointer;';
+      revealBtn.addEventListener('click', () => {
+        if (filePath) ipc.invoke('ag-ko-reveal-local-image', { path: filePath }).catch(() => {});
+      });
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = '닫기';
+      closeBtn.style.cssText = 'padding:5px 12px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.9);color:#f8fafc;font-size:12px;cursor:pointer;';
+
+      const close = () => {
+        window.removeEventListener('keydown', onKey, true);
+        bg.remove();
+        modalOpen = false;
+        syncThreadView();
+        try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility', { detail: { open: false } })); } catch {}
+      };
+      const onKey = ev => {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); }
+      };
+      closeBtn.addEventListener('click', close);
+      bg.addEventListener('click', ev => { if (ev.target === bg) close(); });
+      window.addEventListener('keydown', onKey, true);
+
+      acts.append(copyBtn, revealBtn, closeBtn);
+      hdr.append(titleEl, acts);
+
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = fileName || '이미지 미리보기';
+      img.style.cssText = 'max-width:90vw;max-height:80vh;border-radius:10px;object-fit:contain;box-shadow:0 16px 44px rgba(0,0,0,0.65);background:#020617;';
+
+      bg.append(hdr, img);
+      document.body.appendChild(bg);
+    }
+
+    document.addEventListener('click', ev => {
+      const imgPath = extractLocalImagePathFromTarget(ev.target);
+      if (!imgPath) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ipc.invoke('ag-ko-read-local-image', { path: imgPath }).then(res => {
+        if (res && res.ok && res.dataUrl) {
+          openLocalImageLightbox(res.dataUrl, res.fileName || '이미지 미리보기', res.path || imgPath);
+        }
+      }).catch(() => {});
+    }, true);
+
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
   } catch (e) {

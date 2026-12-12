@@ -1,0 +1,264 @@
+'use strict';
+
+// Antigravity 컴퓨터 사용(Computer Use) 자동 초기 설정 공용 모듈
+// patch.js (설치 시점)와 computer_use_main.js (앱 시작 시점) 양쪽에서 공통으로 사용한다.
+// Electron에 의존하지 않는 순수 Node 표준 모듈만 사용한다.
+
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+function atomicWriteJson(filePath, obj) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+
+function detectSystemNode() {
+  try {
+    execFileSync('node', ['-v'], { windowsHide: true, stdio: 'ignore', timeout: 2500 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveMcpRuntime({ mcpScriptPath, antigravityExe, hasNode } = {}) {
+  const nodeAvailable = typeof hasNode === 'boolean' ? hasNode : detectSystemNode();
+  if (nodeAvailable) {
+    return {
+      command: 'node',
+      args: [mcpScriptPath],
+    };
+  }
+  const exe = String(antigravityExe || '').trim();
+  if (exe && fs.existsSync(exe)) {
+    return {
+      command: exe,
+      args: [mcpScriptPath],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    };
+  }
+  return {
+    command: 'node',
+    args: [mcpScriptPath],
+  };
+}
+
+function isSameMcpEntry(a, b) {
+  if (!a || !b) return false;
+  if (a.command !== b.command) return false;
+  const argsA = Array.isArray(a.args) ? a.args : [];
+  const argsB = Array.isArray(b.args) ? b.args : [];
+  if (argsA.length !== argsB.length) return false;
+  for (let i = 0; i < argsA.length; i++) {
+    if (argsA[i] !== argsB[i]) return false;
+  }
+  const envA = a.env && typeof a.env === 'object' ? a.env : {};
+  const envB = b.env && typeof b.env === 'object' ? b.env : {};
+  const keysA = Object.keys(envA).sort();
+  const keysB = Object.keys(envB).sort();
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k !== keysB[i] || envA[k] !== envB[k]) return false;
+  }
+  return true;
+}
+
+function registerMcpInFile(cfgPath, desired) {
+  let parsed = {};
+  if (fs.existsSync(cfgPath)) {
+    try {
+      const raw = fs.readFileSync(cfgPath, 'utf8');
+      if (raw && raw.trim()) {
+        parsed = JSON.parse(raw) || {};
+      }
+    } catch {
+      // 사용자가 손상된 JSON을 갖고 있으면 기존 파일을 망가뜨리지 않고 건너뛴다.
+      return false;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return false;
+  }
+  if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object' || Array.isArray(parsed.mcpServers)) {
+    parsed.mcpServers = {};
+  }
+  const prev = parsed.mcpServers['antigravity-computer-use'];
+  if (isSameMcpEntry(prev, desired)) {
+    return false;
+  }
+  parsed.mcpServers['antigravity-computer-use'] = desired;
+  atomicWriteJson(cfgPath, parsed);
+  return true;
+}
+
+function ensureDefaultSettings(settingsPath) {
+  try {
+    if (fs.existsSync(settingsPath)) {
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      if (parsed && typeof parsed.enabled === 'boolean') {
+        return { enabled: parsed.enabled };
+      }
+    }
+  } catch {}
+  const defaults = { enabled: true };
+  atomicWriteJson(settingsPath, defaults);
+  return defaults;
+}
+
+function copyFileIfChanged(src, dst) {
+  if (!src || !fs.existsSync(src)) return false;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  try {
+    if (fs.existsSync(dst)) {
+      const a = fs.readFileSync(src);
+      const b = fs.readFileSync(dst);
+      if (a.equals(b)) return false;
+    }
+  } catch {}
+  fs.copyFileSync(src, dst);
+  return true;
+}
+
+function syncRuntimeFiles({ runtimeDir, srcDir, assetsDir } = {}) {
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const pairs = [
+    [path.join(srcDir, 'computer_use_worker.ps1'), path.join(runtimeDir, 'computer_use_worker.ps1')],
+    [path.join(srcDir, 'computer_use_mcp.js'), path.join(runtimeDir, 'computer_use_mcp.js')],
+    [path.join(srcDir, 'computer_use_launcher.cs'), path.join(runtimeDir, 'computer_use_launcher.cs')],
+    [path.join(srcDir, 'antigravity.ico'), path.join(runtimeDir, 'antigravity.ico')],
+  ];
+  for (const [src, dst] of pairs) {
+    copyFileIfChanged(src, dst);
+  }
+  const icoDst = path.join(runtimeDir, 'antigravity.ico');
+  if (assetsDir) {
+    const assetIco = path.join(assetsDir, 'antigravity.ico');
+    if (fs.existsSync(assetIco)) copyFileIfChanged(assetIco, icoDst);
+  }
+}
+
+function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
+  const candidates = [];
+  if (rulesDir) candidates.push(path.join(rulesDir, 'computer-use.md'));
+  if (fallbackFile) candidates.push(fallbackFile);
+  const srcRule = candidates.find(p => p && fs.existsSync(p));
+  if (!srcRule) return false;
+  const dstRule = path.join(homeDir, '.gemini', 'config', 'rules', 'computer-use.md');
+  return copyFileIfChanged(srcRule, dstRule);
+}
+
+function findCscExe() {
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    path.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    path.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+function ensureLauncherExe(dir) {
+  if (process.platform !== 'win32') return null;
+  const csPath = path.join(dir, 'computer_use_launcher.cs');
+  const icoPath = path.join(dir, 'antigravity.ico');
+  const exePath = path.join(dir, 'AntigravityComputerUse.exe');
+  const hashFile = path.join(dir, 'launcher.sha256');
+  if (!fs.existsSync(csPath)) return null;
+
+  try {
+    const h = crypto.createHash('sha256');
+    h.update(fs.readFileSync(csPath));
+    if (fs.existsSync(icoPath)) h.update(fs.readFileSync(icoPath));
+    const desiredHash = h.digest('hex');
+
+    if (fs.existsSync(exePath) && fs.existsSync(hashFile)) {
+      const prevHash = fs.readFileSync(hashFile, 'utf8').trim();
+      if (prevHash === desiredHash) return exePath;
+    }
+
+    const csc = findCscExe();
+    if (!csc) return fs.existsSync(exePath) ? exePath : null;
+
+    const tmpExe = `${exePath}.${process.pid}.tmp.exe`;
+    const args = ['/target:winexe', '/nologo', '/optimize+', '/utf8output', '/codepage:65001'];
+    if (fs.existsSync(icoPath)) args.push(`/win32icon:${icoPath}`);
+    args.push(`/out:${tmpExe}`, csPath);
+    execFileSync(csc, args, { windowsHide: true, stdio: 'ignore', timeout: 15000 });
+    fs.renameSync(tmpExe, exePath);
+    fs.writeFileSync(hashFile, desiredHash + '\n', 'utf8');
+    return exePath;
+  } catch {
+    return fs.existsSync(exePath) ? exePath : null;
+  }
+}
+
+function setupComputerUse(opts = {}) {
+  const homeDir = opts.homeDir || os.homedir();
+  const runtimeDir = path.join(homeDir, '.gemini', 'antigravity', 'computer-use');
+  const srcDir = opts.srcDir || __dirname;
+  const assetsDir = opts.assetsDir || path.join(srcDir, '..', 'assets');
+  const rulesDir = opts.rulesDir || path.join(srcDir, '..', 'rules');
+  const fallbackRuleFile = opts.fallbackRuleFile || path.join(srcDir, 'computer-use.md');
+  const mcpDst = path.join(runtimeDir, 'computer_use_mcp.js');
+  const settingsPath = path.join(runtimeDir, 'settings.json');
+
+  try { syncRuntimeFiles({ runtimeDir, srcDir, assetsDir }); } catch {}
+  let launcherExe = null;
+  if (!opts.skipBuildLauncher) {
+    try { launcherExe = ensureLauncherExe(runtimeDir); } catch {}
+  }
+  let ruleUpdated = false;
+  try { ruleUpdated = syncRulesFile({ homeDir, rulesDir, fallbackFile: fallbackRuleFile }); } catch {}
+
+  const desiredMcp = resolveMcpRuntime({
+    mcpScriptPath: mcpDst,
+    antigravityExe: opts.antigravityExe,
+    hasNode: opts.hasNode,
+  });
+
+  const configPrimary = path.join(homeDir, '.gemini', 'config', 'mcp_config.json');
+  const configAlt = path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json');
+  let mcpUpdated = false;
+  try { mcpUpdated = registerMcpInFile(configPrimary, desiredMcp) || mcpUpdated; } catch {}
+  if (fs.existsSync(configAlt)) {
+    try { mcpUpdated = registerMcpInFile(configAlt, desiredMcp) || mcpUpdated; } catch {}
+  }
+
+  let settings = { enabled: true };
+  try { settings = ensureDefaultSettings(settingsPath); } catch {}
+
+  return {
+    ok: true,
+    runtimeDir,
+    launcherExe,
+    ruleUpdated,
+    mcpUpdated,
+    mcpConfig: desiredMcp,
+    settings,
+  };
+}
+
+module.exports = {
+  atomicWriteJson,
+  detectSystemNode,
+  resolveMcpRuntime,
+  registerMcpInFile,
+  ensureDefaultSettings,
+  syncRuntimeFiles,
+  syncRulesFile,
+  ensureLauncherExe,
+  setupComputerUse,
+};

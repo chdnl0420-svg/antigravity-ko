@@ -246,10 +246,15 @@ function apply() {
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));
   addFile('computer_use_main.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_main.js')));
+  addFile('computer_use_setup.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_setup.js')));
   addFile('computer_use_mcp.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_mcp.js')));
   addFile('computer_use_worker.ps1', fs.readFileSync(path.join(HERE, 'src', 'computer_use_worker.ps1')));
   addFile('computer_use_launcher.cs', fs.readFileSync(path.join(HERE, 'src', 'computer_use_launcher.cs')));
   addFile('antigravity.ico', fs.readFileSync(path.join(HERE, 'assets', 'antigravity.ico')));
+  const ruleSrcPath = path.join(HERE, 'rules', 'computer-use.md');
+  if (fs.existsSync(ruleSrcPath)) {
+    addFile('computer-use.md', fs.readFileSync(ruleSrcPath));
+  }
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase + '\n' +
@@ -275,14 +280,16 @@ function apply() {
   if (bad) { fs.unlinkSync(tmp); throw new Error('검증 실패: 파일 ' + bad + '개가 어긋나요. 적용하지 않았어요.'); }
 function installBundledAssets() {
   try {
-    const srcRule = path.join(HERE, 'rules', 'computer-use.md');
-    if (fs.existsSync(srcRule)) {
-      const dstRulesDir = path.join(os.homedir(), '.gemini', 'config', 'rules');
-      fs.mkdirSync(dstRulesDir, { recursive: true });
-      fs.copyFileSync(srcRule, path.join(dstRulesDir, 'computer-use.md'));
-    }
+    const { setupComputerUse } = require('./src/computer_use_setup');
+    setupComputerUse({
+      homeDir: os.homedir(),
+      srcDir: path.join(HERE, 'src'),
+      assetsDir: path.join(HERE, 'assets'),
+      rulesDir: path.join(HERE, 'rules'),
+      antigravityExe: path.join(APP_DIR, 'Antigravity.exe'),
+    });
   } catch (e) {
-    console.warn('computer-use 규칙 자동 설치 건너뜀:', e && e.message || e);
+    console.warn('computer-use 자동 설정 건너뜀:', e && e.message || e);
   }
 }
 

@@ -178,6 +178,7 @@ function ensureLauncherExe(dir) {
   const hashFile = path.join(dir, 'launcher.sha256');
   if (!fs.existsSync(csPath)) return null;
 
+  let tmpExe = '';
   try {
     const h = crypto.createHash('sha256');
     h.update(fs.readFileSync(csPath));
@@ -192,7 +193,7 @@ function ensureLauncherExe(dir) {
     const csc = findCscExe();
     if (!csc) return fs.existsSync(exePath) ? exePath : null;
 
-    const tmpExe = `${exePath}.${process.pid}.tmp.exe`;
+    tmpExe = `${exePath}.${process.pid}.tmp.exe`;
     const args = ['/target:winexe', '/nologo', '/optimize+', '/utf8output', '/codepage:65001'];
     if (fs.existsSync(icoPath)) args.push(`/win32icon:${icoPath}`);
     args.push(`/out:${tmpExe}`, csPath);
@@ -201,6 +202,7 @@ function ensureLauncherExe(dir) {
     fs.writeFileSync(hashFile, desiredHash + '\n', 'utf8');
     return exePath;
   } catch {
+    try { if (tmpExe && fs.existsSync(tmpExe)) fs.unlinkSync(tmpExe); } catch {}
     return fs.existsSync(exePath) ? exePath : null;
   }
 }
@@ -233,9 +235,7 @@ function setupComputerUse(opts = {}) {
   const configAlt = path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json');
   let mcpUpdated = false;
   try { mcpUpdated = registerMcpInFile(configPrimary, desiredMcp) || mcpUpdated; } catch {}
-  if (fs.existsSync(configAlt)) {
-    try { mcpUpdated = registerMcpInFile(configAlt, desiredMcp) || mcpUpdated; } catch {}
-  }
+  try { mcpUpdated = registerMcpInFile(configAlt, desiredMcp) || mcpUpdated; } catch {}
 
   let settings = { enabled: true };
   try { settings = ensureDefaultSettings(settingsPath); } catch {}

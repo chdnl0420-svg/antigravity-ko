@@ -2527,8 +2527,60 @@
         const l1 = document.createElementNS(NS, 'line');
         l1.setAttribute('x1', '12'); l1.setAttribute('y1', '19'); l1.setAttribute('x2', '12'); l1.setAttribute('y2', '22');
         svg.append(p1, p2, l1);
+      } else if (kind === 'user') {
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        const p1 = document.createElementNS(NS, 'path');
+        p1.setAttribute('d', 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2');
+        const c1 = document.createElementNS(NS, 'circle');
+        c1.setAttribute('cx', '12'); c1.setAttribute('cy', '7'); c1.setAttribute('r', '4');
+        svg.append(p1, c1);
+      } else if (kind === 'copy') {
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        const r1 = document.createElementNS(NS, 'rect');
+        r1.setAttribute('x', '9'); r1.setAttribute('y', '9'); r1.setAttribute('width', '13'); r1.setAttribute('height', '13'); r1.setAttribute('rx', '2');
+        const p1 = document.createElementNS(NS, 'path');
+        p1.setAttribute('d', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1');
+        svg.append(r1, p1);
       }
       return svg;
+    }
+
+    const expandedToolGroups = new Set();
+    function groupThreadItems(items) {
+      const out = [];
+      if (!Array.isArray(items)) return out;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it) continue;
+        if (it.kind === 'tool') {
+          const last = out[out.length - 1];
+          if (last && last.type === 'tool-group') {
+            last.items.push(it);
+          } else {
+            out.push({ type: 'tool-group', items: [it], key: `tg:${i}:${it.time || it.label || ''}` });
+          }
+        } else {
+          out.push({ type: it.kind === 'instruction' ? 'instruction' : 'assistant', item: it });
+        }
+      }
+      return out;
+    }
+
+    function formatToolGroupSummary(group, isRunningLast) {
+      const cnt = group.items.length;
+      if (isRunningLast) return `작업 중… (${cnt}건)`;
+      try {
+        const t0 = Date.parse(group.items[0]?.time || '');
+        const t1 = Date.parse(group.items[cnt - 1]?.time || '');
+        if (Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0) {
+          const sec = Math.max(1, Math.round((t1 - t0) / 1000));
+          if (sec >= 60) return `${Math.floor(sec / 60)}분 ${sec % 60}초 동안 작업함`;
+          return `${sec}초 동안 작업함`;
+        }
+      } catch {}
+      return `작업 ${cnt}건 실행함`;
     }
     function getThreadAttachments(tid) {
       if (!tid) return [];
@@ -2695,7 +2747,7 @@
       });
       composerTa = document.createElement('textarea');
       composerTa.rows = 1;
-      composerTa.placeholder = '스레드에 메시지 보내기…';
+      composerTa.placeholder = '스레드에 지시 보내기...';
       composerTa.style.cssText = 'width:100%;min-height:22px;max-height:120px;overflow-y:auto;resize:none;padding:0;border:none;background:transparent;color:#f1f5f9;font-size:13px;line-height:1.45;outline:none;font-family:inherit;box-sizing:border-box;';
       const compBar = document.createElement('div');
       compBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
@@ -2708,9 +2760,15 @@
       composerAttachBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:none;background:transparent;color:#94a3b8;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;transition:background 140ms ease,color 140ms ease;';
       composerAttachBtn.appendChild(makeComposerSvg('plus'));
       composerAttachBtn.addEventListener('click', () => { composerFileInput.click(); });
+      const selfBadge = document.createElement('span');
+      selfBadge.style.cssText = 'flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;color:#9ca3af;font-size:12.5px;font-weight:500;user-select:none;';
+      selfBadge.appendChild(makeComposerSvg('user'));
+      const selfLbl = document.createElement('span');
+      selfLbl.textContent = 'self';
+      selfBadge.appendChild(selfLbl);
       composerErrEl = document.createElement('span');
       composerErrEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-      compLeft.append(composerAttachBtn, composerErrEl);
+      compLeft.append(composerAttachBtn, selfBadge, composerErrEl);
       const compRight = document.createElement('div');
       compRight.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;gap:6px;';
       composerMicBtn = document.createElement('button');
@@ -3007,7 +3065,7 @@
           const scroller = document.createElement('div');
           scroller.className = 'ag-thread-scroller';
           scroller.dataset.agThreadId = cur.id;
-          scroller.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;';
+          scroller.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:12px;';
 
           if (!items.length) {
             const emptyMsg = document.createElement('div');
@@ -3017,64 +3075,109 @@
               : (detState?.error ? `스레드 내용을 불러오지 못했습니다 (${detState.error}).` : '표시할 작업 내역이 아직 없습니다.');
             scroller.appendChild(emptyMsg);
           } else {
-            for (const it of items) {
-              const card = document.createElement('div');
-              const isInst = it.kind === 'instruction';
-              const isAsst = it.kind === 'assistant';
-              const rawText = String(it.text || '');
-              card.style.cssText = `padding:8px 10px;border-radius:9px;border:1px solid ${isInst ? 'rgba(96,165,250,0.28)' : isAsst ? 'rgba(52,211,153,0.24)' : 'rgba(148,163,184,0.16)'};background:${isInst ? 'rgba(30,58,138,0.22)' : isAsst ? 'rgba(15,23,42,0.92)' : 'rgba(30,41,59,0.45)'};display:flex;flex-direction:column;gap:4px;`;
-              const meta = document.createElement('div');
-              meta.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;';
-              const lblEl = document.createElement('span');
-              lblEl.style.cssText = `font-weight:600;color:${isInst ? '#93c5fd' : isAsst ? '#6ee7b7' : '#94a3b8'};`;
-              lblEl.textContent = it.label || (isInst ? '지시' : isAsst ? '응답' : '작업');
-              const metaRight = document.createElement('div');
-              metaRight.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-shrink:0;';
-              const tmEl = document.createElement('span');
-              tmEl.style.cssText = 'color:#64748b;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
-              tmEl.textContent = rctFormatDetailTime(it.time);
-              const copyBtn = document.createElement('button');
-              copyBtn.type = 'button';
-              copyBtn.setAttribute('aria-label', '응답 복사');
-              copyBtn.textContent = '복사';
-              copyBtn.style.cssText = 'padding:1px 6px;border-radius:5px;border:1px solid rgba(148,163,184,0.28);background:rgba(30,41,59,0.7);color:#cbd5e1;font-size:10.5px;cursor:pointer;';
-              copyBtn.addEventListener('click', ev => {
-                ev.preventDefault(); ev.stopPropagation();
-                copyTextToClipboard(rawText).then(ok => {
-                  if (!ok) return;
-                  copyBtn.textContent = '복사됨 ✓';
-                  copyBtn.style.color = '#86efac';
-                  setTimeout(() => { copyBtn.textContent = '복사'; copyBtn.style.color = '#cbd5e1'; }, 1500);
+            const grouped = groupThreadItems(items);
+            for (let gi = 0; gi < grouped.length; gi++) {
+              const entry = grouped[gi];
+              if (entry.type === 'tool-group') {
+                const gKey = `${cur.id}:${entry.key}`;
+                let isExp = expandedToolGroups.has(gKey);
+                const gWrap = document.createElement('div');
+                gWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;align-self:stretch;';
+                const toggleBtn = document.createElement('button');
+                toggleBtn.type = 'button';
+                toggleBtn.style.cssText = 'align-self:flex-start;display:inline-flex;align-items:center;gap:5px;padding:2px 0;border:none;background:transparent;color:#9ca3af;font-size:13px;font-weight:500;cursor:pointer;';
+                const lblSpan = document.createElement('span');
+                lblSpan.textContent = formatToolGroupSummary(entry, isRunning && gi === grouped.length - 1);
+                const chevSpan = document.createElement('span');
+                chevSpan.style.cssText = 'font-size:14px;opacity:0.8;';
+                chevSpan.textContent = isExp ? '⌄' : '›';
+                toggleBtn.append(lblSpan, chevSpan);
+
+                const detailList = document.createElement('div');
+                detailList.style.cssText = `display:${isExp ? 'flex' : 'none'};flex-direction:column;gap:5px;padding-left:10px;border-left:2px solid rgba(148,163,184,0.22);`;
+                for (const tItem of entry.items) {
+                  const row = document.createElement('div');
+                  row.style.cssText = 'font-size:11.5px;line-height:1.45;color:#94a3b8;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;';
+                  row.textContent = `${tItem.label ? `[${tItem.label}] ` : ''}${String(tItem.text || '')}`;
+                  detailList.appendChild(row);
+                }
+                toggleBtn.addEventListener('click', () => {
+                  isExp = !isExp;
+                  if (isExp) expandedToolGroups.add(gKey);
+                  else expandedToolGroups.delete(gKey);
+                  detailList.style.display = isExp ? 'flex' : 'none';
+                  chevSpan.textContent = isExp ? '⌄' : '›';
                 });
-              });
-              metaRight.append(tmEl, copyBtn);
-              meta.append(lblEl, metaRight);
-              const txtEl = document.createElement('div');
-              if (isInst && rawText.length > 260) {
-                let expanded = false;
-                const bodyBox = document.createElement('div');
-                bodyBox.style.cssText = 'font-size:12px;line-height:1.55;color:#e2e8f0;word-break:break-word;';
-                const previewText = rawText.slice(0, 200).trim() + '…';
-                const togBtn = document.createElement('button');
-                togBtn.type = 'button';
-                togBtn.style.cssText = 'align-self:flex-start;margin-top:4px;padding:2px 8px;border:1px solid rgba(147,197,253,0.35);border-radius:6px;background:rgba(30,58,138,0.35);color:#93c5fd;font-size:11px;cursor:pointer;';
-                const syncInst = () => {
-                  rctAppendReadableMarkdownNodes(bodyBox, expanded ? rawText : previewText);
-                  togBtn.textContent = expanded ? '접기' : '전체 지시 펼치기';
-                };
-                syncInst();
-                togBtn.addEventListener('click', () => { expanded = !expanded; syncInst(); });
-                txtEl.append(bodyBox, togBtn);
-              } else if (isAsst || isInst) {
-                txtEl.style.cssText = 'font-size:12px;line-height:1.55;color:#e2e8f0;word-break:break-word;';
-                rctAppendReadableMarkdownNodes(txtEl, rawText);
+                gWrap.append(toggleBtn, detailList);
+                scroller.appendChild(gWrap);
+              } else if (entry.type === 'instruction') {
+                const it = entry.item;
+                const rawText = String(it.text || '');
+                const bubble = document.createElement('div');
+                bubble.style.cssText = 'align-self:flex-end;max-width:88%;padding:10px 14px;border-radius:16px;background:#1e212b;border:1px solid rgba(255,255,255,0.06);color:#f1f5f9;display:flex;flex-direction:column;gap:6px;';
+                if (rawText.length > 260) {
+                  let expanded = false;
+                  const bodyBox = document.createElement('div');
+                  bodyBox.style.cssText = 'font-size:13px;line-height:1.55;color:#f1f5f9;word-break:break-word;';
+                  const previewText = rawText.slice(0, 200).trim() + '…';
+                  const togBtn = document.createElement('button');
+                  togBtn.type = 'button';
+                  togBtn.style.cssText = 'align-self:flex-start;padding:2px 8px;border:1px solid rgba(148,163,184,0.3);border-radius:6px;background:rgba(148,163,184,0.12);color:#cbd5e1;font-size:11px;cursor:pointer;';
+                  const syncInst = () => {
+                    rctAppendReadableMarkdownNodes(bodyBox, expanded ? rawText : previewText);
+                    togBtn.textContent = expanded ? '접기' : '전체 지시 펼치기';
+                  };
+                  syncInst();
+                  togBtn.addEventListener('click', () => { expanded = !expanded; syncInst(); });
+                  bubble.append(bodyBox, togBtn);
+                } else {
+                  const bodyBox = document.createElement('div');
+                  bodyBox.style.cssText = 'font-size:13px;line-height:1.55;color:#f1f5f9;word-break:break-word;';
+                  rctAppendReadableMarkdownNodes(bodyBox, rawText);
+                  bubble.appendChild(bodyBox);
+                }
+                hydrateRemoteImages(bubble, rawText);
+                scroller.appendChild(bubble);
               } else {
-                txtEl.style.cssText = 'font-size:11px;line-height:1.5;color:#cbd5e1;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
-                txtEl.textContent = rawText;
+                const it = entry.item;
+                const rawText = String(it.text || '');
+                const block = document.createElement('div');
+                block.style.cssText = 'align-self:stretch;padding:2px 2px 6px;display:flex;flex-direction:column;gap:6px;';
+                const txtEl = document.createElement('div');
+                txtEl.style.cssText = 'font-size:14px;line-height:1.65;color:#eceff4;word-break:break-word;';
+                rctAppendReadableMarkdownNodes(txtEl, rawText);
+                block.appendChild(txtEl);
+                hydrateRemoteImages(block, rawText);
+
+                const foot = document.createElement('div');
+                foot.style.cssText = 'display:flex;align-items:center;gap:10px;padding-top:2px;color:#64748b;font-size:11.5px;';
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.setAttribute('aria-label', '응답 복사');
+                copyBtn.title = '복사';
+                copyBtn.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:2px 4px;border:none;border-radius:6px;background:transparent;color:#94a3b8;font-size:11.5px;cursor:pointer;';
+                copyBtn.appendChild(makeComposerSvg('copy'));
+                copyBtn.addEventListener('click', ev => {
+                  ev.preventDefault(); ev.stopPropagation();
+                  copyTextToClipboard(rawText).then(ok => {
+                    if (!ok) return;
+                    while (copyBtn.firstChild) copyBtn.removeChild(copyBtn.firstChild);
+                    copyBtn.textContent = '복사됨 ✓';
+                    copyBtn.style.color = '#86efac';
+                    setTimeout(() => {
+                      copyBtn.textContent = '';
+                      copyBtn.style.color = '#94a3b8';
+                      copyBtn.appendChild(makeComposerSvg('copy'));
+                    }, 1500);
+                  });
+                });
+                const tmEl = document.createElement('span');
+                tmEl.style.cssText = 'color:#64748b;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+                tmEl.textContent = rctFormatDetailTime(it.time);
+                foot.append(copyBtn, tmEl);
+                block.appendChild(foot);
+                scroller.appendChild(block);
               }
-              card.append(meta, txtEl);
-              hydrateRemoteImages(card, rawText);
-              scroller.appendChild(card);
             }
           }
 

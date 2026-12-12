@@ -2594,31 +2594,55 @@
       if (!target || !target.closest) return null;
       if (target.closest('a, button, input, textarea, select, [role="button"], [role="link"]')) return null;
       if (!target.closest('[data-testid="conversation-view"], [data-markdown-root]')) return null;
+      const hasCssLoaderIcon = node => {
+        if (!node) return false;
+        if (node.querySelector && node.querySelector('[class*="animate-"], [class*="spin"], [class*="pulse"], [class*="loader"], [class*="spinner"], [class*="dot"]')) {
+          return true;
+        }
+        const first = node.children && node.children[0];
+        if (first && !String(first.textContent || '').trim() && first.children && first.children.length >= 2) {
+          return true;
+        }
+        return false;
+      };
       let el = target.nodeType === 1 ? target : target.parentElement;
       for (let depth = 0; el && depth < 5; depth++, el = el.parentElement) {
         if (el.matches && el.matches('[data-testid="conversation-view"], [data-markdown-root], body')) break;
         const svgs = el.querySelectorAll ? el.querySelectorAll('svg') : [];
-        if (svgs.length < 1 || svgs.length > 2) continue;
+        const hasRowSvg = svgs.length >= 1 && svgs.length <= 2;
+        const hasLoader = !hasRowSvg && hasCssLoaderIcon(el);
         const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
         if (txt.length < 2 || txt.length > 180) continue;
+        if (/^(?:작업\s*목록|Steps|\d+\s*questions?|질문\s*\d+|접기|펼치기)$/i.test(txt)) continue;
         const parent = el.parentElement;
         if (!parent || !parent.children) continue;
-        let siblingStepRows = 0;
+        let siblingSvgRows = 0;
+        let totalChecklistSiblings = 0;
         for (let i = 0; i < parent.children.length; i++) {
           const sib = parent.children[i];
           const sibSvgs = sib.querySelectorAll ? sib.querySelectorAll('svg') : [];
           const sibTxt = String(sib.textContent || '').replace(/\s+/g, ' ').trim();
-          if (sibSvgs.length >= 1 && sibSvgs.length <= 2 && sibTxt.length >= 2 && sibTxt.length <= 180) siblingStepRows++;
+          if (sibTxt.length < 2 || sibTxt.length > 180) continue;
+          const sibHasSvg = sibSvgs.length >= 1 && sibSvgs.length <= 2;
+          if (sibHasSvg) {
+            totalChecklistSiblings++;
+            if (sib !== el) siblingSvgRows++;
+          } else if (hasCssLoaderIcon(sib)) {
+            totalChecklistSiblings++;
+          }
         }
         const parentBox = parent.parentElement || parent;
         const boxTxt = String(parentBox.textContent || '').slice(0, 120);
-        const looksLikeChecklist = siblingStepRows >= 2 || /작업\s*목록|Steps|진행\s*중|예정/i.test(boxTxt) || el.tagName === 'LI';
+        const looksLikeChecklist = hasRowSvg
+          ? (totalChecklistSiblings >= 2 || /작업\s*목록|Steps|진행\s*중|예정/i.test(boxTxt) || el.tagName === 'LI')
+          : (siblingSvgRows >= 1 && (hasLoader || (el.children && el.children.length >= 2)));
         if (!looksLikeChecklist) continue;
         const svg0 = svgs[0];
         const circles = svg0 && svg0.querySelectorAll ? svg0.querySelectorAll('circle').length : 0;
         const isInProgress = Boolean(
-          /진행\s*중|in\s*progress/i.test(txt)
-          || el.querySelector('.animate-spin, [class*="spin"]')
+          !hasRowSvg
+          || /진행\s*중|in\s*progress/i.test(txt)
+          || hasCssLoaderIcon(el)
           || circles >= 3
         );
         return { el, text: txt, isInProgress };
@@ -2658,6 +2682,7 @@
         syncThreadView();
         return;
       }
+      if (window.getSelection && String(window.getSelection()).trim()) return;
       const chk = extractChecklistItemFromTarget(ev.target);
       if (!chk) return;
       const matchedTid = matchThreadForChecklistItem(chk.text, chk.isInProgress, threadsList);

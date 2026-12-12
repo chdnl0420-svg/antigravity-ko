@@ -1007,23 +1007,25 @@
     }
     const rctThreadDetailCache = new Map();
     let rctThreadDetailAutoTimer = null;
-    function rctEnsureThreadDetailLoaded(tid, force) {
+    let threadAutoPollTid = '';
+    function rctEnsureThreadDetailLoaded(tid, force, silent) {
       if (!tid || !RCT_UUID_EXACT_RE.test(tid)) return;
       const prev = rctThreadDetailCache.get(tid);
-      if (prev && prev.loading) return;
+      if (prev && prev.inFlight) return;
       if (!force && prev && Date.now() - prev.at < 3000) return;
-      rctThreadDetailCache.set(tid, { loading: true, at: Date.now(), data: prev?.data || null, error: '' });
-      if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
+      const showSpinner = !silent || !prev?.data;
+      rctThreadDetailCache.set(tid, { loading: showSpinner, inFlight: true, at: Date.now(), data: prev?.data || null, error: '' });
+      if (showSpinner && !paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
       requestRemoteThreadDetailViaBridge(tid, force).then(res => {
         if (res && res.ok) {
-          rctThreadDetailCache.set(tid, { loading: false, at: Date.now(), data: res, error: '' });
+          rctThreadDetailCache.set(tid, { loading: false, inFlight: false, at: Date.now(), data: res, error: '' });
           if (res.title && activeProjectId) recordThread(activeProjectId, tid, res.title, res.runState || 'RUN_STATE_IDLE');
         } else {
-          rctThreadDetailCache.set(tid, { loading: false, at: Date.now(), data: prev?.data || null, error: res?.error || '' });
+          rctThreadDetailCache.set(tid, { loading: false, inFlight: false, at: Date.now(), data: prev?.data || null, error: res?.error || '' });
         }
         if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
       }).catch(() => {
-        rctThreadDetailCache.set(tid, { loading: false, at: Date.now(), data: prev?.data || null, error: '조회 실패' });
+        rctThreadDetailCache.set(tid, { loading: false, inFlight: false, at: Date.now(), data: prev?.data || null, error: '조회 실패' });
         if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
       });
     }
@@ -2921,20 +2923,33 @@
         if (!detState || (!detState.loading && !detState.data && Date.now() - detState.at > 4000)) {
           rctEnsureThreadDetailLoaded(cur.id, false);
         }
-        if (rctThreadDetailAutoTimer) { clearTimeout(rctThreadDetailAutoTimer); rctThreadDetailAutoTimer = null; }
+        if (threadAutoPollTid !== cur.id && rctThreadDetailAutoTimer) {
+          clearTimeout(rctThreadDetailAutoTimer);
+          rctThreadDetailAutoTimer = null;
+          threadAutoPollTid = '';
+        }
         if (!paneCollapsed && activePaneTab === 'threads' && document.visibilityState !== 'hidden') {
-          const pollMs = isRunning ? 2500 : 4000;
-          rctThreadDetailAutoTimer = setTimeout(() => {
-            if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === cur.id && document.visibilityState !== 'hidden') {
-              rctEnsureThreadDetailLoaded(cur.id, true);
-            }
-          }, pollMs);
+          if (!rctThreadDetailAutoTimer) {
+            threadAutoPollTid = cur.id;
+            const pollMs = isRunning ? 2500 : 4000;
+            rctThreadDetailAutoTimer = setTimeout(() => {
+              rctThreadDetailAutoTimer = null;
+              threadAutoPollTid = '';
+              if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === cur.id && document.visibilityState !== 'hidden') {
+                rctEnsureThreadDetailLoaded(cur.id, true, true);
+              }
+            }, pollMs);
+          }
+        } else if (rctThreadDetailAutoTimer) {
+          clearTimeout(rctThreadDetailAutoTimer);
+          rctThreadDetailAutoTimer = null;
+          threadAutoPollTid = '';
         }
 
         syncComposerSlot(true, cur.id);
         const items = detState?.data?.items || [];
         const lastItem = items[items.length - 1];
-        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${lastItem?.text?.length || 0}|${lastItem?.text?.slice(-30) || ''}|${detState?.error || ''}`;
+        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${lastItem?.kind || ''}|${lastItem?.text?.length || 0}|${lastItem?.text?.slice(-80) || ''}|${detState?.error || ''}`;
         if (bodyEl.dataset.agDetailSig !== sig) {
           const prevScroller = bodyEl.querySelector('.ag-thread-scroller');
           const wasSameThread = Boolean(prevScroller && prevScroller.dataset.agThreadId === cur.id);

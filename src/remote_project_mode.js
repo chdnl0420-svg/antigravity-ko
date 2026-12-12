@@ -681,16 +681,30 @@
       return { ok: true, threadId: tid, runState, title, stepCount, items };
     }
 
-    async function rctSendRemoteThreadMessage(threadId, text) {
+    async function rctSendRemoteThreadMessage(threadId, text, media) {
       const tid = String(threadId || '').trim();
       const msg = String(text || '').trim();
+      const cleanMedia = Array.isArray(media)
+        ? media
+            .filter(m => m && typeof m === 'object' && String(m.inlineData || '').trim())
+            .map(m => {
+              const item = {
+                mimeType: String(m.mimeType || 'image/png').trim() || 'image/png',
+                inlineData: String(m.inlineData).trim(),
+              };
+              if (m.description) item.description = String(m.description).slice(0, 200);
+              return item;
+            })
+        : [];
       if (!RCT_UUID_EXACT_RE.test(tid)) return { ok: false, error: '올바른 스레드 ID가 아닙니다.' };
-      if (!msg) return { ok: false, error: '메시지를 입력해 주세요.' };
+      if (!msg && cleanMedia.length === 0) return { ok: false, error: '메시지 또는 이미지를 입력해 주세요.' };
       if (!rctProxySpy.url || !rctProxySpy.uuid) return { ok: false, error: '원격 프록시 세션 대기 중' };
-      const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage', {
+      const body = {
         cascadeId: tid,
-        items: [{ text: msg }],
-      }).catch(() => null);
+        items: msg ? [{ text: msg }] : [],
+      };
+      if (cleanMedia.length > 0) body.media = cleanMedia;
+      const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage', body).catch(() => null);
       if (!res) return { ok: false, error: '메시지 전송 실패' };
       return { ok: true, threadId: tid };
     }
@@ -721,7 +735,7 @@
           }
         } else if (ev.data.type === 'AG_THREAD_SEND_REQUEST') {
           try {
-            const res = await rctSendRemoteThreadMessage(ev.data.threadId, ev.data.text);
+            const res = await rctSendRemoteThreadMessage(ev.data.threadId, ev.data.text, ev.data.media);
             ev.source.postMessage({ type: 'AG_THREAD_SEND_RESPONSE', reqId: ev.data.reqId, ...res }, '*');
           } catch {
             ev.source.postMessage({ type: 'AG_THREAD_SEND_RESPONSE', reqId: ev.data.reqId, ok: false, error: '메시지 전송 실패' }, '*');
@@ -761,14 +775,15 @@
       });
     }
 
-    function requestRemoteThreadSendViaBridge(threadId, text) {
+    function requestRemoteThreadSendViaBridge(threadId, text, media) {
       return new Promise(resolve => {
         try {
           const tid = String(threadId || '').trim();
           const msg = String(text || '').trim();
-          if (!RCT_UUID_EXACT_RE.test(tid) || !msg) { resolve({ ok: false, error: '전송할 내용이 없습니다.' }); return; }
+          const mediaList = Array.isArray(media) ? media : [];
+          if (!RCT_UUID_EXACT_RE.test(tid) || (!msg && mediaList.length === 0)) { resolve({ ok: false, error: '전송할 내용이 없습니다.' }); return; }
           if (window === window.top) {
-            rctSendRemoteThreadMessage(tid, msg).then(resolve).catch(() => resolve({ ok: false, error: '전송 실패' }));
+            rctSendRemoteThreadMessage(tid, msg, mediaList).then(resolve).catch(() => resolve({ ok: false, error: '전송 실패' }));
             return;
           }
           const reqId = 'rtsend_' + Math.random().toString(36).slice(2);
@@ -785,9 +800,9 @@
               finish(ev.data);
             }
           };
-          const timer = setTimeout(() => finish({ ok: false, error: '전송 시간 초과' }), 10000);
+          const timer = setTimeout(() => finish({ ok: false, error: '전송 시간 초과' }), 15000);
           window.addEventListener('message', onMsg);
-          window.top.postMessage({ type: 'AG_THREAD_SEND_REQUEST', reqId, threadId: tid, text: msg }, '*');
+          window.top.postMessage({ type: 'AG_THREAD_SEND_REQUEST', reqId, threadId: tid, text: msg, media: mediaList }, '*');
         } catch {
           resolve({ ok: false, error: '전송 실패' });
         }
@@ -795,6 +810,7 @@
     }
 
     const rctThreadDrafts = new Map();
+    const rctThreadAttachments = new Map();
     function resolveThreadIdFromChatLink(linkEl, curProjId, threads) {
       if (!linkEl) return '';
       const pLow = String(curProjId || '').toLowerCase();
@@ -2289,10 +2305,88 @@
       }
     }
 
-    let composerEl = null, composerTa = null, composerSendBtn = null, composerErrEl = null, composerMetaEl = null, composerBoundTid = '', isSending = false;
+    let composerEl = null, composerTa = null, composerSendBtn = null, composerErrEl = null, composerAttachRow = null, composerFileInput = null, composerAttachBtn = null, composerMicBtn = null, composerBoundTid = '', isSending = false, voiceRec = null, isVoiceListening = false;
+    function makeComposerSvg(kind) {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '17');
+      svg.setAttribute('height', '17');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      if (kind === 'plus') {
+        const l1 = document.createElementNS(NS, 'line');
+        l1.setAttribute('x1', '12'); l1.setAttribute('y1', '5'); l1.setAttribute('x2', '12'); l1.setAttribute('y2', '19');
+        const l2 = document.createElementNS(NS, 'line');
+        l2.setAttribute('x1', '5'); l2.setAttribute('y1', '12'); l2.setAttribute('x2', '19'); l2.setAttribute('y2', '12');
+        svg.append(l1, l2);
+      } else if (kind === 'mic') {
+        const p1 = document.createElementNS(NS, 'path');
+        p1.setAttribute('d', 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z');
+        const p2 = document.createElementNS(NS, 'path');
+        p2.setAttribute('d', 'M19 10v2a7 7 0 0 1-14 0v-2');
+        const l1 = document.createElementNS(NS, 'line');
+        l1.setAttribute('x1', '12'); l1.setAttribute('y1', '19'); l1.setAttribute('x2', '12'); l1.setAttribute('y2', '22');
+        svg.append(p1, p2, l1);
+      }
+      return svg;
+    }
+    function getThreadAttachments(tid) {
+      if (!tid) return [];
+      return rctThreadAttachments.get(tid) || [];
+    }
+    function renderComposerAttachments() {
+      if (!composerAttachRow) return;
+      while (composerAttachRow.firstChild) composerAttachRow.removeChild(composerAttachRow.firstChild);
+      const list = getThreadAttachments(composerBoundTid);
+      composerAttachRow.style.display = list.length ? 'flex' : 'none';
+      for (let i = 0; i < list.length; i++) {
+        const att = list[i];
+        const chip = document.createElement('div');
+        chip.style.cssText = 'position:relative;width:48px;height:48px;border-radius:10px;border:1px solid rgba(148,163,184,0.28);background:#0f172a;flex:0 0 auto;';
+        const img = document.createElement('img');
+        img.src = att.objectUrl;
+        img.alt = att.name || 'image';
+        img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:9px;display:block;';
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.setAttribute('aria-label', '첨부 이미지 삭제');
+        rm.style.cssText = 'position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:1px solid rgba(148,163,184,0.45);background:#0f172a;color:#f8fafc;font-size:12px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;';
+        rm.addEventListener('click', () => {
+          const arr = getThreadAttachments(composerBoundTid);
+          const idx = arr.findIndex(x => x.id === att.id);
+          if (idx >= 0) {
+            try { URL.revokeObjectURL(arr[idx].objectUrl); } catch {}
+            arr.splice(idx, 1);
+            if (!arr.length) rctThreadAttachments.delete(composerBoundTid);
+            else rctThreadAttachments.set(composerBoundTid, arr);
+          }
+          renderComposerAttachments();
+          syncComposerSendBtn();
+        });
+        chip.append(img, rm);
+        composerAttachRow.appendChild(chip);
+      }
+    }
+    function stopVoiceInput() {
+      isVoiceListening = false;
+      if (voiceRec) {
+        try { voiceRec.stop(); } catch {}
+        voiceRec = null;
+      }
+      if (composerMicBtn) {
+        composerMicBtn.style.background = 'transparent';
+        composerMicBtn.style.color = '#94a3b8';
+      }
+    }
     function syncComposerSendBtn() {
       if (!composerSendBtn || !composerTa) return;
-      const locked = isSending || !composerTa.value.trim();
+      const hasAttachments = getThreadAttachments(composerBoundTid).length > 0;
+      const locked = isSending || (!composerTa.value.trim() && !hasAttachments);
       composerSendBtn.disabled = locked;
       composerSendBtn.style.background = locked ? '#334155' : '#3b82f6';
       composerSendBtn.style.opacity = locked ? '0.6' : '1';
@@ -2302,16 +2396,17 @@
       if (!composerEl || !composerTa) return;
       const show = Boolean(visible && tid);
       composerEl.style.display = show ? 'flex' : 'none';
-      if (!show) return;
-      if (composerMetaEl) {
-        const curTh = getThreadsForProject(activeProjectId).find(t => t.id === tid);
-        composerMetaEl.textContent = curTh?.title ? `↳ ${curTh.title}` : '스레드 입력';
+      if (!show) {
+        stopVoiceInput();
+        return;
       }
       if (composerBoundTid !== tid) {
+        stopVoiceInput();
         composerBoundTid = tid;
         composerTa.value = rctThreadDrafts.get(tid) || '';
         composerTa.style.height = 'auto';
         if (composerErrEl) composerErrEl.style.display = 'none';
+        renderComposerAttachments();
         syncComposerSendBtn();
       }
     }
@@ -2357,12 +2452,51 @@
 
       bodyEl = document.createElement('div'); bodyEl.className = 'ag-rct-body';
 
-      // 영구 하단 고정 스레드 입력 슬롯 (CT 기본 입력창과 동일한 둥근 카드 스타일, 3.5초 자동 새로고침 시 파괴 안 됨)
+      // 영구 하단 고정 스레드 입력 슬롯 (CT 기본 입력창과 동일한 둥근 카드 + 첨부 + 음성 + 전송 버튼, 3.5초 자동 새로고침 시 파괴 안 됨)
       composerEl = document.createElement('div');
       composerEl.className = 'ag-rct-composer';
       composerEl.style.cssText = 'display:none;flex:0 0 auto;border-top:1px solid rgba(148,163,184,0.14);padding:8px 10px 10px;background:#0d1017;flex-direction:column;gap:4px;';
       const compCard = document.createElement('div');
       compCard.className = 'ag-rct-comp-card';
+      composerAttachRow = document.createElement('div');
+      composerAttachRow.style.cssText = 'display:none;flex-wrap:wrap;gap:6px;padding-bottom:2px;';
+      composerFileInput = document.createElement('input');
+      composerFileInput.type = 'file';
+      composerFileInput.accept = 'image/*';
+      composerFileInput.multiple = true;
+      composerFileInput.style.display = 'none';
+      composerFileInput.addEventListener('change', () => {
+        const tid = composerBoundTid;
+        const files = Array.from(composerFileInput.files || []);
+        composerFileInput.value = '';
+        if (!tid || !files.length) return;
+        for (const f of files) {
+          if (!f || (f.type && !f.type.startsWith('image/'))) continue;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const dataUrl = String(reader.result || '');
+            const commaIdx = dataUrl.indexOf(',');
+            const inlineData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1).trim() : '';
+            if (!inlineData) return;
+            const objectUrl = URL.createObjectURL(f);
+            const arr = getThreadAttachments(tid).slice();
+            arr.push({
+              id: 'att_' + Math.random().toString(36).slice(2),
+              name: f.name || 'image.png',
+              mimeType: f.type || 'image/png',
+              inlineData,
+              objectUrl,
+            });
+            rctThreadAttachments.set(tid, arr);
+            if (composerBoundTid === tid) {
+              if (composerErrEl) composerErrEl.style.display = 'none';
+              renderComposerAttachments();
+              syncComposerSendBtn();
+            }
+          };
+          reader.readAsDataURL(f);
+        }
+      });
       composerTa = document.createElement('textarea');
       composerTa.rows = 1;
       composerTa.placeholder = '스레드에 메시지 보내기…';
@@ -2371,12 +2505,65 @@
       compBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
       const compLeft = document.createElement('div');
       compLeft.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden;';
-      composerMetaEl = document.createElement('span');
-      composerMetaEl.style.cssText = 'font-size:11px;color:#94a3b8;background:rgba(148,163,184,0.12);padding:2px 8px;border-radius:999px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;';
-      composerMetaEl.textContent = '스레드 입력';
+      composerAttachBtn = document.createElement('button');
+      composerAttachBtn.type = 'button';
+      composerAttachBtn.setAttribute('aria-label', '이미지 첨부');
+      composerAttachBtn.title = '이미지 첨부';
+      composerAttachBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:none;background:transparent;color:#94a3b8;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;transition:background 140ms ease,color 140ms ease;';
+      composerAttachBtn.appendChild(makeComposerSvg('plus'));
+      composerAttachBtn.addEventListener('click', () => { composerFileInput.click(); });
       composerErrEl = document.createElement('span');
       composerErrEl.style.cssText = 'display:none;font-size:11px;color:#fca5a5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-      compLeft.append(composerMetaEl, composerErrEl);
+      compLeft.append(composerAttachBtn, composerErrEl);
+      const compRight = document.createElement('div');
+      compRight.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;gap:6px;';
+      composerMicBtn = document.createElement('button');
+      composerMicBtn.type = 'button';
+      composerMicBtn.setAttribute('aria-label', '음성 입력');
+      composerMicBtn.title = '음성 입력';
+      composerMicBtn.style.cssText = 'flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:none;background:transparent;color:#94a3b8;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;transition:background 140ms ease,color 140ms ease;';
+      composerMicBtn.appendChild(makeComposerSvg('mic'));
+      composerMicBtn.addEventListener('click', () => {
+        if (isVoiceListening) {
+          stopVoiceInput();
+          return;
+        }
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          composerErrEl.textContent = '이 환경에서는 음성 입력을 지원하지 않습니다.';
+          composerErrEl.style.display = 'inline';
+          return;
+        }
+        try {
+          const rec = new SR();
+          rec.lang = 'ko-KR';
+          rec.interimResults = true;
+          rec.continuous = false;
+          const baseVal = composerTa.value;
+          rec.onresult = ev => {
+            let transcript = '';
+            for (let i = 0; i < ev.results.length; i++) transcript += ev.results[i][0]?.transcript || '';
+            const sep = baseVal && !/\s$/.test(baseVal) ? ' ' : '';
+            composerTa.value = baseVal + sep + transcript;
+            if (composerBoundTid) rctThreadDrafts.set(composerBoundTid, composerTa.value);
+            composerTa.style.height = 'auto';
+            composerTa.style.height = Math.min(120, Math.max(22, composerTa.scrollHeight)) + 'px';
+            syncComposerSendBtn();
+          };
+          rec.onerror = () => { stopVoiceInput(); };
+          rec.onend = () => { stopVoiceInput(); };
+          voiceRec = rec;
+          isVoiceListening = true;
+          composerMicBtn.style.background = 'rgba(239, 68, 68, 0.22)';
+          composerMicBtn.style.color = '#f87171';
+          composerErrEl.style.display = 'none';
+          rec.start();
+        } catch {
+          stopVoiceInput();
+          composerErrEl.textContent = '음성 입력을 시작할 수 없습니다.';
+          composerErrEl.style.display = 'inline';
+        }
+      });
       composerSendBtn = document.createElement('button');
       composerSendBtn.type = 'button';
       composerSendBtn.textContent = '→';
@@ -2388,31 +2575,34 @@
         composerTa.style.height = 'auto';
         composerTa.style.height = Math.min(120, Math.max(22, composerTa.scrollHeight)) + 'px';
         composerErrEl.style.display = 'none';
-        composerMetaEl.style.display = '';
         syncComposerSendBtn();
       });
       const doSend = async () => {
         if (isSending) return;
         const tid = composerBoundTid;
         const msg = composerTa.value.trim();
-        if (!tid || !msg) return;
+        const atts = getThreadAttachments(tid);
+        if (!tid || (!msg && atts.length === 0)) return;
+        stopVoiceInput();
         isSending = true;
         composerErrEl.style.display = 'none';
-        composerMetaEl.style.display = '';
         syncComposerSendBtn();
         try {
-          const res = await requestRemoteThreadSendViaBridge(tid, msg);
+          const mediaPayload = atts.map(a => ({ mimeType: a.mimeType, inlineData: a.inlineData, description: a.name }));
+          const res = await requestRemoteThreadSendViaBridge(tid, msg, mediaPayload);
           if (res && res.ok) {
+            for (const a of atts) { try { URL.revokeObjectURL(a.objectUrl); } catch {} }
+            rctThreadAttachments.delete(tid);
             if (composerBoundTid === tid) {
               composerTa.value = '';
               composerTa.style.height = 'auto';
+              renderComposerAttachments();
             }
             rctThreadDrafts.delete(tid);
             const detTitle = rctThreadDetailCache.get(tid)?.data?.title || '스레드';
             if (activeProjectId) recordThread(activeProjectId, tid, detTitle, 'RUN_STATE_RUNNING');
             setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 650);
           } else {
-            composerMetaEl.style.display = 'none';
             composerErrEl.textContent = res?.error || '메시지를 전송하지 못했습니다.';
             composerErrEl.style.display = 'inline';
           }
@@ -2428,8 +2618,9 @@
         }
       });
       composerSendBtn.addEventListener('click', () => { void doSend(); });
-      compBar.append(compLeft, composerSendBtn);
-      compCard.append(composerTa, compBar);
+      compRight.append(composerMicBtn, composerSendBtn);
+      compBar.append(compLeft, compRight);
+      compCard.append(composerAttachRow, composerTa, compBar, composerFileInput);
       composerEl.appendChild(compCard);
 
       paneEl.append(tabRow, tbarEl, bodyEl, composerEl);

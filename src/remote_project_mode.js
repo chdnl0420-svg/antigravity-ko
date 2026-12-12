@@ -607,6 +607,19 @@
       return threads.slice();
     }
 
+    function rctIsInternalSystemNotification(text) {
+      const t = String(text || '').trim();
+      if (!t) return true;
+      if (/^The following is a\s*<SYSTEM_MESSAGE>/i.test(t)) return true;
+      if (/<SYSTEM_MESSAGE>/i.test(t)) return true;
+      if (/^\[Message\]\s*timestamp=/i.test(t)) return true;
+      if (/Task id\s+"[^"]+"\s+finished with result:/i.test(t)) return true;
+      if (/Command exited with code\s+-?\d+/i.test(t)) return true;
+      if (/^\[SYSTEM_NOTIFICATION\]/i.test(t)) return true;
+      if (/sender=[^\s]+\/task-\d+/i.test(t)) return true;
+      return false;
+    }
+
     function rctParseTrajectoryStepsToItems(steps) {
       const items = [];
       if (!Array.isArray(steps)) return items;
@@ -616,13 +629,17 @@
         const status = String(s.status || '');
         const time = String(s.metadata?.completedAt || s.metadata?.createdAt || s.metadata?.startedAt || '');
         if (type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' && s.systemMessage?.message) {
-          let msg = String(s.systemMessage.message || '').trim();
+          const rawMsg = String(s.systemMessage.message || '').trim();
+          if (/sender=[^\s]+\/task-\d+/i.test(rawMsg)) continue;
+          let msg = rawMsg;
           const cm = /content=([\s\S]+)$/.exec(msg);
           if (cm) msg = cm[1].trim();
-          if (msg) items.push({ kind: 'instruction', label: '상위 지시', text: msg.slice(0, 1200), status, time });
+          if (!msg || rctIsInternalSystemNotification(msg)) continue;
+          items.push({ kind: 'instruction', label: '상위 지시', text: msg.slice(0, 1200), status, time });
         } else if (type === 'CORTEX_STEP_TYPE_USER_INPUT' && s.userInput) {
           const txt = String(s.userInput.userResponse || s.userInput.text || s.userInput.items?.map(x => x?.text || '').join('\n') || '').trim();
-          if (txt) items.push({ kind: 'instruction', label: '지시', text: txt.slice(0, 1200), status, time });
+          if (!txt || rctIsInternalSystemNotification(txt)) continue;
+          items.push({ kind: 'instruction', label: '지시', text: txt.slice(0, 1200), status, time });
         } else if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && s.plannerResponse) {
           const resp = String(s.plannerResponse.modifiedResponse || s.plannerResponse.response || '').trim();
           if (resp) {
@@ -652,6 +669,105 @@
       return items.slice(-40);
     }
 
+    function rctExtractTaskChecklistFromSteps(steps) {
+      if (!Array.isArray(steps) || !steps.length) return [];
+      const normStatus = raw => {
+        const s = String(raw || '').toLowerCase().trim();
+        if (s === 'done' || s === 'completed' || s === 'complete' || s === 'x') return 'done';
+        if (s === 'in_progress' || s === 'in-progress' || s === 'running' || s === 'active' || s === '/') return 'in_progress';
+        return 'pending';
+      };
+      const normList = arr => {
+        if (!Array.isArray(arr)) return [];
+        const out = [];
+        for (const it of arr) {
+          if (!it || typeof it !== 'object') continue;
+          const label = String(it.step || it.label || it.title || it.text || it.description || '').trim();
+          if (!label) continue;
+          out.push({ label: label.slice(0, 140), status: normStatus(it.status) });
+        }
+        return out;
+      };
+      let latest = [];
+      for (const s of steps) {
+        if (!s || typeof s !== 'object') continue;
+        if (Array.isArray(s.plannerResponse?.toolCalls)) {
+          for (const tc of s.plannerResponse.toolCalls) {
+            const name = String(tc?.name || '').toLowerCase();
+            if (name !== 'update_steps') continue;
+            let args = tc.args || tc.arguments || null;
+            if (!args && typeof tc.argumentsJson === 'string') {
+              try { args = JSON.parse(tc.argumentsJson); } catch {}
+            }
+            const parsed = normList(args?.steps || args?.items);
+            if (parsed.length) latest = parsed;
+          }
+        }
+        if (s.generic) {
+          const gName = String(s.generic.toolName || s.generic.name || '').toLowerCase();
+          if (gName === 'update_steps') {
+            const parsed = normList(s.generic.args?.steps || s.generic.args?.items);
+            if (parsed.length) latest = parsed;
+          }
+        }
+      }
+      if (latest.length) return latest.slice(0, 20);
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const resp = String(steps[i]?.plannerResponse?.modifiedResponse || steps[i]?.plannerResponse?.response || '');
+        if (!resp) continue;
+        const lines = resp.split(/\r?\n/);
+        const md = [];
+        for (const line of lines) {
+          const m = /^\s*[-*]\s+\[([ xX\/])\]\s+(.+)$/.exec(line);
+          if (m) md.push({ label: m[2].trim().slice(0, 140), status: normStatus(m[1]) });
+        }
+        if (md.length >= 2) return md.slice(0, 20);
+      }
+      return [];
+    }
+
+    function rctExtractActiveActionFromSteps(steps, runState) {
+      if (runState !== 'RUN_STATE_RUNNING' || !Array.isArray(steps) || !steps.length) return '';
+      const isStepRunning = st => /RUNNING|PENDING|GENERATING|IN_PROGRESS/i.test(String(st || ''));
+      const summarizeStep = s => {
+        if (!s || typeof s !== 'object') return '';
+        const type = String(s.type || '');
+        if (type === 'CORTEX_STEP_TYPE_RUN_COMMAND' && s.runCommand) {
+          const sum = String(s.runCommand.toolSummary || '').trim();
+          const cmd = String(s.runCommand.commandLine || '').trim().replace(/\s+/g, ' ');
+          return (sum || cmd).slice(0, 64);
+        }
+        if (type === 'CORTEX_STEP_TYPE_GENERIC' && s.generic) {
+          const g = s.generic;
+          const sum = String(g.args?.toolSummary || g.args?.Path || '').trim();
+          const name = String(g.toolName || g.name || '').trim();
+          return (sum || name).slice(0, 64);
+        }
+        if (/VIEW_FILE|EDIT_FILE|WRITE_TO_FILE|GREP_SEARCH|FIND_BY_NAME/i.test(type)) {
+          const body = s.viewFile || s.editFile || s.writeToFile || s.grepSearch || s.findByName || {};
+          const p = String(body.absolutePath || body.path || body.targetFile || body.query || '').trim();
+          const base = p ? p.split(/[\\/]/).pop() : '';
+          if (/EDIT_FILE/i.test(type)) return base ? `${base} 수정` : '파일 수정';
+          if (/WRITE_TO_FILE/i.test(type)) return base ? `${base} 작성` : '파일 작성';
+          if (/VIEW_FILE/i.test(type)) return base ? `${base} 읽는 중` : '파일 읽기';
+          if (/GREP_SEARCH|FIND_BY_NAME/i.test(type)) return base ? `${base} 검색` : '코드 검색';
+        }
+        if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && Array.isArray(s.plannerResponse?.toolCalls) && s.plannerResponse.toolCalls.length) {
+          const lastTc = s.plannerResponse.toolCalls[s.plannerResponse.toolCalls.length - 1];
+          return String(lastTc?.name || '').slice(0, 64);
+        }
+        return '';
+      };
+      for (let i = steps.length - 1; i >= Math.max(0, steps.length - 4); i--) {
+        if (isStepRunning(steps[i]?.status)) {
+          const txt = summarizeStep(steps[i]);
+          if (txt) return txt;
+        }
+      }
+      const lastTxt = summarizeStep(steps[steps.length - 1]);
+      return lastTxt || '';
+    }
+
     async function rctFetchRemoteThreadDetail(threadId) {
       const tid = String(threadId || '').trim();
       if (!RCT_UUID_EXACT_RE.test(tid)) return { ok: false, threadId: tid, items: [], error: 'INVALID_THREAD_ID' };
@@ -677,8 +793,11 @@
       }).catch(() => null);
       if (!stepsRes) return { ok: false, threadId: tid, runState, title, stepCount, items: [], error: '스레드 내용 조회 실패' };
       const sRoot = stepsRes.data && (stepsRes.data.response || stepsRes.data);
-      const items = rctParseTrajectoryStepsToItems(sRoot?.steps || []);
-      return { ok: true, threadId: tid, runState, title, stepCount, items };
+      const rawSteps = sRoot?.steps || [];
+      const items = rctParseTrajectoryStepsToItems(rawSteps);
+      const taskSteps = rctExtractTaskChecklistFromSteps(rawSteps);
+      const activeAction = rctExtractActiveActionFromSteps(rawSteps, runState);
+      return { ok: true, threadId: tid, runState, title, stepCount, items, taskSteps, activeAction };
     }
 
     const rctRemoteImgCache = new Map();
@@ -2413,7 +2532,7 @@
         .ag-rct-item:hover { background: linear-gradient(90deg, rgba(99, 102, 241, 0.24), rgba(99, 102, 241, 0.08)) !important; }
         .ag-rct-item.active { background: linear-gradient(90deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.12)) !important; border-color: rgba(165, 180, 252, 0.65) !important; color: #fff !important; font-weight: 600 !important; }
         .ag-rct-item.archived { opacity: 0.76 !important; border-left-color: #64748b !important; background: rgba(148, 163, 184, 0.08) !important; }
-        .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        .ag-rct-item-name { flex: 1 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; text-align: left !important; }
         .ag-rct-time { margin-left: auto !important; flex-shrink: 0 !important; font-size: 11px !important; font-weight: 400 !important; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; font-variant-numeric: tabular-nums !important; color: rgba(255, 255, 255, 0.45) !important; white-space: nowrap !important; }
         .ag-rct-empty { padding: 6px 8px !important; font-size: 11.5px !important; color: #64748b !important; }
         .ag-rct-arch-toggle { display: flex !important; align-items: center !important; justify-content: space-between !important; width: 100% !important; padding: 5px 8px !important; margin-top: 2px !important; border-radius: 6px !important; border: 1px dashed rgba(148, 163, 184, 0.22) !important; background: transparent !important; color: #94a3b8 !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; box-sizing: border-box !important; }
@@ -2446,7 +2565,7 @@
         .ag-rct-tab.active { background: rgba(99, 102, 241, 0.2) !important; border-color: rgba(129, 140, 248, 0.38) !important; color: #e0e7ff !important; font-weight: 600 !important; }
         .ag-rct-spacer { flex: 1 1 auto !important; }
         .ag-rct-tbar { position: relative !important; display: flex !important; align-items: center !important; gap: 6px !important; height: 40px !important; padding: 0 10px !important; border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important; background: #111520 !important; flex-shrink: 0 !important; }
-        .ag-rct-select { display: flex !important; align-items: center !important; gap: 7px !important; flex: 1 1 auto !important; min-width: 0 !important; height: 28px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.2) !important; background: rgba(255, 255, 255, 0.04) !important; color: #f1f5f9 !important; font-size: 12px !important; cursor: pointer !important; }
+        .ag-rct-select { display: flex !important; align-items: center !important; gap: 7px !important; flex: 1 1 auto !important; min-width: 0 !important; height: 28px !important; padding: 0 8px !important; border-radius: 6px !important; border: 1px solid rgba(148, 163, 184, 0.2) !important; background: rgba(255, 255, 255, 0.04) !important; color: #f1f5f9 !important; font-size: 12px !important; cursor: pointer !important; text-align: left !important; }
         .ag-rct-open-btn { height: 26px !important; padding: 0 10px !important; border-radius: 6px !important; border: 1px solid rgba(129, 140, 248, 0.38) !important; background: rgba(99, 102, 241, 0.2) !important; color: #e0e7ff !important; font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important; white-space: nowrap !important; flex-shrink: 0 !important; }
         .ag-rct-open-btn.primary { border-color: transparent !important; background: #4f46e5 !important; color: #fff !important; height: 30px !important; padding: 0 12px !important; font-size: 12px !important; }
         .ag-rct-open-btn.sec { border-color: rgba(148, 163, 184, 0.25) !important; background: transparent !important; color: #cbd5e1 !important; height: 30px !important; padding: 0 12px !important; font-size: 12px !important; }
@@ -2566,6 +2685,75 @@
     }
 
     const expandedToolGroups = new Set();
+    const collapsedChecklistThreads = new Set();
+    let tabRefreshBtn = null;
+
+    function buildChecklistBar(tid, taskSteps) {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'flex:0 0 auto;border-bottom:1px solid rgba(148,163,184,0.14);background:#10141f;padding:7px 12px;display:flex;flex-direction:column;gap:6px;';
+      const doneCnt = taskSteps.filter(s => s && s.status === 'done').length;
+      let collapsed = collapsedChecklistThreads.has(tid);
+
+      const hdr = document.createElement('button');
+      hdr.type = 'button';
+      hdr.style.cssText = 'width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;border:none;background:transparent;color:#e2e8f0;font-size:12px;font-weight:600;cursor:pointer;text-align:left;';
+      const leftLbl = document.createElement('span');
+      leftLbl.textContent = `작업 목록 ${doneCnt}/${taskSteps.length}`;
+      const rightLbl = document.createElement('span');
+      rightLbl.style.cssText = 'font-size:11px;font-weight:500;color:#94a3b8;';
+      rightLbl.textContent = collapsed ? '▸ 펼치기' : '▾ 접기';
+      hdr.append(leftLbl, rightLbl);
+
+      const listEl = document.createElement('div');
+      listEl.style.cssText = `display:${collapsed ? 'none' : 'flex'};flex-direction:column;gap:5px;max-height:140px;overflow-y:auto;padding-top:2px;`;
+      for (const st of taskSteps) {
+        if (!st || !st.label) continue;
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.4;min-width:0;';
+        const mark = document.createElement('span');
+        mark.style.cssText = 'flex:0 0 auto;width:14px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;';
+        const txt = document.createElement('span');
+        txt.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        txt.textContent = st.label;
+        if (st.status === 'done') {
+          mark.textContent = '✓';
+          mark.style.color = '#4ade80';
+          txt.style.color = '#94a3b8';
+          txt.style.textDecoration = 'line-through';
+          txt.style.opacity = '0.72';
+          row.append(mark, txt);
+        } else if (st.status === 'in_progress') {
+          const dot = document.createElement('span');
+          dot.style.cssText = 'width:7px;height:7px;border-radius:50%;background:#60a5fa;box-shadow:0 0 6px rgba(96,165,250,0.7);display:inline-block;';
+          mark.appendChild(dot);
+          txt.style.color = '#f1f5f9';
+          const badge = document.createElement('span');
+          badge.style.cssText = 'flex:0 0 auto;font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,0.18);color:#93c5fd;';
+          badge.textContent = '진행 중';
+          row.append(mark, txt, badge);
+        } else {
+          const dot = document.createElement('span');
+          dot.style.cssText = 'width:7px;height:7px;border-radius:50%;background:#64748b;display:inline-block;';
+          mark.appendChild(dot);
+          txt.style.color = '#cbd5e1';
+          const badge = document.createElement('span');
+          badge.style.cssText = 'flex:0 0 auto;font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:rgba(148,163,184,0.16);color:#94a3b8;';
+          badge.textContent = '예정';
+          row.append(mark, txt, badge);
+        }
+        listEl.appendChild(row);
+      }
+
+      hdr.addEventListener('click', () => {
+        collapsed = !collapsed;
+        if (collapsed) collapsedChecklistThreads.add(tid);
+        else collapsedChecklistThreads.delete(tid);
+        listEl.style.display = collapsed ? 'none' : 'flex';
+        rightLbl.textContent = collapsed ? '▸ 펼치기' : '▾ 접기';
+      });
+      bar.append(hdr, listEl);
+      return bar;
+    }
     function groupThreadItems(items) {
       const out = [];
       if (!Array.isArray(items)) return out;
@@ -2706,9 +2894,18 @@
       tabContextBtn.addEventListener('click', () => { activePaneTab = 'context'; dropdownOpen = false; renderPane(); });
 
       const sp = document.createElement('span'); sp.className = 'ag-rct-spacer';
+      tabRefreshBtn = document.createElement('button');
+      tabRefreshBtn.type = 'button';
+      tabRefreshBtn.className = 'ag-rct-icon';
+      tabRefreshBtn.setAttribute('aria-label', '새로고침');
+      tabRefreshBtn.title = '새로고침';
+      tabRefreshBtn.textContent = '↻';
+      tabRefreshBtn.addEventListener('click', () => {
+        if (selectedThreadId) rctEnsureThreadDetailLoaded(selectedThreadId, true);
+      });
       const colB = document.createElement('button'); colB.type = 'button'; colB.className = 'ag-rct-icon'; colB.textContent = '◧';
       colB.addEventListener('click', () => { paneCollapsed = true; try { localStorage.setItem(COLLAPSED_KEY, '1'); } catch {} renderPane(); });
-      tabRow.append(tabThreadsBtn, tabContextBtn, sp, colB);
+      tabRow.append(tabThreadsBtn, tabContextBtn, sp, tabRefreshBtn, colB);
 
       tbarEl = document.createElement('div'); tbarEl.className = 'ag-rct-tbar';
       const selBtn = document.createElement('button'); selBtn.type = 'button'; selBtn.className = 'ag-rct-select';
@@ -2775,7 +2972,7 @@
       });
       composerTa = document.createElement('textarea');
       composerTa.rows = 1;
-      composerTa.placeholder = '스레드에 지시 보내기...';
+      composerTa.placeholder = '스레드에 지시 보내기 (@로 멘션, /로 작업 실행)';
       composerTa.style.cssText = 'width:100%;min-height:22px;max-height:120px;overflow-y:auto;resize:none;padding:0;border:none;background:transparent;color:#f1f5f9;font-size:13px;line-height:1.45;outline:none;font-family:inherit;box-sizing:border-box;';
       const compBar = document.createElement('div');
       compBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
@@ -3102,6 +3299,7 @@
         tabContextBtn.classList.toggle('active', activePaneTab === 'context');
       }
       if (tbarEl) tbarEl.style.display = activePaneTab === 'threads' ? 'flex' : 'none';
+      if (tabRefreshBtn) tabRefreshBtn.style.display = (activePaneTab === 'threads' && list.length > 0) ? 'inline-flex' : 'none';
       if (activePaneTab === 'context') {
         syncComposerSlot(false, '');
         renderContextBody(lbl);
@@ -3148,10 +3346,17 @@
           threadAutoPollTid = '';
         }
 
+        if (tabRefreshBtn) {
+          tabRefreshBtn.disabled = Boolean(detState?.loading);
+          tabRefreshBtn.style.opacity = detState?.loading ? '0.45' : '1';
+        }
         syncComposerSlot(true, cur.id);
         const items = detState?.data?.items || [];
+        const taskSteps = Array.isArray(detState?.data?.taskSteps) ? detState.data.taskSteps : [];
+        const activeAction = String(detState?.data?.activeAction || '').trim();
+        const taskSig = taskSteps.map(s => `${s.status}:${s.label}`).join(',');
         const lastItem = items[items.length - 1];
-        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${lastItem?.kind || ''}|${lastItem?.text?.length || 0}|${lastItem?.text?.slice(-80) || ''}|${detState?.error || ''}`;
+        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${lastItem?.kind || ''}|${lastItem?.text?.length || 0}|${lastItem?.text?.slice(-80) || ''}|${taskSig}|${activeAction}|${detState?.error || ''}`;
         if (bodyEl.dataset.agDetailSig !== sig) {
           const prevScroller = bodyEl.querySelector('.ag-thread-scroller');
           const wasSameThread = Boolean(prevScroller && prevScroller.dataset.agThreadId === cur.id);
@@ -3165,19 +3370,9 @@
           const wrap = document.createElement('div');
           wrap.style.cssText = 'flex:1 1 auto;min-height:0;display:flex;flex-direction:column;background:#0d1017;color:#e2e8f0;overflow:hidden;';
 
-          const subHdr = document.createElement('div');
-          subHdr.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.14);background:#111827;';
-          const badge = document.createElement('span');
-          badge.style.cssText = `font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:${isRunning ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.16)'};color:${isRunning ? '#86efac' : '#cbd5e1'};`;
-          badge.textContent = isRunning ? '● 실행 중' : '대기 중';
-          const refBtn = document.createElement('button');
-          refBtn.type = 'button';
-          refBtn.className = 'ag-rct-open-btn sec';
-          refBtn.style.cssText = 'height:24px;padding:0 8px;font-size:11px;';
-          refBtn.textContent = detState?.loading ? '불러오는 중…' : '새로고침';
-          refBtn.disabled = Boolean(detState?.loading);
-          refBtn.addEventListener('click', () => rctEnsureThreadDetailLoaded(cur.id, true));
-          subHdr.append(badge, refBtn);
+          if (taskSteps.length) {
+            wrap.appendChild(buildChecklistBar(cur.id, taskSteps));
+          }
 
           const scroller = document.createElement('div');
           scroller.className = 'ag-thread-scroller';
@@ -3230,6 +3425,7 @@
               } else if (entry.type === 'instruction') {
                 const it = entry.item;
                 const rawText = String(it.text || '');
+                if (rctIsInternalSystemNotification(rawText)) continue;
                 const uWrap = document.createElement('div');
                 uWrap.style.cssText = 'align-self:flex-end;max-width:88%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;';
                 const bubble = document.createElement('div');
@@ -3327,7 +3523,21 @@
             }
           }
 
-          wrap.append(subHdr, scroller);
+          wrap.appendChild(scroller);
+          if (isRunning && activeAction) {
+            const liveBar = document.createElement('div');
+            liveBar.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:6px 14px;border-top:1px solid rgba(148,163,184,0.1);background:#0f131d;color:#94a3b8;font-size:12px;';
+            const liveDot = document.createElement('span');
+            liveDot.className = 'ag-rct-dot running';
+            const liveTxt = document.createElement('span');
+            liveTxt.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            liveTxt.textContent = `${activeAction} 실행 중`;
+            const liveChev = document.createElement('span');
+            liveChev.style.cssText = 'flex:0 0 auto;opacity:0.75;font-size:13px;';
+            liveChev.textContent = '›';
+            liveBar.append(liveDot, liveTxt, liveChev);
+            wrap.appendChild(liveBar);
+          }
           bodyEl.appendChild(wrap);
           setTimeout(() => {
             try { scroller.scrollTop = wasNearBottom ? scroller.scrollHeight : prevScrollTop; } catch {}

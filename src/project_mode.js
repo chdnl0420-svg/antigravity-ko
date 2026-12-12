@@ -2646,7 +2646,10 @@
 
     function openLocalImageLightbox(dataUrl, fileName, filePath) {
       const prev = document.getElementById('ag-ko-local-img-modal');
-      if (prev) prev.remove();
+      if (prev) {
+        if (typeof prev.__agClose === 'function') prev.__agClose();
+        else prev.remove();
+      }
       modalOpen = true;
       syncThreadView();
       try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility', { detail: { open: true } })); } catch {}
@@ -2654,66 +2657,355 @@
       const bg = document.createElement('div');
       bg.id = 'ag-ko-local-img-modal';
       bg.setAttribute('data-ag-ko-skip', '1');
-      bg.style.cssText = 'position:fixed;inset:0;z-index:2147483090;background:rgba(2,6,23,0.9);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;gap:12px;';
+      bg.style.cssText = 'position:fixed;inset:0;z-index:2147483090;background:rgba(2,6,23,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:14px 18px;gap:10px;user-select:none;';
+
+      const mkBtn = (text, opts = {}) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        const bgCol = opts.bg || 'rgba(30,41,59,0.88)';
+        const brCol = opts.border || 'rgba(148,163,184,0.35)';
+        const fgCol = opts.color || '#e2e8f0';
+        b.style.cssText = `padding:${opts.pad || '5px 10px'};border-radius:7px;border:1px solid ${brCol};background:${bgCol};color:${fgCol};font-size:12px;font-weight:${opts.bold ? '600' : '500'};cursor:pointer;white-space:nowrap;`;
+        return b;
+      };
 
       const hdr = document.createElement('div');
-      hdr.style.cssText = 'width:min(90vw,920px);display:flex;align-items:center;justify-content:space-between;gap:10px;color:#f1f5f9;font-size:13px;font-weight:600;';
+      hdr.style.cssText = 'width:min(94vw,1080px);display:flex;align-items:center;justify-content:space-between;gap:8px;color:#f1f5f9;font-size:13px;font-weight:600;flex-wrap:wrap;';
       const titleEl = document.createElement('span');
-      titleEl.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;';
+      titleEl.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:120px;flex:1;';
       titleEl.textContent = fileName || '이미지 미리보기';
       titleEl.title = filePath || fileName || '';
-      const acts = document.createElement('div');
-      acts.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-shrink:0;';
 
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.textContent = '경로 복사';
-      copyBtn.style.cssText = 'padding:5px 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#cbd5e1;font-size:12px;cursor:pointer;';
-      copyBtn.addEventListener('click', () => {
+      const acts = document.createElement('div');
+      acts.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;';
+
+      const zoomOutBtn = mkBtn('-', { pad: '5px 9px', bold: true });
+      zoomOutBtn.title = '축소';
+      const zoomResetBtn = mkBtn('100%', { pad: '5px 9px' });
+      zoomResetBtn.title = '원래 크기(100%)';
+      const zoomInBtn = mkBtn('+', { pad: '5px 9px', bold: true });
+      zoomInBtn.title = '확대';
+
+      const markupToggleBtn = mkBtn('마크업', { border: 'rgba(129,140,248,0.45)', bg: 'rgba(79,70,229,0.2)', color: '#c7d2fe', bold: true });
+      const copyImgBtn = mkBtn('클립보드 복사', { border: 'rgba(52,211,153,0.45)', bg: 'rgba(16,185,129,0.18)', color: '#a7f3d0', bold: true });
+      const savePngBtn = mkBtn('PNG 저장', { border: 'rgba(96,165,250,0.45)', bg: 'rgba(59,130,246,0.18)', color: '#bfdbfe' });
+
+      const copyPathBtn = mkBtn('경로 복사');
+      copyPathBtn.addEventListener('click', () => {
         if (!filePath) return;
         navigator.clipboard?.writeText(filePath).then(() => {
-          copyBtn.textContent = '복사됨 ✓';
-          setTimeout(() => { copyBtn.textContent = '경로 복사'; }, 1500);
+          copyPathBtn.textContent = '복사됨 ✓';
+          setTimeout(() => { copyPathBtn.textContent = '경로 복사'; }, 1500);
         }).catch(() => {});
       });
 
-      const revealBtn = document.createElement('button');
-      revealBtn.type = 'button';
-      revealBtn.textContent = '폴더 열기';
-      revealBtn.style.cssText = 'padding:5px 10px;border-radius:7px;border:1px solid rgba(96,165,250,0.45);background:rgba(59,130,246,0.2);color:#93c5fd;font-size:12px;cursor:pointer;';
+      const revealBtn = mkBtn('폴더 열기', { border: 'rgba(96,165,250,0.45)', bg: 'rgba(59,130,246,0.2)', color: '#93c5fd' });
       revealBtn.addEventListener('click', () => {
         if (filePath) ipc.invoke('ag-ko-reveal-local-image', { path: filePath }).catch(() => {});
       });
 
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.textContent = '닫기';
-      closeBtn.style.cssText = 'padding:5px 12px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.9);color:#f8fafc;font-size:12px;cursor:pointer;';
+      const closeBtn = mkBtn('닫기', { bg: 'rgba(30,41,59,0.95)', color: '#f8fafc', pad: '5px 12px' });
 
+      // 마크업 도구 바 (마크업 모드 ON 시 표시)
+      const markupBar = document.createElement('div');
+      markupBar.style.cssText = 'display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;border-radius:10px;background:rgba(15,23,42,0.92);border:1px solid rgba(148,163,184,0.24);';
+
+      const COLORS = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ffffff'];
+      const WIDTHS = [
+        { label: '얇게', ratio: 0.0035 },
+        { label: '중간', ratio: 0.007 },
+        { label: '굵게', ratio: 0.013 },
+      ];
+      let activeColor = COLORS[0];
+      let activeWidthRatio = WIDTHS[1].ratio;
+      const colorBtns = [];
+      const widthBtns = [];
+
+      const syncToolActive = () => {
+        for (const item of colorBtns) {
+          item.el.style.outline = item.hex === activeColor ? '2px solid #e2e8f0' : 'none';
+          item.el.style.outlineOffset = '2px';
+        }
+        for (const item of widthBtns) {
+          const on = item.ratio === activeWidthRatio;
+          item.el.style.background = on ? 'rgba(99,102,241,0.38)' : 'rgba(30,41,59,0.85)';
+          item.el.style.borderColor = on ? 'rgba(165,180,252,0.75)' : 'rgba(148,163,184,0.3)';
+          item.el.style.color = on ? '#ffffff' : '#cbd5e1';
+        }
+      };
+
+      for (const hex of COLORS) {
+        const cb = document.createElement('button');
+        cb.type = 'button';
+        cb.setAttribute('aria-label', `색상 ${hex}`);
+        cb.style.cssText = `width:20px;height:20px;border-radius:50%;border:1px solid rgba(255,255,255,0.4);background:${hex};cursor:pointer;padding:0;`;
+        cb.addEventListener('click', () => { activeColor = hex; syncToolActive(); });
+        colorBtns.push({ hex, el: cb });
+        markupBar.appendChild(cb);
+      }
+
+      const sep1 = document.createElement('span');
+      sep1.style.cssText = 'width:1px;height:16px;background:rgba(148,163,184,0.25);';
+      markupBar.appendChild(sep1);
+
+      for (const w of WIDTHS) {
+        const wb = mkBtn(w.label, { pad: '3px 8px' });
+        wb.addEventListener('click', () => { activeWidthRatio = w.ratio; syncToolActive(); });
+        widthBtns.push({ ratio: w.ratio, el: wb });
+        markupBar.appendChild(wb);
+      }
+
+      const sep2 = document.createElement('span');
+      sep2.style.cssText = 'width:1px;height:16px;background:rgba(148,163,184,0.25);';
+      markupBar.appendChild(sep2);
+
+      const undoBtn = mkBtn('실행 취소', { pad: '3px 8px' });
+      const clearBtn = mkBtn('초기화', { pad: '3px 8px', border: 'rgba(248,113,113,0.4)', color: '#fca5a5' });
+      markupBar.append(undoBtn, clearBtn);
+      syncToolActive();
+
+      // 뷰포트 & 고해상도 이중 레이어 (<img> + 투명 <canvas>)
+      const viewport = document.createElement('div');
+      viewport.style.cssText = 'position:relative;flex:1 1 auto;width:min(94vw,1160px);max-height:78vh;min-height:240px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:10px;background:#020617;border:1px solid rgba(148,163,184,0.18);touch-action:none;';
+
+      const stage = document.createElement('div');
+      stage.style.cssText = 'position:relative;display:inline-flex;align-items:center;justify-content:center;transform-origin:center center;will-change:transform;';
+
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = fileName || '이미지 미리보기';
+      img.draggable = false;
+      img.style.cssText = 'display:block;max-width:90vw;max-height:74vh;object-fit:contain;pointer-events:none;user-select:none;';
+
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;touch-action:none;';
+      stage.append(img, canvas);
+      viewport.appendChild(stage);
+
+      let scale = 1.0;
+      let panX = 0;
+      let panY = 0;
+      let markupMode = false;
+      let isPanning = false;
+      let panStartX = 0;
+      let panStartY = 0;
+      let panOriginX = 0;
+      let panOriginY = 0;
+      let isDrawing = false;
+      let curStroke = null;
+      const strokes = [];
+
+      const clampScale = s => Math.max(0.5, Math.min(4.0, Math.round(s * 100) / 100));
+      const syncTransform = () => {
+        if (scale <= 1.0) { panX = 0; panY = 0; }
+        stage.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+        zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+        viewport.style.cursor = markupMode ? 'crosshair' : (scale > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default');
+      };
+
+      const redrawStrokes = () => {
+        const ctx = canvas.getContext('2d');
+        if (!ctx || !canvas.width || !canvas.height) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const baseDim = Math.min(canvas.width, canvas.height);
+        for (const st of strokes) {
+          if (!st || !st.points || !st.points.length) continue;
+          ctx.save();
+          ctx.strokeStyle = st.color;
+          ctx.fillStyle = st.color;
+          ctx.lineWidth = Math.max(2, Math.round(baseDim * st.widthRatio));
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (st.points.length === 1) {
+            ctx.beginPath();
+            ctx.arc(st.points[0].x, st.points[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(st.points[0].x, st.points[0].y);
+            for (let i = 1; i < st.points.length; i++) {
+              ctx.lineTo(st.points[i].x, st.points[i].y);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      };
+
+      const initCanvasSize = () => {
+        if (!img.naturalWidth || !img.naturalHeight) return;
+        if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          redrawStrokes();
+        }
+      };
+      img.addEventListener('load', initCanvasSize);
+      if (img.complete && img.naturalWidth > 0) initCanvasSize();
+
+      const toCanvasPoint = ev => {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height || !canvas.width || !canvas.height) return null;
+        return {
+          x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+          y: (ev.clientY - rect.top) * (canvas.height / rect.height),
+        };
+      };
+
+      const setMarkupMode = on => {
+        markupMode = Boolean(on);
+        markupBar.style.display = markupMode ? 'flex' : 'none';
+        canvas.style.pointerEvents = markupMode ? 'auto' : 'none';
+        markupToggleBtn.style.background = markupMode ? '#4f46e5' : 'rgba(79,70,229,0.2)';
+        markupToggleBtn.style.color = markupMode ? '#ffffff' : '#c7d2fe';
+        syncTransform();
+      };
+      markupToggleBtn.addEventListener('click', () => setMarkupMode(!markupMode));
+
+      zoomOutBtn.addEventListener('click', () => { scale = clampScale(scale - 0.25); syncTransform(); });
+      zoomInBtn.addEventListener('click', () => { scale = clampScale(scale + 0.25); syncTransform(); });
+      zoomResetBtn.addEventListener('click', () => { scale = 1.0; panX = 0; panY = 0; syncTransform(); });
+
+      viewport.addEventListener('wheel', ev => {
+        ev.preventDefault();
+        const delta = ev.deltaY < 0 ? 0.15 : -0.15;
+        scale = clampScale(scale + delta);
+        syncTransform();
+      }, { passive: false });
+
+      canvas.addEventListener('pointerdown', ev => {
+        if (!markupMode || ev.button !== 0) return;
+        initCanvasSize();
+        const pt = toCanvasPoint(ev);
+        if (!pt) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        isDrawing = true;
+        curStroke = { color: activeColor, widthRatio: activeWidthRatio, points: [pt] };
+        strokes.push(curStroke);
+        redrawStrokes();
+      });
+
+      viewport.addEventListener('pointerdown', ev => {
+        if (markupMode || scale <= 1.0 || ev.button !== 0) return;
+        ev.preventDefault();
+        isPanning = true;
+        panStartX = ev.clientX;
+        panStartY = ev.clientY;
+        panOriginX = panX;
+        panOriginY = panY;
+        syncTransform();
+      });
+
+      const onWindowPointerMove = ev => {
+        if (isDrawing && curStroke) {
+          const pt = toCanvasPoint(ev);
+          if (pt) {
+            curStroke.points.push(pt);
+            redrawStrokes();
+          }
+          return;
+        }
+        if (isPanning) {
+          panX = panOriginX + (ev.clientX - panStartX);
+          panY = panOriginY + (ev.clientY - panStartY);
+          syncTransform();
+        }
+      };
+      const onWindowPointerUp = () => {
+        if (isDrawing) { isDrawing = false; curStroke = null; }
+        if (isPanning) { isPanning = false; syncTransform(); }
+      };
+      window.addEventListener('pointermove', onWindowPointerMove);
+      window.addEventListener('pointerup', onWindowPointerUp);
+      window.addEventListener('pointercancel', onWindowPointerUp);
+
+      undoBtn.addEventListener('click', () => {
+        if (!strokes.length) return;
+        strokes.pop();
+        redrawStrokes();
+      });
+      clearBtn.addEventListener('click', () => {
+        if (!strokes.length) return;
+        strokes.length = 0;
+        redrawStrokes();
+      });
+
+      const buildCompositeCanvas = () => {
+        const w = img.naturalWidth || canvas.width;
+        const h = img.naturalHeight || canvas.height;
+        if (!w || !h) return null;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = w;
+        outCanvas.height = h;
+        const octx = outCanvas.getContext('2d');
+        if (!octx) return null;
+        octx.drawImage(img, 0, 0, w, h);
+        if (strokes.length && canvas.width && canvas.height) {
+          octx.drawImage(canvas, 0, 0, w, h);
+        }
+        return outCanvas;
+      };
+
+      copyImgBtn.addEventListener('click', () => {
+        const outCanvas = buildCompositeCanvas();
+        if (!outCanvas || typeof outCanvas.toBlob !== 'function') return;
+        outCanvas.toBlob(blob => {
+          if (!blob || !navigator.clipboard || typeof ClipboardItem === 'undefined') return;
+          navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(() => {
+            copyImgBtn.textContent = '복사됨 ✓';
+            setTimeout(() => { copyImgBtn.textContent = '클립보드 복사'; }, 1500);
+          }).catch(() => {});
+        }, 'image/png');
+      });
+
+      savePngBtn.addEventListener('click', () => {
+        const outCanvas = buildCompositeCanvas();
+        if (!outCanvas) return;
+        try {
+          const pngUrl = outCanvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          const base = String(fileName || 'image').replace(/\.[^.]+$/, '');
+          a.href = pngUrl;
+          a.download = `${base}${strokes.length ? '_markup' : ''}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } catch {}
+      });
+
+      let closed = false;
       const close = () => {
+        if (closed) return;
+        closed = true;
         window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('pointermove', onWindowPointerMove);
+        window.removeEventListener('pointerup', onWindowPointerUp);
+        window.removeEventListener('pointercancel', onWindowPointerUp);
         bg.remove();
         modalOpen = false;
         syncThreadView();
         try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility', { detail: { open: false } })); } catch {}
       };
+      bg.__agClose = close;
+
       const onKey = ev => {
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); }
+        else if (markupMode && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+          ev.preventDefault();
+          if (strokes.length) { strokes.pop(); redrawStrokes(); }
+        }
       };
       closeBtn.addEventListener('click', close);
       bg.addEventListener('click', ev => { if (ev.target === bg) close(); });
       window.addEventListener('keydown', onKey, true);
 
-      acts.append(copyBtn, revealBtn, closeBtn);
+      acts.append(zoomOutBtn, zoomResetBtn, zoomInBtn, markupToggleBtn, copyImgBtn, savePngBtn, copyPathBtn, revealBtn, closeBtn);
       hdr.append(titleEl, acts);
-
-      const img = document.createElement('img');
-      img.src = dataUrl;
-      img.alt = fileName || '이미지 미리보기';
-      img.style.cssText = 'max-width:90vw;max-height:80vh;border-radius:10px;object-fit:contain;box-shadow:0 16px 44px rgba(0,0,0,0.65);background:#020617;';
-
-      bg.append(hdr, img);
+      bg.append(hdr, markupBar, viewport);
       document.body.appendChild(bg);
+      syncTransform();
     }
 
     document.addEventListener('click', ev => {

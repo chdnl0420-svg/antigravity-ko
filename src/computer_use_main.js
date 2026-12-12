@@ -57,9 +57,7 @@ function ensureMcpConfigRegistered() {
   const configPrimary = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
   const configAlt = path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json');
   try { registerMcpInFile(configPrimary, desired); } catch {}
-  if (fs.existsSync(configAlt)) {
-    try { registerMcpInFile(configAlt, desired); } catch {}
-  }
+  try { registerMcpInFile(configAlt, desired); } catch {}
 }
 
 function readWorkerState() {

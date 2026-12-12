@@ -681,6 +681,50 @@
       return { ok: true, threadId: tid, runState, title, stepCount, items };
     }
 
+    const rctRemoteImgCache = new Map();
+    const RCT_IMG_EXT_RE = /\.(png|jpe?g|webp|gif|bmp)(?:[?#].*)?$/i;
+    function rctNormalizeImagePath(rawPath) {
+      let p = String(rawPath || '').trim();
+      if (!p) return '';
+      if (/^file:\/\//i.test(p)) p = p.replace(/^file:\/\//i, '');
+      p = p.replace(/[?#].*$/, '');
+      for (let i = 0; i < 3; i++) {
+        if (!/%[0-9A-Fa-f]{2}/.test(p)) break;
+        try {
+          const dec = decodeURIComponent(p);
+          if (dec === p) break;
+          p = dec;
+        } catch { break; }
+      }
+      if (/^\/+[A-Za-z]:/.test(p)) p = p.replace(/^\/+/, '');
+      return p;
+    }
+    async function rctReadRemoteImage(rawPath) {
+      const filePath = rctNormalizeImagePath(rawPath);
+      const extM = RCT_IMG_EXT_RE.exec(filePath);
+      if (!filePath || !extM) return { ok: false, error: '지원하지 않는 이미지 경로' };
+      if (rctRemoteImgCache.has(filePath)) return rctRemoteImgCache.get(filePath);
+      if (!rctProxySpy.url || !rctProxySpy.uuid) return { ok: false, error: '원격 프록시 세션 대기 중' };
+      const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/ReadFile', {
+        path: filePath,
+        userInitiated: true,
+        maxContentBytes: 8388608,
+      }).catch(() => null);
+      const root = res && (res.response || res);
+      const b64 = String(root?.content || '').trim();
+      if (!b64) return { ok: false, error: '이미지 로드 실패' };
+      const ext = extM[1].toLowerCase();
+      const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : (ext === 'gif' ? 'image/gif' : (ext === 'bmp' ? 'image/bmp' : 'image/png')));
+      const fileName = filePath.split(/[\\/]/).pop() || `image.${ext}`;
+      const out = { ok: true, dataUrl: `data:${mimeType};base64,${b64}`, mimeType, fileName };
+      if (rctRemoteImgCache.size >= 30) {
+        const firstKey = rctRemoteImgCache.keys().next().value;
+        if (firstKey) rctRemoteImgCache.delete(firstKey);
+      }
+      rctRemoteImgCache.set(filePath, out);
+      return out;
+    }
+
     async function rctSendRemoteThreadMessage(threadId, text, media) {
       const tid = String(threadId || '').trim();
       const msg = String(text || '').trim();
@@ -739,6 +783,13 @@
             ev.source.postMessage({ type: 'AG_THREAD_SEND_RESPONSE', reqId: ev.data.reqId, ...res }, '*');
           } catch {
             ev.source.postMessage({ type: 'AG_THREAD_SEND_RESPONSE', reqId: ev.data.reqId, ok: false, error: '메시지 전송 실패' }, '*');
+          }
+        } else if (ev.data.type === 'AG_READ_IMAGE_REQUEST') {
+          try {
+            const res = await rctReadRemoteImage(ev.data.path);
+            ev.source.postMessage({ type: 'AG_READ_IMAGE_RESPONSE', reqId: ev.data.reqId, ...res }, '*');
+          } catch {
+            ev.source.postMessage({ type: 'AG_READ_IMAGE_RESPONSE', reqId: ev.data.reqId, ok: false, error: '이미지 로드 실패' }, '*');
           }
         }
       });
@@ -811,6 +862,122 @@
 
     const rctThreadDrafts = new Map();
     const rctThreadAttachments = new Map();
+    const RCT_LOCAL_IMG_RE = /(?:file:\/\/\/)?(?:[A-Za-z]:[\\/][^\s"'<>|)\]]+\.(?:png|jpe?g|webp|gif|bmp)|\/(?:Users|home|tmp|var)\/[^\s"'<>|)\]]+\.(?:png|jpe?g|webp|gif|bmp))/gi;
+
+    function copyTextToClipboard(text) {
+      const s = String(text || '');
+      if (!s) return Promise.resolve(false);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(s).then(() => true).catch(() => {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = s;
+            ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return Boolean(ok);
+          } catch { return false; }
+        });
+      }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = s;
+        ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return Promise.resolve(Boolean(ok));
+      } catch { return Promise.resolve(false); }
+    }
+
+    function requestRemoteImageViaBridge(rawPath) {
+      return new Promise(resolve => {
+        const key = String(rawPath || '').trim();
+        if (!key) { resolve({ ok: false }); return; }
+        if (window === window.top) {
+          rctReadRemoteImage(key).then(resolve).catch(() => resolve({ ok: false }));
+          return;
+        }
+        try {
+          const reqId = 'rimg_' + Math.random().toString(36).slice(2);
+          let done = false;
+          const finish = res => {
+            if (done) return;
+            done = true;
+            clearTimeout(tm);
+            window.removeEventListener('message', onMsg);
+            resolve(res || { ok: false });
+          };
+          const onMsg = ev => {
+            if (ev && ev.data && ev.data.type === 'AG_READ_IMAGE_RESPONSE' && ev.data.reqId === reqId) finish(ev.data);
+          };
+          const tm = setTimeout(() => finish({ ok: false }), 12000);
+          window.addEventListener('message', onMsg);
+          window.top.postMessage({ type: 'AG_READ_IMAGE_REQUEST', reqId, path: key }, '*');
+        } catch {
+          resolve({ ok: false });
+        }
+      });
+    }
+
+    function openRemoteImageModal(dataUrl, fileName) {
+      const prev = document.getElementById('ag-rct-img-modal');
+      if (prev) prev.remove();
+      const bg = document.createElement('div');
+      bg.id = 'ag-rct-img-modal';
+      bg.style.cssText = 'position:fixed;inset:0;z-index:2147483090;background:rgba(2,6,23,0.9);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:10px;';
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'width:min(90vw,860px);display:flex;align-items:center;justify-content:space-between;color:#f1f5f9;font-size:13px;font-weight:600;';
+      const title = document.createElement('span');
+      title.textContent = fileName || '시안 이미지';
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = '닫기';
+      closeBtn.style.cssText = 'padding:4px 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#f8fafc;cursor:pointer;';
+      closeBtn.addEventListener('click', () => bg.remove());
+      hdr.append(title, closeBtn);
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = fileName || '시안 이미지';
+      img.style.cssText = 'max-width:90vw;max-height:80vh;border-radius:10px;object-fit:contain;box-shadow:0 16px 40px rgba(0,0,0,0.65);';
+      bg.addEventListener('click', ev => { if (ev.target === bg) bg.remove(); });
+      bg.append(hdr, img);
+      document.body.appendChild(bg);
+    }
+
+    function hydrateRemoteImages(container, rawText) {
+      if (!container || !rawText) return;
+      const seen = new Set();
+      RCT_LOCAL_IMG_RE.lastIndex = 0;
+      let m;
+      while ((m = RCT_LOCAL_IMG_RE.exec(rawText)) !== null) {
+        const p = m[0];
+        if (seen.has(p) || seen.size >= 4) continue;
+        seen.add(p);
+      }
+      if (!seen.size) return;
+      const strip = document.createElement('div');
+      strip.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;';
+      container.appendChild(strip);
+      for (const imgPath of seen) {
+        requestRemoteImageViaBridge(imgPath).then(res => {
+          if (!res || !res.ok || !res.dataUrl || !strip.isConnected) return;
+          const img = document.createElement('img');
+          img.src = res.dataUrl;
+          img.alt = res.fileName || '시안 이미지';
+          img.title = res.fileName || '클릭해 확대';
+          img.style.cssText = 'max-width:190px;max-height:160px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);object-fit:contain;display:block;cursor:pointer;background:#020617;';
+          img.addEventListener('click', ev => {
+            ev.preventDefault(); ev.stopPropagation();
+            openRemoteImageModal(res.dataUrl, res.fileName || '시안 이미지');
+          });
+          strip.appendChild(img);
+        });
+      }
+    }
     function resolveThreadIdFromChatLink(linkEl, curProjId, threads) {
       if (!linkEl) return '';
       const pLow = String(curProjId || '').toLowerCase();
@@ -2601,7 +2768,9 @@
             rctThreadDrafts.delete(tid);
             const detTitle = rctThreadDetailCache.get(tid)?.data?.title || '스레드';
             if (activeProjectId) recordThread(activeProjectId, tid, detTitle, 'RUN_STATE_RUNNING');
-            setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 650);
+            setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 800);
+            setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 2000);
+            setTimeout(() => rctEnsureThreadDetailLoaded(tid, true), 4000);
           } else {
             composerErrEl.textContent = res?.error || '메시지를 전송하지 못했습니다.';
             composerErrEl.style.display = 'inline';
@@ -2753,18 +2922,25 @@
           rctEnsureThreadDetailLoaded(cur.id, false);
         }
         if (rctThreadDetailAutoTimer) { clearTimeout(rctThreadDetailAutoTimer); rctThreadDetailAutoTimer = null; }
-        if (!paneCollapsed && activePaneTab === 'threads' && isRunning) {
+        if (!paneCollapsed && activePaneTab === 'threads' && document.visibilityState !== 'hidden') {
+          const pollMs = isRunning ? 2500 : 4000;
           rctThreadDetailAutoTimer = setTimeout(() => {
-            if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === cur.id) {
+            if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === cur.id && document.visibilityState !== 'hidden') {
               rctEnsureThreadDetailLoaded(cur.id, true);
             }
-          }, 3500);
+          }, pollMs);
         }
 
         syncComposerSlot(true, cur.id);
         const items = detState?.data?.items || [];
-        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${items[items.length - 1]?.text?.slice(0, 40) || ''}|${detState?.error || ''}`;
+        const lastItem = items[items.length - 1];
+        const sig = `${cur.id}|${detState?.loading ? 1 : 0}|${liveRun}|${items.length}|${lastItem?.text?.length || 0}|${lastItem?.text?.slice(-30) || ''}|${detState?.error || ''}`;
         if (bodyEl.dataset.agDetailSig !== sig) {
+          const prevScroller = bodyEl.querySelector('.ag-thread-scroller');
+          const wasSameThread = Boolean(prevScroller && prevScroller.dataset.agThreadId === cur.id);
+          const wasNearBottom = !wasSameThread || ((prevScroller.scrollHeight - prevScroller.scrollTop - prevScroller.clientHeight) <= 80);
+          const prevScrollTop = wasSameThread ? prevScroller.scrollTop : 0;
+
           bodyEl.dataset.agDetailSig = sig;
           threadFrameEl = null; threadFrameConvId = '';
           while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
@@ -2787,6 +2963,8 @@
           subHdr.append(badge, refBtn);
 
           const scroller = document.createElement('div');
+          scroller.className = 'ag-thread-scroller';
+          scroller.dataset.agThreadId = cur.id;
           scroller.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;';
 
           if (!items.length) {
@@ -2801,18 +2979,35 @@
               const card = document.createElement('div');
               const isInst = it.kind === 'instruction';
               const isAsst = it.kind === 'assistant';
+              const rawText = String(it.text || '');
               card.style.cssText = `padding:8px 10px;border-radius:9px;border:1px solid ${isInst ? 'rgba(96,165,250,0.28)' : isAsst ? 'rgba(52,211,153,0.24)' : 'rgba(148,163,184,0.16)'};background:${isInst ? 'rgba(30,58,138,0.22)' : isAsst ? 'rgba(15,23,42,0.92)' : 'rgba(30,41,59,0.45)'};display:flex;flex-direction:column;gap:4px;`;
               const meta = document.createElement('div');
               meta.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;';
               const lblEl = document.createElement('span');
               lblEl.style.cssText = `font-weight:600;color:${isInst ? '#93c5fd' : isAsst ? '#6ee7b7' : '#94a3b8'};`;
               lblEl.textContent = it.label || (isInst ? '지시' : isAsst ? '응답' : '작업');
+              const metaRight = document.createElement('div');
+              metaRight.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-shrink:0;';
               const tmEl = document.createElement('span');
               tmEl.style.cssText = 'color:#64748b;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
               tmEl.textContent = rctFormatDetailTime(it.time);
-              meta.append(lblEl, tmEl);
+              const copyBtn = document.createElement('button');
+              copyBtn.type = 'button';
+              copyBtn.setAttribute('aria-label', '응답 복사');
+              copyBtn.textContent = '복사';
+              copyBtn.style.cssText = 'padding:1px 6px;border-radius:5px;border:1px solid rgba(148,163,184,0.28);background:rgba(30,41,59,0.7);color:#cbd5e1;font-size:10.5px;cursor:pointer;';
+              copyBtn.addEventListener('click', ev => {
+                ev.preventDefault(); ev.stopPropagation();
+                copyTextToClipboard(rawText).then(ok => {
+                  if (!ok) return;
+                  copyBtn.textContent = '복사됨 ✓';
+                  copyBtn.style.color = '#86efac';
+                  setTimeout(() => { copyBtn.textContent = '복사'; copyBtn.style.color = '#cbd5e1'; }, 1500);
+                });
+              });
+              metaRight.append(tmEl, copyBtn);
+              meta.append(lblEl, metaRight);
               const txtEl = document.createElement('div');
-              const rawText = String(it.text || '');
               if (isInst && rawText.length > 260) {
                 let expanded = false;
                 const bodyBox = document.createElement('div');
@@ -2836,13 +3031,16 @@
                 txtEl.textContent = rawText;
               }
               card.append(meta, txtEl);
+              hydrateRemoteImages(card, rawText);
               scroller.appendChild(card);
             }
           }
 
           wrap.append(subHdr, scroller);
           bodyEl.appendChild(wrap);
-          setTimeout(() => { try { scroller.scrollTop = scroller.scrollHeight; } catch {} }, 20);
+          setTimeout(() => {
+            try { scroller.scrollTop = wasNearBottom ? scroller.scrollHeight : prevScrollTop; } catch {}
+          }, 20);
         }
       } else {
         syncComposerSlot(false, '');
@@ -3429,6 +3627,21 @@
       renderPane();
     }, true);
 
+    document.addEventListener('click', ev => {
+      const link = ev?.target?.closest ? ev.target.closest('a[href]') : null;
+      if (!link || (link.closest && link.closest('#ag-rct-group'))) return;
+      const href = String(link.getAttribute('href') || '').trim();
+      RCT_LOCAL_IMG_RE.lastIndex = 0;
+      const lm = RCT_LOCAL_IMG_RE.exec(href);
+      if (lm) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        requestRemoteImageViaBridge(lm[0]).then(res => {
+          if (res && res.ok && res.dataUrl) openRemoteImageModal(res.dataUrl, res.fileName || '시안 이미지');
+        });
+      }
+    }, true);
+
     document.addEventListener('click', () => { if (dropdownOpen) { dropdownOpen = false; renderDropdown(); } });
     document.addEventListener('focusin', ev => {
       if (ev && ev.target && ev.target.tagName === 'INPUT') guardRenameInput(ev.target);
@@ -3440,6 +3653,11 @@
       try { styleSidebar(true); } catch {}
       observeRoot(document.documentElement);
       syncShadowObservers();
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && !paneCollapsed && activePaneTab === 'threads' && selectedThreadId) {
+          rctEnsureThreadDetailLoaded(selectedThreadId, true);
+        }
+      });
       setInterval(() => {
         if (document.visibilityState === 'visible') {
           try { styleSidebar(false); } catch {}

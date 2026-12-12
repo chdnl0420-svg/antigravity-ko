@@ -375,16 +375,26 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
     let userDismissedSplit = false;
     let lastToggleClickAt = 0;
 
-    const isEmptyAuxSplit = el => {
+    const hasExplicitAuxText = el => {
       try {
         const txt = String(el?.textContent || '').trim();
-        if (!txt) return true;
+        if (!txt) return false;
         if (EMPTY_AUX_PRIMARY_RE.test(txt)) return true;
         let hits = 0;
         for (let i = 0; i < EMPTY_AUX_HINTS.length; i++) {
           if (EMPTY_AUX_HINTS[i].test(txt)) hits++;
         }
         return hits >= 3 && txt.length < 360;
+      } catch {
+        return false;
+      }
+    };
+
+    const isEmptyAuxSplit = (el, allowBlankText) => {
+      try {
+        const txt = String(el?.textContent || '').trim();
+        if (!txt) return Boolean(allowBlankText);
+        return hasExplicitAuxText(el);
       } catch {
         return false;
       }
@@ -431,8 +441,10 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
             const hasExplicitAttr = sib.getAttribute('data-panel') != null
               || sib.getAttribute('data-panel-id') != null
               || /aux-sidebar|right-sidebar|artifact-pane|secondary-sidebar/i.test(String(sib.getAttribute('data-testid') || ''));
-            if (hasExplicitAttr || isEmptyAuxSplit(sib)) {
-              auxPanes.push(sib);
+            if (hasExplicitAttr) {
+              auxPanes.push({ el: sib, explicit: true });
+            } else if (hasExplicitAuxText(sib)) {
+              auxPanes.push({ el: sib, explicit: false });
             }
           }
           // 구분선(separator)이 있는데 명시적 속성이 없는 일반 패널 형제도 함께 수집
@@ -442,7 +454,7 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
               if (sib === cur || isSeparatorEl(sib)) continue;
               if (!isSafeAuxCandidate(sib, convView)) continue;
               const r = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
-              if (!r || r.width > 60) auxPanes.push(sib);
+              if (!r || r.width > 60) auxPanes.push({ el: sib, explicit: true });
             }
           }
           if (auxPanes.length > 0) {
@@ -482,7 +494,8 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
           try { toggleBtn.click(); } catch {}
         }
       }
-      for (const pane of layout.auxPanes) {
+      for (const paneObj of layout.auxPanes) {
+        const pane = paneObj && paneObj.el ? paneObj.el : paneObj;
         try {
           pane.setAttribute('data-ag-tp-split-hidden', '1');
           pane.style.setProperty('display', 'none', 'important');
@@ -538,15 +551,17 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
         return;
       }
       const visiblePanes = layout.auxPanes.filter(p => {
-        if (p.style && p.style.display === 'none') return false;
-        const r = p.getBoundingClientRect ? p.getBoundingClientRect() : null;
+        const el = p && p.el ? p.el : p;
+        if (el.style && el.style.display === 'none') return false;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
         return !r || r.width > 40;
       });
       if (visiblePanes.length === 0) {
         removeCloseSplitBtn();
         return;
       }
-      const allEmpty = visiblePanes.every(isEmptyAuxSplit);
+      const hasSep = layout.separators.length > 0;
+      const allEmpty = visiblePanes.every(p => isEmptyAuxSplit(p.el || p, Boolean(p.explicit || hasSep)));
       if (userDismissedSplit || allEmpty) {
         hideAuxLayout(layout, allEmpty);
         removeCloseSplitBtn();
@@ -559,9 +574,13 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
       try {
         const t = ev && ev.target;
         if (!t || !t.closest) return;
-        if (t.closest('#ag-tp-close-split-btn')) return;
-        // 사용자가 스레드 채팅 안의 링크/버튼을 클릭해 새 아티팩트 등을 열면 수동 닫힘 잠금을 해제한다.
-        if (t.closest('[data-testid="conversation-view"]') && t.closest('a, button')) {
+        if (t.closest('#ag-tp-close-split-btn, [data-testid="agent-input-box"]')) return;
+        if (!t.closest('[data-testid="conversation-view"]')) return;
+        // 복사/피드백/접기 등 일반 제어 버튼은 무시하고, 실제 링크·아티팩트 열기 클릭 시에만 수동 닫힘 잠금을 해제한다.
+        const isArtifactOrLink = Boolean(
+          t.closest('a[href], [data-href], [data-testid*="artifact" i], [data-testid*="file" i], [data-testid*="preview" i]')
+        );
+        if (isArtifactOrLink) {
           if (userDismissedSplit) {
             userDismissedSplit = false;
             restoreHiddenAux();

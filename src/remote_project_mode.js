@@ -1325,9 +1325,38 @@
       sep2.style.cssText = 'width:1px;height:16px;background:rgba(148,163,184,0.25);';
       markupBar.appendChild(sep2);
 
-      const undoBtn = mkBtn('실행 취소', { pad: '3px 8px' });
+      const createHistoryIconBtn = (kind, label) => {
+        const b = mkBtn('', { pad: '4px 7px' });
+        b.setAttribute('aria-label', label);
+        b.title = label;
+        b.style.display = 'inline-flex';
+        b.style.alignItems = 'center';
+        b.style.justifyContent = 'center';
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('width', '15');
+        svg.setAttribute('height', '15');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2.2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const paths = kind === 'undo'
+          ? ['M9 14L4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11']
+          : ['M15 14l5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13'];
+        for (const d of paths) {
+          const p = document.createElementNS(svgNS, 'path');
+          p.setAttribute('d', d);
+          svg.appendChild(p);
+        }
+        b.appendChild(svg);
+        return b;
+      };
+      const undoBtn = createHistoryIconBtn('undo', '실행 취소 (Ctrl+Z)');
+      const redoBtn = createHistoryIconBtn('redo', '다시 실행 (Ctrl+Y)');
       const clearBtn = mkBtn('초기화', { pad: '3px 8px', border: 'rgba(248,113,113,0.4)', color: '#fca5a5' });
-      markupBar.append(undoBtn, clearBtn);
+      markupBar.append(undoBtn, redoBtn, clearBtn);
       syncToolActive();
 
       const viewport = document.createElement('div');
@@ -1359,6 +1388,18 @@
       let isDrawing = false;
       let curStroke = null;
       const strokes = [];
+      const redoStack = [];
+      const syncHistoryButtons = () => {
+        const canUndo = strokes.length > 0;
+        const canRedo = redoStack.length > 0;
+        undoBtn.disabled = !canUndo;
+        undoBtn.style.opacity = canUndo ? '1' : '0.38';
+        undoBtn.style.cursor = canUndo ? 'pointer' : 'not-allowed';
+        redoBtn.disabled = !canRedo;
+        redoBtn.style.opacity = canRedo ? '1' : '0.38';
+        redoBtn.style.cursor = canRedo ? 'pointer' : 'not-allowed';
+      };
+      syncHistoryButtons();
 
       const clampScale = s => Math.max(0.5, Math.min(4.0, Math.round(s * 100) / 100));
       const syncTransform = () => {
@@ -1446,9 +1487,11 @@
         ev.preventDefault();
         ev.stopPropagation();
         isDrawing = true;
+        redoStack.length = 0;
         curStroke = { color: activeColor, widthRatio: activeWidthRatio, points: [pt] };
         strokes.push(curStroke);
         redrawStrokes();
+        syncHistoryButtons();
       });
 
       viewport.addEventListener('pointerdown', ev => {
@@ -1485,15 +1528,28 @@
       window.addEventListener('pointerup', onWindowPointerUp);
       window.addEventListener('pointercancel', onWindowPointerUp);
 
-      undoBtn.addEventListener('click', () => {
+      const doUndo = () => {
         if (!strokes.length) return;
-        strokes.pop();
+        const st = strokes.pop();
+        if (st) redoStack.push(st);
         redrawStrokes();
-      });
+        syncHistoryButtons();
+      };
+      const doRedo = () => {
+        if (!redoStack.length) return;
+        const st = redoStack.pop();
+        if (st) strokes.push(st);
+        redrawStrokes();
+        syncHistoryButtons();
+      };
+      undoBtn.addEventListener('click', doUndo);
+      redoBtn.addEventListener('click', doRedo);
       clearBtn.addEventListener('click', () => {
-        if (!strokes.length) return;
+        if (!strokes.length && !redoStack.length) return;
         strokes.length = 0;
+        redoStack.length = 0;
         redrawStrokes();
+        syncHistoryButtons();
       });
 
       const buildCompositeCanvas = () => {
@@ -1553,9 +1609,15 @@
 
       const onKey = ev => {
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); }
-        else if (markupMode && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
-          ev.preventDefault();
-          if (strokes.length) { strokes.pop(); redrawStrokes(); }
+        else if (markupMode && (ev.ctrlKey || ev.metaKey)) {
+          const k = ev.key.toLowerCase();
+          if (k === 'y' || (k === 'z' && ev.shiftKey)) {
+            ev.preventDefault();
+            doRedo();
+          } else if (k === 'z') {
+            ev.preventDefault();
+            doUndo();
+          }
         }
       };
       closeBtn.addEventListener('click', close);

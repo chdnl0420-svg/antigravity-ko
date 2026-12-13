@@ -1744,3 +1744,47 @@ async function warmupTokenUsageCache() {
 }
 const warmupTimer = setTimeout(() => { warmupTokenUsageCache().catch(() => {}); }, 4000);
 if (warmupTimer && typeof warmupTimer.unref === 'function') warmupTimer.unref();
+
+// PC ntfy 푸시 알림 (작업 완료·확인 필요 시 ntfy.sh로 1회 발송)
+let ntfyNotifier = null;
+try { ntfyNotifier = require('./ntfy_notifier'); } catch {}
+
+let ntfyMonitor = null;
+if (ntfyNotifier && typeof ntfyNotifier.createNtfyMonitor === 'function') {
+  ntfyMonitor = ntfyNotifier.createNtfyMonitor({
+    callLocalLs,
+    loadStore,
+    extractSubagentIds: extractSubagentIdsFromTranscript,
+  });
+  app.whenReady().then(() => {
+    try { ntfyNotifier.getNtfyTopic(); } catch {}
+    try { ntfyMonitor.start(); } catch {}
+  });
+}
+
+ipcMain.handle('ag-ko-ntfy-get-topic', async (event) => {
+  if (!isValidHubSender(event)) return { ok: false, error: 'FORBIDDEN' };
+  if (!ntfyNotifier) return { ok: false, error: 'NTFY_UNAVAILABLE' };
+  try {
+    return {
+      ok: true,
+      topic: ntfyNotifier.getNtfyTopic(),
+      pcName: ntfyNotifier.getPcName(),
+    };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || 'TOPIC_ERROR') };
+  }
+});
+
+ipcMain.handle('ag-ko-ntfy-set-topic', async (event, payload) => {
+  if (!isValidHubSender(event)) return { ok: false, error: 'FORBIDDEN' };
+  if (!ntfyNotifier) return { ok: false, error: 'NTFY_UNAVAILABLE' };
+  const raw = typeof payload === 'string' ? payload : String(payload?.topic || '');
+  return ntfyNotifier.setNtfyTopic(raw);
+});
+
+ipcMain.handle('ag-ko-ntfy-test', async (event) => {
+  if (!isValidHubSender(event)) return { ok: false, error: 'FORBIDDEN' };
+  if (!ntfyMonitor) return { ok: false, error: 'NTFY_UNAVAILABLE' };
+  return ntfyMonitor.sendTestNotification();
+});

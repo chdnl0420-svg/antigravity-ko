@@ -245,6 +245,7 @@ function apply() {
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));
+  addFile('ntfy_notifier.js', fs.readFileSync(path.join(HERE, 'src', 'ntfy_notifier.js')));
   addFile('computer_use_main.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_main.js')));
   addFile('computer_use_setup.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_setup.js')));
   addFile('computer_use_mcp.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_mcp.js')));

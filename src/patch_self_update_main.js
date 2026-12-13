@@ -16,6 +16,136 @@ let checking = false;
 let updating = false;
 let lastError = null;
 let notesCache = { key: '', fetchedAt: 0, data: null };
+// 커밋 SHA별 한글 번역 결과 메모리 캐시 (네트워크 중복 호출 방지, 상한 200건)
+const translatedCommitCache = new Map();
+const MAX_TRANSLATED_CACHE = 200;
+const TRANSLATE_TIMEOUT_MS = 4000;
+const TRANSLATE_CONCURRENCY = 5;
+
+const COMMIT_CATEGORY_MAP = {
+  feat: '기능',
+  fix: '수정',
+  perf: '개선',
+  refactor: '개선',
+  style: '개선',
+  improve: '개선',
+  chore: '정리',
+  docs: '정리',
+  build: '정리',
+  ci: '정리',
+  test: '정리',
+  revert: '정리',
+};
+
+const CONVENTIONAL_RE = /^(feat|fix|perf|refactor|style|improve|chore|docs|build|ci|test|revert)(?:\(([^)]+)\))?(!)?:\s*(.+)$/i;
+
+function parseCommitTitle(rawTitle) {
+  const trimmed = String(rawTitle || '').trim();
+  if (!trimmed) return { category: '', subject: '' };
+  const m = CONVENTIONAL_RE.exec(trimmed);
+  if (!m) return { category: '', subject: trimmed };
+  const typeKey = m[1].toLowerCase();
+  return {
+    category: COMMIT_CATEGORY_MAP[typeKey] || '',
+    subject: m[4].trim(),
+  };
+}
+
+// 한글이 이미 포함된 텍스트는 원문을 유지하고, 영문 위주 텍스트만 번역 대상으로 판정
+function needsKoTranslation(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  if (/[가-힣]/.test(s)) return false;
+  return /[A-Za-z]{2,}/.test(s);
+}
+
+// Google 번역 비공식 GTX 엔드포인트로 영문 -> 한글 번역 (4초 타임아웃, 실패 시 영문 원문 폴백)
+async function translateEnToKo(text, fetchImpl = fetch) {
+  const raw = String(text || '').trim();
+  if (!raw) return { text: raw, translated: false };
+  const clipped = raw.length > 500 ? raw.slice(0, 500) : raw;
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=${encodeURIComponent(clipped)}`;
+  try {
+    const res = await fetchImpl(url, {
+      headers: { 'User-Agent': 'antigravity-ko' },
+      signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
+    });
+    if (!res || !res.ok) return { text: raw, translated: false };
+    const json = await res.json();
+    if (!Array.isArray(json?.[0])) return { text: raw, translated: false };
+    const joined = json[0]
+      .map(seg => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+      .join('')
+      .trim();
+    if (!joined) return { text: raw, translated: false };
+    return { text: joined, translated: true };
+  } catch {
+    return { text: raw, translated: false };
+  }
+}
+
+function setTranslatedCache(sha, entry) {
+  if (!sha) return;
+  if (translatedCommitCache.has(sha)) translatedCommitCache.delete(sha);
+  translatedCommitCache.set(sha, entry);
+  while (translatedCommitCache.size > MAX_TRANSLATED_CACHE) {
+    const oldestKey = translatedCommitCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    translatedCommitCache.delete(oldestKey);
+  }
+}
+
+async function localizeSingleCommit(item, fetchImpl) {
+  const sha = String(item?.sha || '').trim();
+  if (sha && translatedCommitCache.has(sha)) {
+    const cached = translatedCommitCache.get(sha);
+    return { ...item, ...cached };
+  }
+  const { category, subject } = parseCommitTitle(item?.title || '');
+  let finalSubject = subject;
+  let allSucceeded = true;
+
+  if (needsKoTranslation(subject)) {
+    const res = await translateEnToKo(subject, fetchImpl);
+    finalSubject = res.text;
+    if (!res.translated) allSucceeded = false;
+  }
+
+  let finalBody = String(item?.body || '').trim();
+  if (finalBody && needsKoTranslation(finalBody)) {
+    const res = await translateEnToKo(finalBody, fetchImpl);
+    finalBody = res.text;
+    if (!res.translated) allSucceeded = false;
+  }
+
+  const finalTitle = category
+    ? `[${category}] ${finalSubject || subject}`
+    : (finalSubject || String(item?.title || '').trim());
+
+  const localized = {
+    category,
+    title: finalTitle,
+    body: finalBody,
+  };
+  // 네트워크 장애 폴백 결과는 캐시에 고정하지 않아 복구 후 재번역 가능하게 유지
+  if (sha && allSucceeded) setTranslatedCache(sha, localized);
+  return { ...item, ...localized };
+}
+
+async function localizeCommitItems(items, fetchImpl = fetch) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workerCount = Math.min(TRANSLATE_CONCURRENCY, items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await localizeSingleCommit(items[idx], fetchImpl);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 function parseGithubRepo() {
   const m = /github\.com\/([^/]+)\/([^/.]+)/i.exec(PATCH_REPO_URL);
@@ -57,7 +187,8 @@ async function fetchPatchNotes() {
       const res = await fetch(cmpUrl, { headers, signal: AbortSignal.timeout(10000) });
       if (res.ok) {
         const json = await res.json();
-        const commits = formatCommitItems(json?.commits).reverse().slice(0, 50);
+        const rawCommits = formatCommitItems(json?.commits).reverse().slice(0, 50);
+        const commits = await localizeCommitItems(rawCommits);
         const aheadBy = Number(json?.ahead_by || commits.length);
         const data = {
           ok: true,
@@ -77,7 +208,8 @@ async function fetchPatchNotes() {
     const res = await fetch(listUrl, { headers, signal: AbortSignal.timeout(10000) });
     if (res.ok) {
       const json = await res.json();
-      const commits = formatCommitItems(json);
+      const rawCommits = formatCommitItems(json);
+      const commits = await localizeCommitItems(rawCommits);
       const data = {
         ok: true,
         source: 'recent',
@@ -253,3 +385,11 @@ ipcMain.handle('ag-ko-patch-update-install', async (event) => {
 
 setTimeout(() => { checkForPatchUpdate().catch(() => {}); }, 3000);
 setInterval(() => { checkForPatchUpdate().catch(() => {}); }, CHECK_INTERVAL_MS);
+
+module.exports = {
+  parseCommitTitle,
+  needsKoTranslation,
+  translateEnToKo,
+  localizeCommitItems,
+  formatCommitItems,
+};

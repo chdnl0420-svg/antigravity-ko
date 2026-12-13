@@ -32,17 +32,20 @@
           color: #3fb950; font: inherit; font-size: 11.5px; font-weight: 600;
           cursor: pointer; user-select: none; white-space: nowrap;
           box-shadow: 0 2px 8px rgba(0,0,0,.22);
-          backdrop-filter: blur(8px);
           transition: background-color 120ms ease, opacity 120ms ease;
         }
         .ag-ko-pu-btn:hover { background: rgba(63, 185, 80, .24); }
         .ag-ko-pu-btn:disabled { opacity: .6; cursor: wait; }
 
+        /* Electron GPU 합성 시 뒤쪽 앱과 겹쳐 깜빡이는 backdrop-filter를 제거하고 독립 합성 레이어에 고정 */
         .ag-ko-pu-modal-bg {
           position: fixed !important; inset: 0 !important; z-index: 2147483100 !important;
-          background: rgba(5, 8, 15, 0.74) !important;
+          background: rgba(8, 10, 16, 0.78) !important;
           display: flex !important; align-items: center !important; justify-content: center !important;
-          padding: 20px !important; backdrop-filter: blur(4px) !important;
+          padding: 20px !important;
+          pointer-events: auto !important;
+          isolation: isolate !important; contain: layout paint !important;
+          transform: translateZ(0) !important; backface-visibility: hidden !important;
           -webkit-app-region: no-drag !important;
         }
         .ag-ko-pu-modal {
@@ -51,6 +54,8 @@
           border: 1px solid rgba(63, 185, 80, 0.36) !important; border-radius: 14px !important;
           box-shadow: 0 24px 60px rgba(0, 0, 0, 0.68) !important;
           display: flex !important; flex-direction: column !important; overflow: hidden !important;
+          isolation: isolate !important; contain: layout paint !important;
+          transform: translateZ(0) !important; backface-visibility: hidden !important;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
         }
         .ag-ko-pu-mhdr {
@@ -78,6 +83,15 @@
           display: flex !important; align-items: baseline !important; justify-content: space-between !important; gap: 8px !important;
         }
         .ag-ko-pu-note-title { font-size: 12.5px !important; font-weight: 600 !important; color: #f1f5f9 !important; line-height: 1.4 !important; word-break: keep-all !important; }
+        .ag-ko-pu-note-cat {
+          display: inline-block !important; margin-right: 6px !important; padding: 1px 6px !important;
+          border-radius: 5px !important; font-size: 10.5px !important; font-weight: 700 !important;
+          vertical-align: 1px !important;
+        }
+        .ag-ko-pu-note-cat.cat-feat { background: rgba(63, 185, 80, 0.18) !important; color: #4ade80 !important; }
+        .ag-ko-pu-note-cat.cat-fix { background: rgba(56, 189, 248, 0.18) !important; color: #38bdf8 !important; }
+        .ag-ko-pu-note-cat.cat-improve { background: rgba(168, 85, 247, 0.20) !important; color: #c084fc !important; }
+        .ag-ko-pu-note-cat.cat-chore { background: rgba(148, 163, 184, 0.20) !important; color: #cbd5e1 !important; }
         .ag-ko-pu-note-meta {
           font-size: 10.5px !important; color: #94a3b8 !important; white-space: nowrap !important; flex-shrink: 0 !important;
           font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
@@ -226,6 +240,10 @@
       bg.addEventListener('click', ev => {
         if (ev.target === bg && !status.updating) closePatchNotesModal();
       });
+      // 오버레이 위 마우스 이동/호버가 뒤쪽 앱으로 전파되어 hover 재합성(깜빡임)을 일으키는 것을 차단
+      for (const evtName of ['mousemove', 'pointermove', 'mouseover', 'mouseenter']) {
+        bg.addEventListener(evtName, ev => { ev.stopPropagation(); });
+      }
 
       modalBackdrop = bg;
       document.body.appendChild(bg);
@@ -249,7 +267,17 @@
           top.className = 'ag-ko-pu-note-top';
           const t = document.createElement('div');
           t.className = 'ag-ko-pu-note-title';
-          t.textContent = item.title || '(제목 없음)';
+          const rawTitle = String(item.title || '(제목 없음)');
+          const catMatch = /^\[(기능|수정|개선|정리)\]\s*(.*)$/.exec(rawTitle);
+          if (catMatch) {
+            const catBadge = document.createElement('span');
+            const catClassMap = { '기능': 'cat-feat', '수정': 'cat-fix', '개선': 'cat-improve', '정리': 'cat-chore' };
+            catBadge.className = `ag-ko-pu-note-cat ${catClassMap[catMatch[1]] || 'cat-chore'}`;
+            catBadge.textContent = `[${catMatch[1]}]`;
+            t.append(catBadge, document.createTextNode(catMatch[2] || '(제목 없음)'));
+          } else {
+            t.textContent = rawTitle;
+          }
           const meta = document.createElement('div');
           meta.className = 'ag-ko-pu-note-meta';
           const dt = formatShortDate(item.date);

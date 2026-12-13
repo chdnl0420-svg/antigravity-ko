@@ -12,7 +12,7 @@ const PATCH_FILES = [
   'patch.js', 'data/dict.json', 'data/templates.json', 'data/models.json',
   'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js',
   'src/turbo_approve.js', 'src/turbo_approve_main.js',
-  'src/sidebar_tabs.js', 'src/sidebar_tabs_main.js', 'src/project_mode.js', 'src/project_mode_main.js',
+  'src/sidebar_tabs.js', 'src/sidebar_tabs_main.js', 'src/project_mode.js', 'src/project_mode_main.js', 'src/ntfy_notifier.js',
   'src/computer_use_main.js', 'src/computer_use_setup.js', 'src/computer_use_mcp.js', 'src/computer_use_worker.ps1',
   'src/computer_use_launcher.cs', 'assets/antigravity.ico',
   'src/remote_project_mode.js',

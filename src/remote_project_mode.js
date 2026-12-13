@@ -71,7 +71,7 @@
     const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
-    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v2';
+    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v3';
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
@@ -79,7 +79,10 @@
     const RECENT_FOLDERS_KEY = 'ag_ct_recent_folders_v1';
     const KNOWN_WORKSPACES_KEY = 'ag_ct_known_workspaces_v1';
     const WS_EXCLUDE_RE = /(?:[\\/]\.gemini\b|[\\/]AppData\b|[\\/]node_modules\b|[\\/]\.git\b|[\\/]Temp\b|[\\/]Program Files\b|[\\/]Windows\b|[\\/]\.system_generated\b|\.(?:js|ts|kt|json|png|jpg|jpeg|webp|mp4|log|jsonl|apk|exe|dll|css|html|md|txt|ps1|vbs|xml|gradle|kts)$)/i;
-    try { localStorage.removeItem('ag_rct_threads_cache_v1'); } catch {}
+    try {
+      localStorage.removeItem('ag_rct_threads_cache_v1');
+      localStorage.removeItem('ag_rct_threads_cache_v2');
+    } catch {}
     let ipc = null;
     try { ipc = require('electron').ipcRenderer; } catch {}
     function normalizeWorkspacePath(raw) {
@@ -589,11 +592,15 @@
 
     async function rctFetchRemoteThreads(projectConvId, force) {
       const pid = String(projectConvId || '').trim();
-      if (!RCT_UUID_EXACT_RE.test(pid)) return [];
+      if (!RCT_UUID_EXACT_RE.test(pid)) return { ok: false, threads: [] };
       const key = pid.toLowerCase();
       const cached = rctCachedThreadsByParent.get(key);
-      if (!force && cached && Date.now() - cached.at < 3500) return cached.threads.slice();
-      if (!rctProxySpy.url || !rctProxySpy.uuid) return cached ? cached.threads.slice() : [];
+      if (!force && cached && Date.now() - cached.at < 3500) {
+        return { ok: true, threads: cached.threads.slice() };
+      }
+      if (!rctProxySpy.url || !rctProxySpy.uuid) {
+        return { ok: false, threads: cached ? cached.threads.slice() : [] };
+      }
       const [listConvRes, trajRes] = await Promise.all([
         rctCallProxyRpc('/product.v1.ConversationService/ListConversations', {
           parentConversationId: pid,
@@ -602,9 +609,13 @@
         }).catch(() => null),
         rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories', {}).catch(() => null),
       ]);
+      // 두 원격 RPC가 모두 실패하면 권위 없는 응답이므로 ok: false로 돌려 기존 캐시를 보존
+      if (!listConvRes && !trajRes) {
+        return { ok: false, threads: cached ? cached.threads.slice() : [] };
+      }
       const threads = rctExtractThreadsFromRpcResults(pid, listConvRes, trajRes);
       rctCachedThreadsByParent.set(key, { at: Date.now(), threads });
-      return threads.slice();
+      return { ok: true, threads: threads.slice() };
     }
 
     function rctIsInternalSystemNotification(text) {
@@ -903,8 +914,13 @@
           }
         } else if (ev.data.type === 'AG_THREADS_REQUEST') {
           try {
-            const threads = await rctFetchRemoteThreads(ev.data.projectConvId, !!ev.data.force);
-            ev.source.postMessage({ type: 'AG_THREADS_RESPONSE', reqId: ev.data.reqId, ok: true, threads }, '*');
+            const res = await rctFetchRemoteThreads(ev.data.projectConvId, !!ev.data.force);
+            ev.source.postMessage({
+              type: 'AG_THREADS_RESPONSE',
+              reqId: ev.data.reqId,
+              ok: Boolean(res?.ok),
+              threads: Array.isArray(res?.threads) ? res.threads : [],
+            }, '*');
           } catch {
             ev.source.postMessage({ type: 'AG_THREADS_RESPONSE', reqId: ev.data.reqId, ok: false, threads: [] }, '*');
           }
@@ -1554,32 +1570,62 @@
       return new Promise(resolve => {
         try {
           const pid = String(projectConvId || '').trim();
-          if (!RCT_UUID_EXACT_RE.test(pid)) { resolve([]); return; }
+          if (!RCT_UUID_EXACT_RE.test(pid)) { resolve({ ok: false, threads: [] }); return; }
           if (window === window.top) {
-            rctFetchRemoteThreads(pid, Boolean(force)).then(resolve).catch(() => resolve([]));
+            rctFetchRemoteThreads(pid, Boolean(force))
+              .then(res => resolve(res && typeof res === 'object' ? { ok: Boolean(res.ok), threads: Array.isArray(res.threads) ? res.threads : [] } : { ok: false, threads: [] }))
+              .catch(() => resolve({ ok: false, threads: [] }));
             return;
           }
           const reqId = 'rthr_' + Math.random().toString(36).slice(2);
           let done = false;
-          const finish = list => {
+          const finish = res => {
             if (done) return;
             done = true;
             clearTimeout(timer);
             window.removeEventListener('message', onMsg);
-            resolve(Array.isArray(list) ? list : []);
+            resolve(res && typeof res === 'object'
+              ? { ok: Boolean(res.ok), threads: Array.isArray(res.threads) ? res.threads : [] }
+              : { ok: false, threads: [] });
           };
           const onMsg = ev => {
             if (ev && ev.data && ev.data.type === 'AG_THREADS_RESPONSE' && ev.data.reqId === reqId) {
-              finish(ev.data.threads || []);
+              finish({ ok: Boolean(ev.data.ok), threads: Array.isArray(ev.data.threads) ? ev.data.threads : [] });
             }
           };
-          const timer = setTimeout(() => finish([]), 3800);
+          const timer = setTimeout(() => finish({ ok: false, threads: [] }), 3800);
           window.addEventListener('message', onMsg);
           window.top.postMessage({ type: 'AG_THREADS_REQUEST', reqId, projectConvId: pid, force: Boolean(force) }, '*');
         } catch {
-          resolve([]);
+          resolve({ ok: false, threads: [] });
         }
       });
+    }
+    // 권위 있는 원격 RPC 응답과 현재 CT의 스레드 맵을 동기화하고, 응답에 없는 유령 스레드 ID를 제거
+    function reconcileRemoteThreadsForProject(projId, rpcResult) {
+      if (!projId || !rpcResult || !rpcResult.ok || !Array.isArray(rpcResult.threads)) return false;
+      let changed = false;
+      const validIds = new Set();
+      for (const t of rpcResult.threads) {
+        if (!t || !t.id) continue;
+        validIds.add(String(t.id).toLowerCase());
+        if (recordThread(projId, t.id, t.title || '', t.runState || 'RUN_STATE_IDLE')) changed = true;
+      }
+      const bucket = threadsByProject[projId];
+      if (bucket && typeof bucket === 'object') {
+        let pruned = false;
+        for (const existingId of Object.keys(bucket)) {
+          if (!validIds.has(String(existingId).toLowerCase())) {
+            delete bucket[existingId];
+            pruned = true;
+          }
+        }
+        if (pruned) {
+          changed = true;
+          scheduleSaveThreadsCache();
+        }
+      }
+      return changed;
     }
     let rctLastThreadsRpcAt = 0;
     let rctThreadsRpcInFlight = false;
@@ -1589,14 +1635,10 @@
       if (!force && (rctThreadsRpcInFlight || Date.now() - rctLastThreadsRpcAt < 3800)) return;
       rctThreadsRpcInFlight = true;
       rctLastThreadsRpcAt = Date.now();
-      requestRemoteThreadsViaBridge(pid, Boolean(force)).then(list => {
+      requestRemoteThreadsViaBridge(pid, Boolean(force)).then(res => {
         rctThreadsRpcInFlight = false;
-        if (!Array.isArray(list) || !list.length) return;
-        let changed = false;
-        for (const t of list) {
-          if (!t || !t.id) continue;
-          if (recordThread(pid, t.id, t.title || '', t.runState || 'RUN_STATE_IDLE')) changed = true;
-        }
+        if (!res || !res.ok || !Array.isArray(res.threads)) return;
+        const changed = reconcileRemoteThreadsForProject(pid, res);
         if (changed && activeProjectId === pid) renderPane();
       }).catch(() => {
         rctThreadsRpcInFlight = false;
@@ -2552,27 +2594,35 @@
       }
 
       const targetProjId = fallbackProjId || getCurrentConvId();
-      if (targetProjId && isKnownOrMarkedCt(targetProjId)) {
+      const targetLower = targetProjId ? targetProjId.toLowerCase() : '';
+      // 다중 부모/전체 대화 목록 페이로드(GetAllCascadeTrajectories 등)에서는 휴리스틱 2번 경로를 차단해 교차 오염 방지
+      const isMultiParentPayload = /"trajectorySummaries"|GetAllCascadeTrajectories|"conversations"\s*:\s*\[/i.test(text);
+      const SUBAGENT_CREATE_RE = /invoke_subagent|Created the following subagent|subagentSpec|subagent_id|subagentConversationId/i;
+      if (targetProjId && isKnownOrMarkedCt(targetProjId) && !isMultiParentPayload && text.toLowerCase().includes(targetLower)) {
         const subRe = /"conversationId"\s*:\s*"([a-f0-9-]{36})"/gi;
         let sm;
         while ((sm = subRe.exec(text)) !== null) {
           const tid = sm[1];
-          if (tid.toLowerCase() === targetProjId.toLowerCase()) continue;
+          if (tid.toLowerCase() === targetLower) continue;
           const before = text.slice(Math.max(0, sm.index - 500), sm.index + 250);
-          if (!/subagent|invoke_subagent|Role|child/i.test(before)) continue;
+          const otherParentM = /"parentConversationId"\s*:\s*"([a-f0-9-]{36})"/i.exec(before);
+          if (otherParentM && otherParentM[1].toLowerCase() !== targetLower) continue;
+          if (!SUBAGENT_CREATE_RE.test(before)) continue;
           const roleM = /"(?:Role|role|title)"\s*:\s*"([^"\\]{1,100})"/i.exec(before);
           const runM = /"runState"\s*:\s*"(RUN_STATE_[A-Z_]+)"/i.exec(before);
           if (recordThread(targetProjId, tid, roleM ? roleM[1] : '', runM ? runM[1] : '')) changed = true;
         }
-        if (/subagent|invoke_subagent|Role/i.test(text)) {
+        if (SUBAGENT_CREATE_RE.test(text)) {
           const rawUuidRe = /([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/gi;
           let um;
           let hits = 0;
           while ((um = rawUuidRe.exec(text)) !== null && hits < 30) {
             const tid = um[1];
-            if (tid.toLowerCase() === targetProjId.toLowerCase()) continue;
+            if (tid.toLowerCase() === targetLower) continue;
             const win = text.slice(Math.max(0, um.index - 260), Math.min(text.length, um.index + 260));
-            if (!/subagent|invoke_subagent|Created the following subagent/i.test(win)) continue;
+            const otherParentM = /"parentConversationId"\s*:\s*"([a-f0-9-]{36})"/i.exec(win);
+            if (otherParentM && otherParentM[1].toLowerCase() !== targetLower) continue;
+            if (!SUBAGENT_CREATE_RE.test(win)) continue;
             hits++;
             const roleM = /"(?:Role|role|title)"\s*:\s*"([^"\\]{1,100})"/i.exec(win)
               || /Role[^A-Za-z0-9가-힣]{1,8}([A-Za-z0-9가-힣 _-]{2,60})/i.exec(win);

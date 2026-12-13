@@ -72,6 +72,7 @@
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
     const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v4';
+    const STALE_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
@@ -1627,7 +1628,7 @@
       for (const t of rpcResult.threads) {
         if (!t || !t.id) continue;
         validIds.add(String(t.id).toLowerCase());
-        if (recordThread(projId, t.id, t.title || '', t.runState || 'RUN_STATE_IDLE')) changed = true;
+        if (recordThread(projId, t.id, t.title || '', t.runState || 'RUN_STATE_IDLE', null, t.updateTime || '')) changed = true;
       }
       const bucket = threadsByProject[projId];
       if (bucket && typeof bucket === 'object') {
@@ -1985,7 +1986,7 @@
       return false;
     }
 
-    function recordThread(projId, threadId, title, runState, domEl) {
+    function recordThread(projId, threadId, title, runState, domEl, updateTime) {
       if (!projId || !threadId || projId.toLowerCase() === threadId.toLowerCase()) return false;
       const isDomSynthetic = String(threadId).startsWith('dom-thread:');
       if (!isDomSynthetic && (!UUID_RE.test(projId) || !UUID_RE.test(threadId))) return false;
@@ -1997,9 +1998,18 @@
       const finalTitle = cleanTitle || prev?.title || '스레드';
       if (IGNORE_THREAD_LABEL_RE.test(finalTitle) || CHAT_REPLY_NOISE_RE.test(finalTitle)) return false;
       const nextState = runState || prev?.runState || 'RUN_STATE_IDLE';
+      const nextUpdateTime = String(updateTime || prev?.updateTime || '').trim();
       const nowTs = Date.now();
-      if (prev && prev.title === finalTitle && prev.runState === nextState) return false;
-      bucket[threadId] = { id: threadId, title: finalTitle, runState: nextState, seenAt: prev?.seenAt || nowTs, updatedAt: nowTs, isDom: isDomSynthetic };
+      if (prev && prev.title === finalTitle && prev.runState === nextState && (prev.updateTime || '') === nextUpdateTime) return false;
+      bucket[threadId] = {
+        id: threadId,
+        title: finalTitle,
+        runState: nextState,
+        updateTime: nextUpdateTime,
+        seenAt: prev?.seenAt || nowTs,
+        updatedAt: nowTs,
+        isDom: isDomSynthetic,
+      };
       if (!isDomSynthetic) scheduleSaveThreadsCache();
       return true;
     }
@@ -2086,13 +2096,41 @@
       return '';
     }
 
-    function getThreadsForProject(projId) {
+    // 3일(72시간) 이상 활동이 없는 비활성 스레드 판별 (실행 중·확인 대기·타임스탬프 없음은 절대 숨기지 않음)
+    function isThreadStale(thread, nowMs) {
+      if (!thread || typeof thread !== 'object') return false;
+      if (thread.running === true || thread.waiting === true) return false;
+      const st = String(thread.runState || thread.status || '').toUpperCase();
+      if (/(?:RUNNING|PENDING|ACTIVE|IN_PROGRESS|WAITING|APPROVAL)/i.test(st)) return false;
+      // 원격 버킷의 updatedAt은 로컬 캐시 기록 시각이므로 실제 서버/파일 활동 시각(updateTime/lastModifiedTime/mtimeMs)을 우선 사용
+      const rawTs = thread.updateTime || thread.lastModifiedTime || thread.mtimeMs;
+      if (rawTs === undefined || rawTs === null || rawTs === '') return false;
+      let tsMs = 0;
+      if (typeof rawTs === 'number') {
+        tsMs = Number.isFinite(rawTs) ? rawTs : 0;
+      } else {
+        const num = Number(rawTs);
+        if (Number.isFinite(num) && num > 1e11) tsMs = num;
+        else {
+          const parsed = Date.parse(String(rawTs));
+          tsMs = Number.isFinite(parsed) ? parsed : 0;
+        }
+      }
+      if (!tsMs || tsMs <= 0) return false;
+      const now = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+      return (now - tsMs) >= STALE_THREAD_MS;
+    }
+
+    function getThreadsForProject(projId, nowMs) {
       if (!projId || !threadsByProject[projId]) return [];
-      const list = Object.values(threadsByProject[projId]);
+      const list = Object.values(threadsByProject[projId]).filter(t => !isThreadStale(t, nowMs));
       list.sort((a, b) => {
         const ar = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
         const br = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
         if (ar !== br) return br - ar;
+        if (a.updateTime || b.updateTime) {
+          return String(b.updateTime || '').localeCompare(String(a.updateTime || ''));
+        }
         return (b.seenAt || 0) - (a.seenAt || 0);
       });
       return list;

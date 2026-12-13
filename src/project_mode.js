@@ -1129,73 +1129,111 @@
       if (!Array.isArray(threads) || !threads.length) return null;
       const running = threads.filter(t => t && (t.running === true || t.runState === 'RUN_STATE_RUNNING' || t.status === 'CASCADE_RUN_STATUS_RUNNING'));
       if (!running.length) return null;
-      const primary = running[0];
-      const inProgStep = Array.isArray(primary.steps)
-        ? [...primary.steps].reverse().find(s => s && (s.status === 'in_progress' || s.status === 'running'))
-        : null;
-      const actionText = String(primary.activeAction || primary.focus || inProgStep?.label || inProgStep?.step || '작업 진행 중').trim();
+      const items = running.slice(0, 4).map(t => {
+        const inProgStep = Array.isArray(t.steps)
+          ? [...t.steps].reverse().find(s => s && (s.status === 'in_progress' || s.status === 'running'))
+          : null;
+        const actionText = String(t.activeAction || t.focus || inProgStep?.label || inProgStep?.step || '작업 진행 중').trim();
+        return {
+          threadId: t.id,
+          threadTitle: String(t.title || t.role || '스레드').trim(),
+          actionText: actionText || '작업 진행 중',
+        };
+      });
       return {
-        threadId: primary.id,
-        threadTitle: String(primary.title || primary.role || '스레드').trim(),
-        actionText,
-        extraCount: Math.max(0, running.length - 1),
+        items,
+        extraCount: Math.max(0, running.length - items.length),
       };
     }
 
+    function findMainComposerBox() {
+      const boxes = document.querySelectorAll('[data-testid="agent-input-box"]');
+      for (const el of boxes) {
+        if (!el.closest('#ag-ko-project-pane, .ag-proj-modal-bg')) return el;
+      }
+      const editors = document.querySelectorAll('[data-lexical-editor="true"][contenteditable="true"], textarea');
+      for (const ed of editors) {
+        if (ed.closest('#ag-ko-project-pane, .ag-proj-modal-bg, #ag-ko-ct-group')) continue;
+        const wrap = ed.closest('form, [class*="input"], [class*="composer"]') || ed.parentElement;
+        if (wrap && wrap.parentElement) return wrap;
+      }
+      return null;
+    }
+
     let liveTickerEl = null;
-    let liveTickerTid = '';
+    let lastLiveTickerSig = '';
     function renderLiveTicker() {
       const remoteOn = isRemoteTabActive();
       const isProject = Boolean(activeProjectId && projectsMap[activeProjectId]);
       const model = (isProject && !remoteOn) ? buildLiveTickerModel(threadsList) : null;
       if (!model) {
         if (liveTickerEl) liveTickerEl.style.display = 'none';
-        liveTickerTid = '';
+        lastLiveTickerSig = '';
         return;
       }
-      if (!liveTickerEl || !liveTickerEl.isConnected) {
-        liveTickerEl = document.createElement('button');
+      const composerBox = findMainComposerBox();
+      if (!composerBox || !composerBox.parentElement) {
+        if (liveTickerEl) liveTickerEl.style.display = 'none';
+        return;
+      }
+      if (!liveTickerEl) {
+        liveTickerEl = document.createElement('div');
         liveTickerEl.id = 'ag-proj-live-ticker';
-        liveTickerEl.type = 'button';
         liveTickerEl.setAttribute('data-ag-ko-skip', '1');
-        liveTickerEl.style.cssText = 'position:fixed;top:44px;left:calc((100vw - var(--ag-proj-pane-w, 0px)) / 2);transform:translateX(-50%);z-index:9400;max-width:min(540px,calc(100vw - var(--ag-proj-pane-w, 0px) - 280px));height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(96,165,250,0.42);background:rgba(15,20,32,0.92);backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,0.45);display:inline-flex;align-items:center;gap:7px;color:#e2e8f0;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;';
-        liveTickerEl.addEventListener('click', () => {
-          if (!liveTickerTid) return;
+        liveTickerEl.style.cssText = 'display:flex;flex-direction:column;gap:3px;width:100%;box-sizing:border-box;margin:0 0 8px 0;padding:7px 9px;border:1px solid rgba(255,255,255,0.1);border-radius:12px;background:rgba(15, 18, 28, 0.94);color:#e2e8f0;font-size:12px;';
+      }
+      // 이미 입력창 바로 위에 도킹돼 있으면 재삽입을 생략해 입력창 포커스·스크롤 방해를 방지
+      if (liveTickerEl.parentElement !== composerBox.parentElement || liveTickerEl.nextElementSibling !== composerBox) {
+        composerBox.parentElement.insertBefore(liveTickerEl, composerBox);
+      }
+      liveTickerEl.style.display = 'flex';
+
+      const sig = JSON.stringify(model);
+      if (sig === lastLiveTickerSig) return;
+      lastLiveTickerSig = sig;
+
+      while (liveTickerEl.firstChild) liveTickerEl.removeChild(liveTickerEl.firstChild);
+      for (const item of model.items) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.style.cssText = 'display:flex;align-items:center;gap:7px;width:100%;padding:4px 6px;border:none;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:left;white-space:nowrap;overflow:hidden;min-width:0;transition:background-color 120ms ease;';
+        row.addEventListener('mouseenter', () => { row.style.background = 'rgba(255,255,255,0.06)'; });
+        row.addEventListener('mouseleave', () => { row.style.background = 'transparent'; });
+        row.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (!item.threadId) return;
           paneCollapsed = false;
           activeTab = 'threads';
-          selectedThreadId = liveTickerTid;
+          selectedThreadId = item.threadId;
           try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {}
           renderPane();
           syncThreadView();
         });
-        document.body.appendChild(liveTickerEl);
+        const dot = document.createElement('span');
+        dot.className = 'ag-proj-dot running';
+        dot.style.cssText = 'width:7px;height:7px;border-radius:50%;background:#60a5fa;box-shadow:0 0 8px #60a5fa;flex:0 0 auto;';
+        const titleSp = document.createElement('span');
+        titleSp.style.cssText = 'font-weight:600;color:#e0e7ff;max-width:160px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;';
+        titleSp.textContent = item.threadTitle;
+        const sep = document.createElement('span');
+        sep.style.cssText = 'color:#64748b;flex:0 0 auto;';
+        sep.textContent = '·';
+        const actSp = document.createElement('span');
+        actSp.style.cssText = 'color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0;';
+        actSp.textContent = item.actionText;
+        const chev = document.createElement('span');
+        chev.style.cssText = 'color:#94a3b8;font-size:13px;flex:0 0 auto;';
+        chev.textContent = '›';
+        row.append(dot, titleSp, sep, actSp, chev);
+        liveTickerEl.appendChild(row);
       }
-      liveTickerTid = model.threadId;
-      liveTickerEl.style.display = 'inline-flex';
-      while (liveTickerEl.firstChild) liveTickerEl.removeChild(liveTickerEl.firstChild);
-      const dot = document.createElement('span');
-      dot.className = 'ag-proj-dot running';
-      dot.style.cssText = 'width:7px;height:7px;border-radius:50%;background:#60a5fa;box-shadow:0 0 8px #60a5fa;flex:0 0 auto;';
-      const titleSp = document.createElement('span');
-      titleSp.style.cssText = 'font-weight:600;color:#e0e7ff;max-width:120px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;';
-      titleSp.textContent = model.threadTitle;
-      const sep = document.createElement('span');
-      sep.style.cssText = 'color:#64748b;flex:0 0 auto;';
-      sep.textContent = '·';
-      const actSp = document.createElement('span');
-      actSp.style.cssText = 'color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0;';
-      actSp.textContent = model.actionText;
-      liveTickerEl.append(dot, titleSp, sep, actSp);
       if (model.extraCount > 0) {
-        const ext = document.createElement('span');
-        ext.style.cssText = 'flex:0 0 auto;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,0.2);color:#93c5fd;font-size:10.5px;font-weight:600;';
-        ext.textContent = `외 ${model.extraCount}개`;
-        liveTickerEl.appendChild(ext);
+        const moreEl = document.createElement('div');
+        moreEl.style.cssText = 'padding:2px 6px 1px 20px;font-size:11px;color:#93c5fd;font-weight:600;';
+        moreEl.textContent = `+ ${model.extraCount}개 더 실행 중`;
+        liveTickerEl.appendChild(moreEl);
       }
-      const chev = document.createElement('span');
-      chev.style.cssText = 'color:#94a3b8;font-size:13px;flex:0 0 auto;';
-      chev.textContent = '›';
-      liveTickerEl.appendChild(chev);
     }
 
     function renderPane() {
@@ -2728,7 +2766,7 @@
 
     document.addEventListener('pointerover', ev => {
       if (!activeProjectId || isRemoteTabActive() || !ev || !ev.target) return;
-      if (ev.target.closest && ev.target.closest('#ag-ko-ct-group, #ag-ko-project-pane, .ag-proj-modal-bg, [data-testid="agent-input-box"]')) return;
+      if (ev.target.closest && ev.target.closest('#ag-ko-ct-group, #ag-ko-project-pane, #ag-proj-live-ticker, .ag-proj-modal-bg, [data-testid="agent-input-box"]')) return;
       const hit = extractChecklistItemFromTarget(ev.target);
       if (hit && hit.el && hit.el.style.cursor !== 'pointer') {
         hit.el.style.cursor = 'pointer';
@@ -2737,7 +2775,7 @@
 
     document.addEventListener('click', ev => {
       if (!activeProjectId || isRemoteTabActive() || !ev || !ev.target || !ev.target.closest) return;
-      if (ev.target.closest('#ag-ko-ct-group, #ag-ko-project-pane, .ag-proj-modal-bg, [data-testid="agent-input-box"]')) return;
+      if (ev.target.closest('#ag-ko-ct-group, #ag-ko-project-pane, #ag-proj-live-ticker, .ag-proj-modal-bg, [data-testid="agent-input-box"]')) return;
       if (!ev.target.closest('[data-testid="conversation-view"], [data-markdown-root]')) return;
       const link = ev.target.closest('a, button[data-cascade-id], [role="link"]');
       if (link) {

@@ -1601,9 +1601,22 @@
         }
       });
     }
-    // 권위 있는 원격 RPC 응답과 현재 CT의 스레드 맵을 동기화하고, 응답에 없는 유령 스레드 ID를 제거
-    function reconcileRemoteThreadsForProject(projId, rpcResult) {
+    // 실제 작업 중이거나 최근 15초 이내 생성·감지된 스레드는 RPC 인덱싱 지연 중 삭제되지 않도록 보호
+    function isThreadProtectedFromPrune(entry, nowMs) {
+      if (!entry || typeof entry !== 'object') return false;
+      if (entry.running === true) return true;
+      const stateStr = String(entry.runState || entry.status || '');
+      if (/(?:RUNNING|PENDING|ACTIVE|IN_PROGRESS)/i.test(stateStr)) return true;
+      const now = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+      const lastTs = Math.max(Number(entry.updatedAt || 0), Number(entry.seenAt || 0));
+      if (lastTs > 0 && (now - lastTs) < 15000) return true;
+      return false;
+    }
+
+    // 권위 있는 원격 RPC 응답과 현재 CT의 스레드 맵을 동기화하고, 응답에 없는 오래된 유령 스레드 ID만 제거
+    function reconcileRemoteThreadsForProject(projId, rpcResult, nowMs) {
       if (!projId || !rpcResult || !rpcResult.ok || !Array.isArray(rpcResult.threads)) return false;
+      const now = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
       let changed = false;
       const validIds = new Set();
       for (const t of rpcResult.threads) {
@@ -1616,7 +1629,11 @@
         let pruned = false;
         for (const existingId of Object.keys(bucket)) {
           if (!validIds.has(String(existingId).toLowerCase())) {
+            if (isThreadProtectedFromPrune(bucket[existingId], now)) continue;
             delete bucket[existingId];
+            if (selectedThreadId && selectedThreadId.toLowerCase() === String(existingId).toLowerCase()) {
+              selectedThreadId = '';
+            }
             pruned = true;
           }
         }
@@ -1975,8 +1992,9 @@
       const finalTitle = cleanTitle || prev?.title || '스레드';
       if (IGNORE_THREAD_LABEL_RE.test(finalTitle) || CHAT_REPLY_NOISE_RE.test(finalTitle)) return false;
       const nextState = runState || prev?.runState || 'RUN_STATE_IDLE';
+      const nowTs = Date.now();
       if (prev && prev.title === finalTitle && prev.runState === nextState) return false;
-      bucket[threadId] = { id: threadId, title: finalTitle, runState: nextState, seenAt: prev?.seenAt || Date.now(), isDom: isDomSynthetic };
+      bucket[threadId] = { id: threadId, title: finalTitle, runState: nextState, seenAt: prev?.seenAt || nowTs, updatedAt: nowTs, isDom: isDomSynthetic };
       if (!isDomSynthetic) scheduleSaveThreadsCache();
       return true;
     }

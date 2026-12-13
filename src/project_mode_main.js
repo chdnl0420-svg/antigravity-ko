@@ -908,6 +908,32 @@ ipcMain.handle('ag-ko-proj-delete', async (event, payload) => {
   return { ok: true, deletedId: id };
 });
 
+const STALE_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
+
+// 3일(72시간) 이상 활동이 없는 비활성 스레드 판별 (실행 중·확인 대기·타임스탬프 없음은 절대 숨기지 않음)
+function isThreadStale(thread, nowMs) {
+  if (!thread || typeof thread !== 'object') return false;
+  if (thread.running === true || thread.waiting === true) return false;
+  const st = String(thread.runState || thread.status || '').toUpperCase();
+  if (/(?:RUNNING|PENDING|ACTIVE|IN_PROGRESS|WAITING|APPROVAL)/i.test(st)) return false;
+  const rawTs = thread.updateTime || thread.lastModifiedTime || thread.mtimeMs || thread.updatedAt;
+  if (rawTs === undefined || rawTs === null || rawTs === '') return false;
+  let tsMs = 0;
+  if (typeof rawTs === 'number') {
+    tsMs = Number.isFinite(rawTs) ? rawTs : 0;
+  } else {
+    const num = Number(rawTs);
+    if (Number.isFinite(num) && num > 1e11) tsMs = num;
+    else {
+      const parsed = Date.parse(String(rawTs));
+      tsMs = Number.isFinite(parsed) ? parsed : 0;
+    }
+  }
+  if (!tsMs || tsMs <= 0) return false;
+  const now = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+  return (now - tsMs) >= STALE_THREAD_MS;
+}
+
 ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
   if (!isValidHubSender(event)) return { threads: [] };
   const projectConvId = String(payload?.projectConvId || '').trim();
@@ -983,16 +1009,24 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
     const stInfo = localizeStepsInfo(readThreadStepsFromTranscript(item.id, item.runState), reqLang);
     item.steps = stInfo.steps;
     item.focus = stInfo.focus;
+    if (!item.updateTime) {
+      try {
+        const tp = path.join(BRAIN_ROOT, item.id, '.system_generated', 'logs', 'transcript.jsonl');
+        const st = fs.statSync(tp);
+        if (st && st.mtimeMs > 0) item.mtimeMs = st.mtimeMs;
+      } catch {}
+    }
   }));
 
-  items.sort((a, b) => {
+  const visibleItems = items.filter(item => !isThreadStale(item));
+  visibleItems.sort((a, b) => {
     const aRun = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
     const bRun = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
     if (aRun !== bRun) return bRun - aRun;
     return String(b.updateTime || '').localeCompare(String(a.updateTime || ''));
   });
 
-  return { threads: items };
+  return { threads: visibleItems };
 });
 
 ipcMain.handle('ag-ko-proj-create-thread', async (event, payload) => {

@@ -96,6 +96,30 @@
 
     let projectsMap = {}; // id -> project
     let childIdsSet = new Set();
+    const STALE_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
+    function isThreadStale(thread, nowMs) {
+      if (!thread || typeof thread !== 'object') return false;
+      if (thread.running === true || thread.waiting === true) return false;
+      const st = String(thread.runState || thread.status || '').toUpperCase();
+      if (/(?:RUNNING|PENDING|ACTIVE|IN_PROGRESS|WAITING|APPROVAL)/i.test(st)) return false;
+      const rawTs = thread.updateTime || thread.lastModifiedTime || thread.mtimeMs || thread.updatedAt;
+      if (rawTs === undefined || rawTs === null || rawTs === '') return false;
+      let tsMs = 0;
+      if (typeof rawTs === 'number') {
+        tsMs = Number.isFinite(rawTs) ? rawTs : 0;
+      } else {
+        const num = Number(rawTs);
+        if (Number.isFinite(num) && num > 1e11) tsMs = num;
+        else {
+          const parsed = Date.parse(String(rawTs));
+          tsMs = Number.isFinite(parsed) ? parsed : 0;
+        }
+      }
+      if (!tsMs || tsMs <= 0) return false;
+      const now = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+      return (now - tsMs) >= STALE_THREAD_MS;
+    }
+
     let activeProjectId = '';
     let activeTab = 'threads'; // 'threads' | 'context' | 'new-thread'
     let threadsList = [];
@@ -2563,7 +2587,7 @@
       try {
         const res = await ipc.invoke('ag-ko-proj-list-threads', { projectConvId: reqProjId, lang: detectAppLang() });
         if (reqProjId !== activeProjectId) return;
-        const nextList = Array.isArray(res?.threads) ? res.threads : [];
+        const nextList = (Array.isArray(res?.threads) ? res.threads : []).filter(t => !isThreadStale(t));
         threadsCacheByProj[reqProjId] = nextList;
         for (const t of nextList) {
           if (t && t.id) childIdsSet.add(t.id);
@@ -2599,7 +2623,7 @@
         dropdownOpen = false;
         activeTab = 'threads';
         const cached = activeProjectId ? threadsCacheByProj[activeProjectId] : null;
-        threadsList = Array.isArray(cached) ? cached : [];
+        threadsList = Array.isArray(cached) ? cached.filter(t => !isThreadStale(t)) : [];
         const preferred = projectsMap[activeProjectId]?.lastSelectedThreadId || '';
         selectedThreadId = (preferred && (!threadsList.length || threadsList.some(t => t.id === preferred)))
           ? preferred

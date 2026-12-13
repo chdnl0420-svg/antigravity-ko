@@ -71,7 +71,7 @@
     const REL_TIME_EXACT_RE = /^(?:방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
-    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v3';
+    const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v4';
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
@@ -82,6 +82,7 @@
     try {
       localStorage.removeItem('ag_rct_threads_cache_v1');
       localStorage.removeItem('ag_rct_threads_cache_v2');
+      localStorage.removeItem('ag_rct_threads_cache_v3');
     } catch {}
     let ipc = null;
     try { ipc = require('electron').ipcRenderer; } catch {}
@@ -499,12 +500,44 @@
         });
       };
 
+      const extractFromRawByParent = raw => {
+        if (typeof raw !== 'string' || raw.length < 36) return;
+        const escapedP = pLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const parentFieldRe = new RegExp(`"parent(?:Conversation|Cascade)Id"\\s*:\\s*"${escapedP}"`, 'gi');
+        let pm;
+        let hits = 0;
+        while ((pm = parentFieldRe.exec(raw)) !== null && hits < 50) {
+          hits++;
+          const lb = raw.lastIndexOf('{', pm.index);
+          const rb = raw.indexOf('}', pm.index + pm[0].length);
+          const start = (lb >= 0 && pm.index - lb <= 500) ? lb : Math.max(0, pm.index - 450);
+          const end = (rb >= 0 && rb - pm.index <= 500) ? rb + 1 : Math.min(raw.length, pm.index + 450);
+          const win = raw.slice(start, end);
+          const idM = /"(?:id|conversationId|cascadeId)"\s*:\s*"([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"/i.exec(win);
+          if (!idM || idM[1].toLowerCase() === pLow) continue;
+          const tM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(win);
+          const run = /RUN_STATE_RUNNING|CASCADE_RUN_STATUS_RUNNING/i.test(win) ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
+          upsert(idM[1], tM ? tM[1] : '', run, '');
+        }
+      };
+
       if (listConvRes) {
         const root = listConvRes.data && (listConvRes.data.response || listConvRes.data);
         const convs = root && (root.conversations || root.items);
         if (Array.isArray(convs)) {
           for (const c of convs) {
             if (!c || !c.id) continue;
+            // 서버가 parentConversationId 파라미터를 무시하고 전체 대화를 돌려주는 경우를 차단하기 위해 부모 ID를 엄격 검증
+            const cParent = String(
+              c.parentConversationId ||
+              c.parentCascadeId ||
+              c.metadata?.parentConversationId ||
+              c.metadata?.parentCascadeId ||
+              c.state?.parentConversationId ||
+              c.annotations?.parentConversationId ||
+              ''
+            ).trim().toLowerCase();
+            if (cParent !== pLow) continue;
             upsert(
               c.id,
               c.annotations?.title || c.state?.summary || c.title || c.summary || '',
@@ -513,19 +546,7 @@
             );
           }
         } else if (typeof listConvRes.raw === 'string' && listConvRes.raw.length >= 36) {
-          const raw = listConvRes.raw;
-          RCT_UUID_G.lastIndex = 0;
-          let m;
-          let hits = 0;
-          while ((m = RCT_UUID_G.exec(raw)) !== null && hits < 40) {
-            const tid = m[1];
-            if (tid.toLowerCase() === pLow) continue;
-            hits++;
-            const win = raw.slice(Math.max(0, m.index - 120), Math.min(raw.length, m.index + 320));
-            const tM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(win);
-            const run = /RUN_STATE_RUNNING|CASCADE_RUN_STATUS_RUNNING/i.test(win) ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
-            upsert(tid, tM ? tM[1] : '', run, '');
-          }
+          extractFromRawByParent(listConvRes.raw);
         }
       }
 
@@ -560,23 +581,7 @@
             );
           }
         } else if (typeof trajRes.raw === 'string' && trajRes.raw.length >= 36) {
-          const raw = trajRes.raw;
-          const pRe = new RegExp(pLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-          let pm;
-          let pHits = 0;
-          while ((pm = pRe.exec(raw)) !== null && pHits < 40) {
-            pHits++;
-            const win = raw.slice(Math.max(0, pm.index - 450), Math.min(raw.length, pm.index + 450));
-            RCT_UUID_G.lastIndex = 0;
-            let um;
-            while ((um = RCT_UUID_G.exec(win)) !== null) {
-              const tid = um[1];
-              if (tid.toLowerCase() === pLow) continue;
-              const tM = /"(?:title|summary|role|Role)"\s*:\s*"([^"\\]{1,120})"/i.exec(win);
-              const run = /RUN_STATE_RUNNING|CASCADE_RUN_STATUS_RUNNING/i.test(win) ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
-              upsert(tid, tM ? tM[1] : '', run, '');
-            }
-          }
+          extractFromRawByParent(trajRes.raw);
         }
       }
 

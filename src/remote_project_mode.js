@@ -1476,6 +1476,7 @@
           rctThreadDetailCache.set(tid, { loading: false, inFlight: false, at: Date.now(), data: prev?.data || null, error: res?.error || '' });
         }
         if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
+        else if (activeProjectId && liveTickerTid === tid) renderLiveTicker(getThreadsForProject(activeProjectId));
       }).catch(() => {
         rctThreadDetailCache.set(tid, { loading: false, inFlight: false, at: Date.now(), data: prev?.data || null, error: '조회 실패' });
         if (!paneCollapsed && activePaneTab === 'threads' && selectedThreadId === tid) renderPane();
@@ -2156,7 +2157,7 @@
           '4. [Strict Cap — Max 3 threads · inherit model & effort · kill errored immediately] Only spawn a new thread (`invoke_subagent`) when ALL existing threads are `running` and truly independent parallel work is required, strictly capped at 3 total threads. NEVER override `Model` (do not pick `flash`/`flash_lite`/`pro`) — always inherit the Control Tower\'s exact AI model and reasoning effort (`Model="inherit"` or omit `Model`). Immediately `kill` any `errored` thread; only `kill` and recreate if an error was caused by context overflow.',
           '5. Always include this Control Tower\'s shared instructions, shared context, and the readable-writing rule (plain everyday language, conclusion first, short bullets/paragraphs, no raw code/log dumps) whenever delegating to or messaging child threads.',
           '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
-          '7. [1-Minute Thread Supervision · Stall/Blocker Check & Recovery] Whenever any child thread is running, ALWAYS set a `schedule` timer for 60 seconds (1 minute, with `TimerCondition` to auto-cancel on reply) to check `manage_subagents(Action="list")` and recent logs every 1 minute. At each 1-minute check, verify: (1) whether work is progressing normally, (2) whether the thread is stalled/unresponsive/deadlocked, and (3) whether it is blocked by errors, failures, or gates. Also instruct child threads to send brief 1–2 line progress updates at key milestones. If progressing normally, briefly update the user and `update_steps`, then set the next 60-second timer. If stalled or blocked, immediately send unblocking instructions via `send_message`, or if `errored`/deadlocked, `kill` it and recover by handing off to another idle thread (or a new thread within the 3-thread cap).',
+          '7. [1-Minute Thread Supervision · Stall/Blocker Check & Recovery] Whenever any child thread is running, ALWAYS set a `schedule` timer for 60 seconds (1 minute, with `TimerCondition` to auto-cancel on reply) to check `manage_subagents(Action="list")` and recent logs every 1 minute. At each 1-minute check, verify: (1) whether work is progressing normally, (2) whether the thread is stalled/unresponsive/deadlocked, and (3) whether it is blocked by errors, failures, or gates. Also instruct child threads to send brief 1–2 line progress updates at key milestones. If progressing normally, do NOT just say "in progress" — report the concrete work the thread is currently performing (latest tool/step summary) in 1–2 lines in the CT chat, update `update_steps`, and set the next 60-second timer. If stalled or blocked, immediately send unblocking instructions via `send_message`, or if `errored`/deadlocked, `kill` it and recover by handing off to another idle thread (or a new thread within the 3-thread cap).',
           '8. [Communicate clearly for humans — Karpathy Principles (apply to child threads too)] Surface assumptions first, keep solutions simple, make surgical changes only, and explain in plain everyday language with conclusion first, short bullets/paragraphs, no raw code/log dumps, and verifiable proof. Instruct child threads to follow this readable-writing style too.',
           '9. When a child thread finishes and reports back, always summarize the key results concisely including **Before vs After**.',
         ].join('\n');
@@ -2171,7 +2172,7 @@
         '4. [엄격 상한 — 최대 3개 · 모델·추론 강도 상속 · errored 즉시 정리] 새 스레드(`invoke_subagent`)는 기존 스레드가 전부 `running`이고 진짜 독립 병렬 작업이 필요할 때만 생성하며, 전체 스레드 수는 최대 3개를 넘지 마세요. 새 스레드 호출 시 `Model`을 임의로 바꾸지 말고(`flash`/`flash_lite`/`pro` 금지) 항상 컨트롤 타워와 동일한 AI 모델과 추론 강도(effort)를 상속(`Model="inherit"` 또는 생략)하세요. `errored` 스레드는 즉시 `kill`로 정리하고, 컨텍스트 초과로 오류가 난 경우에만 `kill` 후 새 스레드로 교체하세요.',
         '5. 자식 스레드에 작업을 위임하거나 메시지를 보낼 때 이 컨트롤 타워의 공통 지침·공유 컨텍스트와 함께 "읽기 쉽게 작성하기(쉬운 일상 한국어, 핵심 결론 먼저, 짧은 불릿·문단 분리, 불필요한 원시 코드·로그 나열 금지)" 원칙을 반드시 함께 지시하세요.',
         '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요.',
-        '7. [1분(60초)마다 스레드 능동 감독 · 멈춤/막힘 점검 및 즉시 복구] 작업 중인 자식 스레드가 있을 때는 반드시 `schedule` 타이머를 60초(1분) 간격으로 설정(`TimerCondition`으로 완료 보고 시 자동 취소)해 1분마다 `manage_subagents(Action="list")`와 최근 로그를 점검하세요. 매 1분 점검 시 ① 작업이 정상 진행 중인지 ② 멈춘(무응답·무한 대기·교착) 건 아닌지 ③ 막힌 부분(에러·실패·차단)이 있는지 반드시 확인하세요. 자식 스레드에도 주요 단계마다 1~2줄 중간 보고를 보내도록 지시하세요. 정상 진행 중이면 사용자에게 짧게 중간 경과를 보고하고 `update_steps`를 갱신한 뒤 다음 1분(60초) 타이머를 다시 걸며, 멈췄거나 막혔으면 즉시 `send_message`로 돌파 지시하거나 `errored`/교착 시 `kill` 후 다른 유휴 스레드(또는 3개 상한 내 새 스레드)로 복구하세요.',
+        '7. [1분(60초)마다 스레드 능동 감독 · 멈춤/막힘 점검 및 즉시 복구] 작업 중인 자식 스레드가 있을 때는 반드시 `schedule` 타이머를 60초(1분) 간격으로 설정(`TimerCondition`으로 완료 보고 시 자동 취소)해 1분마다 `manage_subagents(Action="list")`와 최근 로그를 점검하세요. 매 1분 점검 시 ① 작업이 정상 진행 중인지 ② 멈춘(무응답·무한 대기·교착) 건 아닌지 ③ 막힌 부분(에러·실패·차단)이 있는지 반드시 확인하세요. 자식 스레드에도 주요 단계마다 1~2줄 중간 보고를 보내도록 지시하세요. 정상 진행 중이면 단순히 "진행 중"이라고만 적지 말고 스레드가 지금 수행 중인 구체적 작업 내용(최근 도구·단계 요약)을 CT 채팅에 1~2줄로 실시간 알려주고 `update_steps`를 갱신한 뒤 다음 1분(60초) 타이머를 다시 걸며, 멈췄거나 막혔으면 즉시 `send_message`로 돌파 지시하거나 `errored`/교착 시 `kill` 후 다른 유휴 스레드(또는 3개 상한 내 새 스레드)로 복구하세요.',
         '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙 (자식 스레드에도 동일 적용)] ① 가정 먼저 밝히기 ② 단순함 우선 ③ 핵심만 외과적으로 변경 ④ 쉬운 일상 한국어로 핵심 결론부터 적고 짧은 불릿·문단 분리, 원시 코드·로그 나열 금지. 자식 스레드 채팅 내용에도 동일하게 적용하세요.',
         '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후**를 항상 간결하게 정리해 사용자에게 보고하세요.',
       ].join('\n');
@@ -3574,6 +3575,104 @@
       }
     }
 
+    function buildLiveTickerModel(threads) {
+      if (!Array.isArray(threads) || !threads.length) return null;
+      const running = threads.filter(t => t && (t.running === true || t.runState === 'RUN_STATE_RUNNING' || t.status === 'CASCADE_RUN_STATUS_RUNNING'));
+      if (!running.length) return null;
+      const primary = running[0];
+      const inProgStep = Array.isArray(primary.steps)
+        ? [...primary.steps].reverse().find(s => s && (s.status === 'in_progress' || s.status === 'running'))
+        : null;
+      const actionText = String(primary.activeAction || primary.focus || inProgStep?.label || inProgStep?.step || '작업 진행 중').trim();
+      return {
+        threadId: primary.id,
+        threadTitle: String(primary.title || primary.role || '스레드').trim(),
+        actionText,
+        extraCount: Math.max(0, running.length - 1),
+      };
+    }
+
+    let liveTickerEl = null;
+    let liveTickerTid = '';
+    let liveTickerPollTimer = null;
+    function renderLiveTicker(list) {
+      const isProj = Boolean(activeProjectId);
+      const enriched = isProj && Array.isArray(list)
+        ? list.map(t => {
+            const det = rctThreadDetailCache.get(t.id)?.data;
+            return {
+              ...t,
+              title: det?.title || t.title,
+              runState: det?.runState || t.runState,
+              activeAction: det?.activeAction || '',
+              steps: Array.isArray(det?.taskSteps) ? det.taskSteps : [],
+            };
+          })
+        : [];
+      const model = buildLiveTickerModel(enriched);
+      if (!model) {
+        if (liveTickerEl) liveTickerEl.style.display = 'none';
+        liveTickerTid = '';
+        if (liveTickerPollTimer) { clearTimeout(liveTickerPollTimer); liveTickerPollTimer = null; }
+        return;
+      }
+      if (!liveTickerEl || !liveTickerEl.isConnected) {
+        liveTickerEl = document.createElement('button');
+        liveTickerEl.id = 'ag-rct-live-ticker';
+        liveTickerEl.type = 'button';
+        liveTickerEl.setAttribute('data-ag-ko-skip', '1');
+        liveTickerEl.style.cssText = 'position:fixed;top:46px;left:50%;transform:translateX(-50%);z-index:9400;max-width:min(520px,calc(100vw - 260px));height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(96,165,250,0.42);background:rgba(15,20,32,0.92);backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,0.45);display:inline-flex;align-items:center;gap:7px;color:#e2e8f0;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;';
+        liveTickerEl.addEventListener('click', () => {
+          if (!liveTickerTid) return;
+          selectedThreadId = liveTickerTid;
+          activePaneTab = 'threads';
+          paneCollapsed = false;
+          dropdownOpen = false;
+          try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {}
+          if (bodyEl) bodyEl.dataset.agDetailSig = '';
+          rctEnsureThreadDetailLoaded(liveTickerTid, true);
+          renderPane();
+        });
+        document.body.appendChild(liveTickerEl);
+      }
+      liveTickerTid = model.threadId;
+      liveTickerEl.style.left = paneCollapsed ? '50%' : `calc((100vw - ${PANE_W}px) / 2)`;
+      liveTickerEl.style.display = 'inline-flex';
+      while (liveTickerEl.firstChild) liveTickerEl.removeChild(liveTickerEl.firstChild);
+      const dot = document.createElement('span');
+      dot.className = 'ag-rct-dot running';
+      const titleSp = document.createElement('span');
+      titleSp.style.cssText = 'font-weight:600;color:#e0e7ff;max-width:120px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;';
+      titleSp.textContent = model.threadTitle;
+      const sep = document.createElement('span');
+      sep.style.cssText = 'color:#64748b;flex:0 0 auto;';
+      sep.textContent = '·';
+      const actSp = document.createElement('span');
+      actSp.style.cssText = 'color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0;';
+      actSp.textContent = model.actionText;
+      liveTickerEl.append(dot, titleSp, sep, actSp);
+      if (model.extraCount > 0) {
+        const ext = document.createElement('span');
+        ext.style.cssText = 'flex:0 0 auto;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,0.2);color:#93c5fd;font-size:10.5px;font-weight:600;';
+        ext.textContent = `외 ${model.extraCount}개`;
+        liveTickerEl.appendChild(ext);
+      }
+      const chev = document.createElement('span');
+      chev.style.cssText = 'color:#94a3b8;font-size:13px;flex:0 0 auto;';
+      chev.textContent = '›';
+      liveTickerEl.appendChild(chev);
+
+      if (document.visibilityState !== 'hidden' && !liveTickerPollTimer) {
+        const targetTid = model.threadId;
+        liveTickerPollTimer = setTimeout(() => {
+          liveTickerPollTimer = null;
+          if (activeProjectId && document.visibilityState !== 'hidden') {
+            rctEnsureThreadDetailLoaded(targetTid, true, true);
+          }
+        }, 3500);
+      }
+    }
+
     function renderPane() {
       ensurePane();
       if (!paneEl || !expandEl) return;
@@ -3581,6 +3680,7 @@
       const isProj = Boolean(activeProjectId);
       const list = isProj ? getThreadsForProject(activeProjectId) : [];
       expandEl.textContent = `${lbl.threads} ${list.length}`;
+      renderLiveTicker(list);
       if (!isProj) {
         paneEl.classList.remove('open');
         expandEl.classList.remove('visible');

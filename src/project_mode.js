@@ -1125,6 +1125,79 @@
       }
     }
 
+    function buildLiveTickerModel(threads) {
+      if (!Array.isArray(threads) || !threads.length) return null;
+      const running = threads.filter(t => t && (t.running === true || t.runState === 'RUN_STATE_RUNNING' || t.status === 'CASCADE_RUN_STATUS_RUNNING'));
+      if (!running.length) return null;
+      const primary = running[0];
+      const inProgStep = Array.isArray(primary.steps)
+        ? [...primary.steps].reverse().find(s => s && (s.status === 'in_progress' || s.status === 'running'))
+        : null;
+      const actionText = String(primary.activeAction || primary.focus || inProgStep?.label || inProgStep?.step || '작업 진행 중').trim();
+      return {
+        threadId: primary.id,
+        threadTitle: String(primary.title || primary.role || '스레드').trim(),
+        actionText,
+        extraCount: Math.max(0, running.length - 1),
+      };
+    }
+
+    let liveTickerEl = null;
+    let liveTickerTid = '';
+    function renderLiveTicker() {
+      const remoteOn = isRemoteTabActive();
+      const isProject = Boolean(activeProjectId && projectsMap[activeProjectId]);
+      const model = (isProject && !remoteOn) ? buildLiveTickerModel(threadsList) : null;
+      if (!model) {
+        if (liveTickerEl) liveTickerEl.style.display = 'none';
+        liveTickerTid = '';
+        return;
+      }
+      if (!liveTickerEl || !liveTickerEl.isConnected) {
+        liveTickerEl = document.createElement('button');
+        liveTickerEl.id = 'ag-proj-live-ticker';
+        liveTickerEl.type = 'button';
+        liveTickerEl.setAttribute('data-ag-ko-skip', '1');
+        liveTickerEl.style.cssText = 'position:fixed;top:44px;left:calc((100vw - var(--ag-proj-pane-w, 0px)) / 2);transform:translateX(-50%);z-index:9400;max-width:min(540px,calc(100vw - var(--ag-proj-pane-w, 0px) - 280px));height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(96,165,250,0.42);background:rgba(15,20,32,0.92);backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,0.45);display:inline-flex;align-items:center;gap:7px;color:#e2e8f0;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;';
+        liveTickerEl.addEventListener('click', () => {
+          if (!liveTickerTid) return;
+          paneCollapsed = false;
+          activeTab = 'threads';
+          selectedThreadId = liveTickerTid;
+          try { localStorage.setItem(COLLAPSED_KEY, '0'); } catch {}
+          renderPane();
+          syncThreadView();
+        });
+        document.body.appendChild(liveTickerEl);
+      }
+      liveTickerTid = model.threadId;
+      liveTickerEl.style.display = 'inline-flex';
+      while (liveTickerEl.firstChild) liveTickerEl.removeChild(liveTickerEl.firstChild);
+      const dot = document.createElement('span');
+      dot.className = 'ag-proj-dot running';
+      dot.style.cssText = 'width:7px;height:7px;border-radius:50%;background:#60a5fa;box-shadow:0 0 8px #60a5fa;flex:0 0 auto;';
+      const titleSp = document.createElement('span');
+      titleSp.style.cssText = 'font-weight:600;color:#e0e7ff;max-width:120px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;';
+      titleSp.textContent = model.threadTitle;
+      const sep = document.createElement('span');
+      sep.style.cssText = 'color:#64748b;flex:0 0 auto;';
+      sep.textContent = '·';
+      const actSp = document.createElement('span');
+      actSp.style.cssText = 'color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0;';
+      actSp.textContent = model.actionText;
+      liveTickerEl.append(dot, titleSp, sep, actSp);
+      if (model.extraCount > 0) {
+        const ext = document.createElement('span');
+        ext.style.cssText = 'flex:0 0 auto;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,0.2);color:#93c5fd;font-size:10.5px;font-weight:600;';
+        ext.textContent = `외 ${model.extraCount}개`;
+        liveTickerEl.appendChild(ext);
+      }
+      const chev = document.createElement('span');
+      chev.style.cssText = 'color:#94a3b8;font-size:13px;flex:0 0 auto;';
+      chev.textContent = '›';
+      liveTickerEl.appendChild(chev);
+    }
+
     function renderPane() {
       ensurePaneDom();
       const remoteOn = isRemoteTabActive();
@@ -1135,6 +1208,7 @@
         expandBtnEl.classList.remove('visible');
         applyMainPadding();
         syncThreadView();
+        renderLiveTicker();
         return;
       }
 
@@ -1143,12 +1217,14 @@
         expandBtnEl.classList.add('visible');
         applyMainPadding();
         syncThreadView();
+        renderLiveTicker();
         return;
       }
 
       paneEl.classList.add('open');
       expandBtnEl.classList.remove('visible');
       applyMainPadding();
+      renderLiveTicker();
 
       tabThreadsBtn.classList.toggle('active', activeTab === 'threads');
       tabContextBtn.classList.toggle('active', activeTab === 'context');
@@ -1505,7 +1581,7 @@
           '4. [Strict Cap — Max 3 threads · inherit model & effort · kill errored immediately] Only spawn a new thread (`invoke_subagent`) when ALL existing threads are `running` and truly independent parallel work is required, strictly capped at 3 total threads. NEVER override `Model` (do not pick `flash`/`flash_lite`/`pro`) — always inherit the Control Tower\'s exact AI model and reasoning effort (`Model="inherit"` or omit `Model`). Immediately `kill` any `errored` thread; only `kill` and recreate if an error was caused by context overflow.',
           '5. Always include this Control Tower\'s shared instructions, shared context, and the readable-writing rule (plain everyday language, conclusion first, short bullets/paragraphs, no raw code/log dumps) whenever delegating to or messaging child threads.',
           '6. [Progress checklist] Whenever delegating or receiving completion reports, call `update_steps` to show a real-time checklist (`pending`, `in_progress`, `done`, `failed`) to the user.',
-          '7. [1-Minute Thread Supervision · Stall/Blocker Check & Recovery] Whenever any child thread is running, ALWAYS set a `schedule` timer for 60 seconds (1 minute, with `TimerCondition` to auto-cancel on reply) to check `manage_subagents(Action="list")` and recent logs every 1 minute. At each 1-minute check, verify: (1) whether work is progressing normally, (2) whether the thread is stalled/unresponsive/deadlocked, and (3) whether it is blocked by errors, failures, or gates. Also instruct child threads to send brief 1–2 line progress updates at key milestones. If progressing normally, briefly update the user and `update_steps`, then set the next 60-second timer. If stalled or blocked, immediately send unblocking instructions via `send_message`, or if `errored`/deadlocked, `kill` it and recover by handing off to another idle thread (or a new thread within the 3-thread cap).',
+          '7. [1-Minute Thread Supervision · Stall/Blocker Check & Recovery] Whenever any child thread is running, ALWAYS set a `schedule` timer for 60 seconds (1 minute, with `TimerCondition` to auto-cancel on reply) to check `manage_subagents(Action="list")` and recent logs every 1 minute. At each 1-minute check, verify: (1) whether work is progressing normally, (2) whether the thread is stalled/unresponsive/deadlocked, and (3) whether it is blocked by errors, failures, or gates. Also instruct child threads to send brief 1–2 line progress updates at key milestones. If progressing normally, do NOT just say "in progress" — report the concrete work the thread is currently performing (latest tool/step summary) in 1–2 lines in the CT chat, update `update_steps`, and set the next 60-second timer. If stalled or blocked, immediately send unblocking instructions via `send_message`, or if `errored`/deadlocked, `kill` it and recover by handing off to another idle thread (or a new thread within the 3-thread cap).',
           '8. [Communicate clearly for humans — Karpathy Principles (apply to child threads too)] (1) Surface assumptions first: never silently guess on ambiguous requests; state your assumptions in plain language and ask when interpretations diverge. (2) Simplicity first: avoid over-engineering, unnecessary abstractions, or bloated explanations — deliver the simplest working solution. (3) Surgical changes: touch only files and lines directly tied to the request. (4) Plain language & verifiable proof: lead with the conclusion in everyday words instead of jargon, use short bullets/paragraphs, avoid raw code/log dumps, and back claims with concrete test/measurement results. Always instruct child threads to follow this exact readable-writing style in their own chat messages and reports.',
           '9. When a child thread finishes and reports back, always summarize the key results concisely for the user including **Before vs After (what changed and what is different from the user\'s perspective)**.',
         ].join('\n');
@@ -1520,7 +1596,7 @@
         '4. [엄격 상한 — 최대 3개 · 모델·추론 강도 상속 · errored 즉시 정리] 새 스레드(`invoke_subagent`)는 기존 스레드가 전부 `running`이고 진짜 독립 병렬 작업이 필요할 때만 생성하며, 전체 스레드 수는 최대 3개를 넘지 마세요. 새 스레드 호출 시 `Model`을 임의로 바꾸지 말고(`flash`/`flash_lite`/`pro` 금지) 항상 컨트롤 타워와 동일한 AI 모델과 추론 강도(effort)를 상속(`Model="inherit"` 또는 생략)하세요. `errored` 스레드는 즉시 `kill`로 정리하고, 컨텍스트 초과로 오류가 난 경우에만 `kill` 후 새 스레드로 교체하세요.',
         '5. 자식 스레드에 작업을 위임하거나 메시지를 보낼 때 이 컨트롤 타워의 공통 지침·공유 컨텍스트와 함께 "읽기 쉽게 작성하기(쉬운 일상 한국어, 핵심 결론 먼저, 짧은 불릿·문단 분리, 불필요한 원시 코드·로그 나열 금지)" 원칙을 반드시 함께 지시하세요.',
         '6. [진행 현황 체크리스트] 스레드에 작업을 위임하거나 완료 보고를 받을 때마다 `update_steps` 도구를 호출해 각 스레드별 작업 목록과 진행 상태(`pending`, `in_progress`, `done`, `failed`)를 사용자에게 실시간 체크리스트로 보여주세요. 자식 스레드에도 3단계 이상 작업 시 `update_steps`로 세부 진행 상황을 표시하도록 지시하세요.',
-        '7. [1분(60초)마다 스레드 능동 감독 · 멈춤/막힘 점검 및 즉시 복구] 작업 중인 자식 스레드가 있을 때는 반드시 `schedule` 타이머를 60초(1분) 간격으로 설정(`TimerCondition`으로 완료 보고 시 자동 취소)해 1분마다 `manage_subagents(Action="list")`와 최근 로그를 점검하세요. 매 1분 점검 시 ① 작업이 정상 진행 중인지 ② 멈춘(무응답·무한 대기·교착) 건 아닌지 ③ 막힌 부분(에러·실패·차단)이 있는지 반드시 확인하세요. 자식 스레드에도 주요 단계마다 1~2줄 중간 보고를 보내도록 지시하세요. 정상 진행 중이면 사용자에게 짧게 중간 경과를 보고하고 `update_steps`를 갱신한 뒤 다음 1분(60초) 타이머를 다시 걸며, 멈췄거나 막혔으면 즉시 `send_message`로 돌파 지시하거나 `errored`/교착 시 `kill` 후 다른 유휴 스레드(또는 3개 상한 내 새 스레드)로 복구하세요.',
+        '7. [1분(60초)마다 스레드 능동 감독 · 멈춤/막힘 점검 및 즉시 복구] 작업 중인 자식 스레드가 있을 때는 반드시 `schedule` 타이머를 60초(1분) 간격으로 설정(`TimerCondition`으로 완료 보고 시 자동 취소)해 1분마다 `manage_subagents(Action="list")`와 최근 로그를 점검하세요. 매 1분 점검 시 ① 작업이 정상 진행 중인지 ② 멈춘(무응답·무한 대기·교착) 건 아닌지 ③ 막힌 부분(에러·실패·차단)이 있는지 반드시 확인하세요. 자식 스레드에도 주요 단계마다 1~2줄 중간 보고를 보내도록 지시하세요. 정상 진행 중이면 단순히 "진행 중"이라고만 적지 말고 스레드가 지금 수행 중인 구체적 작업 내용(최근 도구·단계 요약)을 CT 채팅에 1~2줄로 실시간 알려주고 `update_steps`를 갱신한 뒤 다음 1분(60초) 타이머를 다시 걸며, 멈췄거나 막혔으면 즉시 `send_message`로 돌파 지시하거나 `errored`/교착 시 `kill` 후 다른 유휴 스레드(또는 3개 상한 내 새 스레드)로 복구하세요.',
         '8. [사람이 알아듣기 쉽게 소통·작업하기 — Karpathy 원칙 (자식 스레드에도 동일 적용)] ① 가정 먼저 밝히기: 모호한 요청을 임의로 추측해 길게 진행하지 말고, 가정과 해석을 쉬운 말로 먼저 밝히고 선택지가 갈리면 물어보세요. ② 단순함 우선: 불필요한 과잉 설계·추상화·장황한 설명을 피하고 문제를 푸는 가장 단순한 해법과 핵심만 말하세요. ③ 핵심만 외과적으로 변경: 요청과 무관한 파일·코드는 건드리지 마세요. ④ 쉬운 말과 검증 근거: 전문 용어·원시 코드·로그 나열 금지, 쉬운 일상 한국어로 핵심 결론부터 적고 짧은 불릿·문단으로 나누어 테스트·실측 근거를 제시하세요. 자식 스레드를 호출하거나 메시지를 보낼 때도 스레드 채팅 내용 자체가 읽기 쉽게 적히도록 이 원칙을 반드시 적용하세요.',
         '9. 자식 스레드가 작업을 완료하고 보고하면, 핵심 결과와 함께 **이전 vs 변경 후(무엇이 바뀌었고 사용자 입장에서 무엇이 달라졌는지)**를 항상 간결하게 정리해 사용자에게 보고하세요.',
       ].join('\n');

@@ -73,6 +73,81 @@
     const CLOUD_DISCONNECTED_RE = /^(?:Remote Conversations|원격 대화|Connect|연결되지 않음|Not connected)$/i;
     const THREADS_CACHE_KEY = 'ag_rct_threads_cache_v4';
     const STALE_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
+    const CT_INSTRUCTIONS_VER = '2026-12-13-v5';
+    const CT_INST_SYNC_PREFIX = 'ag_rct_inst_ver_';
+
+    function buildCtAutoSyncPrefix(isEn) {
+      if (isEn) {
+        return [
+          '[Updated Control Tower Guidelines (Auto-Synced)]',
+          '1. Distribute work in parallel (max 3 threads): Never pile independent tasks onto a running thread; assign to another idle thread or spawn a new thread (up to 3 total).',
+          '2. Announce delegation & dynamic title: Always tell the user in chat which thread (by readable role/task name) gets what task before delegating, and start reused-thread messages with `[Task: short new task name]`.',
+          '3. Mandatory 1-minute chat progress updates: While any child thread is running, check every 60s and always post a visible 1–2 line concrete progress update in chat.',
+          '4. No raw IDs in chat: Never write raw thread/session UUIDs or hex IDs in user-facing chat messages; always use readable role/task names.',
+          '---',
+        ].join('\n');
+      }
+      return [
+        '[최신 컨트롤 타워 공통 지침 자동 반영]',
+        '1. 한 스레드 몰아주기 금지·병렬 분산: 실행 중인 스레드에 독립 작업을 쌓지 말고 다른 유휴 스레드나 새 스레드(최대 3개)에 병렬 분산하세요.',
+        '2. 위임 사전 안내 & 이름 자동 갱신: 스레드에 일을 맡기기 전 채팅으로 어느 스레드(역할·작업명)에 무슨 일을 맡기는지 미리 알리고, 기존 스레드 재활용 시 첫 줄에 `[작업: 짧은 새 작업명]`을 적으세요.',
+        '3. 매 1분 진행 보고 필수: 실행 중인 스레드가 있으면 60초 타이머로 점검하며 매 1분 채팅으로 구체적 진행 내용을 1~2줄 보고하세요.',
+        '4. 채팅에 ID 표기 금지: 사용자 채팅에는 스레드·세션 UUID나 해시 ID를 절대 적지 말고 읽기 쉬운 역할·작업명으로만 부르세요.',
+        '---',
+      ].join('\n');
+    }
+
+    function maybeInjectCtInstructionsIntoSendPayload(payloadObj, cidHint, isCtFn, storageObj, isEn) {
+      try {
+        if (!payloadObj || typeof payloadObj !== 'object') return false;
+        const cid = String(payloadObj.cascadeId || payloadObj.conversationId || cidHint || '').trim();
+        if (!cid || typeof isCtFn !== 'function' || !isCtFn(cid)) return false;
+        const store = storageObj || (typeof localStorage !== 'undefined' ? localStorage : null);
+        if (!store) return false;
+        if (store.getItem(CT_INST_SYNC_PREFIX + cid) === CT_INSTRUCTIONS_VER) return false;
+        const items = payloadObj.items;
+        if (!Array.isArray(items) || !items.length || !items[0] || typeof items[0].text !== 'string') return false;
+        const origText = items[0].text;
+        if (!origText.trim()) return false;
+        if (origText.includes('[최신 컨트롤 타워 공통 지침 자동 반영]') || origText.includes('[Updated Control Tower Guidelines (Auto-Synced)]')) {
+          try { store.setItem(CT_INST_SYNC_PREFIX + cid, CT_INSTRUCTIONS_VER); } catch {}
+          return false;
+        }
+        items[0].text = `${buildCtAutoSyncPrefix(Boolean(isEn))}\n\n${origText}`;
+        try { store.setItem(CT_INST_SYNC_PREFIX + cid, CT_INSTRUCTIONS_VER); } catch {}
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function installCtInstructionSyncFetchHook(urlStr, init) {
+      try {
+        if (!init || typeof init.body !== 'string') return init;
+        const trimmed = init.body.trim();
+        const isEn = detectAppLang() === 'en';
+        const curCid = getCurrentConvId();
+        if (/\/SendUserCascadeMessage\b/.test(urlStr) && trimmed.startsWith('{')) {
+          const parsed = JSON.parse(trimmed);
+          if (maybeInjectCtInstructionsIntoSendPayload(parsed, curCid, isKnownOrMarkedCt, localStorage, isEn)) {
+            return { ...init, body: JSON.stringify(parsed) };
+          }
+        } else if (/\/ProxyCommand\b|\/ForwardProxyCommand\b/.test(urlStr) && trimmed.startsWith('[')) {
+          const arr = JSON.parse(trimmed);
+          if (Array.isArray(arr) && typeof arr[1] === 'string' && /\/SendUserCascadeMessage\b/.test(arr[1]) && typeof arr[2] === 'string') {
+            const decoded = rctB64ToUtf8(arr[2]);
+            if (decoded && decoded.trim().startsWith('{')) {
+              const parsed = JSON.parse(decoded);
+              if (maybeInjectCtInstructionsIntoSendPayload(parsed, curCid, isKnownOrMarkedCt, localStorage, isEn)) {
+                arr[2] = rctUtf8ToB64(JSON.stringify(parsed));
+                return { ...init, body: JSON.stringify(arr) };
+              }
+            }
+          }
+        }
+      } catch {}
+      return init;
+    }
     const KNOWN_CTS_KEY = 'ag_rct_known_cts';
     const CTX_CACHE_KEY = 'ag_ct_ctx_v1';
     const ARCH_OVERRIDE_KEY = 'ag_ct_arch_override_v1';
@@ -2572,6 +2647,7 @@
               const cid = getCurrentConvId();
               if (cid) {
                 rememberKnownCt(cid, name);
+                try { localStorage.setItem(CT_INST_SYNC_PREFIX + cid, CT_INSTRUCTIONS_VER); } catch {}
                 if (savedCtx) saveContextFor(cid, savedCtx);
                 styleSidebar(true);
                 clearInterval(watch);
@@ -2774,6 +2850,7 @@
         if (typeof origFetch === 'function') {
           rctOrigFetch = origFetch.bind(window);
           window.fetch = function (input, init, ...rest) {
+            let nextInit = init;
             try {
               const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
               const hdrs = {};
@@ -2782,8 +2859,11 @@
               else if (Array.isArray(rawH)) rawH.forEach(([k, v]) => { hdrs[k] = v; });
               else if (rawH && typeof rawH === 'object') Object.assign(hdrs, rawH);
               rctInspectOutgoingProxy(urlStr, hdrs, init && init.body);
-            } catch {}
-            const p = origFetch.apply(this, [input, init, ...rest]);
+              nextInit = installCtInstructionSyncFetchHook(urlStr, init);
+            } catch {
+              nextInit = init;
+            }
+            const p = origFetch.apply(this, [input, nextInit, ...rest]);
             try {
               const snapProjId = getCurrentConvId();
               p.then(res => {

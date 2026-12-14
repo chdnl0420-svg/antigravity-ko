@@ -51,22 +51,22 @@
       const style = document.createElement('style');
       style.id = 'ag-ko-sidebar-tabs-style';
       style.textContent = `
-        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]),
-        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]) * {
-          visibility: hidden !important;
-          pointer-events: none !important;
-        }
-        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]) {
-          opacity: 0 !important;
-        }
+        /* 전체 DOM(*)에 visibility:hidden/opacity:0을 걸면 긴 대화의 GPU 타일이 파기되어 복귀가 느려지므로 단일 고정 오버레이 1장만 덮는다 */
         html.ag-ko-remote-active body::before {
           content: '';
           position: fixed;
-          top: 0; left: 0; right: 0;
-          height: var(--ag-ko-remote-top, 40px);
+          inset: 0;
           background: var(--background, #0f1115);
-          -webkit-app-region: drag;
           z-index: 99990;
+          pointer-events: auto;
+        }
+        html.ag-ko-remote-active body::after {
+          content: '';
+          position: fixed;
+          top: 0; left: 0; right: 160px;
+          height: var(--ag-ko-remote-top, 40px);
+          -webkit-app-region: drag;
+          z-index: 99991;
         }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
@@ -530,8 +530,43 @@
       ipc.invoke('ag-ko-remote-view-sync', { visible: true, url, bounds, navigate: Boolean(forceNavigate) }).catch(() => {});
     }
 
+    const INERT_PROTECTED_SEL = '[data-ag-ko-sidebar-tabs], [data-ag-ko-patch-update], [data-ag-ko-modal-open], #ag-ko-local-img-modal, .ag-ko-st-bar, .ag-ko-pu-wrap, [aria-label*="Minimize" i], [aria-label*="Maximize" i], [aria-label*="Close" i], [aria-label*="최소화"], [aria-label*="최대화"], [aria-label*="닫기"]';
+
+    function markInertRecursive(container) {
+      if (!container || !container.children) return;
+      for (const el of container.children) {
+        if (!el || el.nodeType !== 1) continue;
+        if (el.matches && el.matches(INERT_PROTECTED_SEL)) continue;
+        if (el.querySelector && el.querySelector(INERT_PROTECTED_SEL)) {
+          // 보호 대상을 자손으로 포함한 조상은 통째로 inert 걸지 않고 형제 자식만 선별 적용
+          markInertRecursive(el);
+          continue;
+        }
+        if (!el.inert) {
+          el.inert = true;
+          el.dataset.agKoRemoteInert = '1';
+        }
+      }
+    }
+
+    function syncLocalInert(isRemote) {
+      if (!document.body) return;
+      if (isRemote) {
+        try { document.activeElement?.blur?.(); } catch {}
+        markInertRecursive(document.body);
+      } else {
+        for (const el of document.body.querySelectorAll('[data-ag-ko-remote-inert="1"]')) {
+          el.inert = false;
+          delete el.dataset.agKoRemoteInert;
+        }
+      }
+    }
+
     function applyTabState() {
-      document.documentElement.classList.toggle('ag-ko-remote-active', activeTab === 'remote' && !isSshWindow);
+      const isRemote = activeTab === 'remote' && !isSshWindow;
+      syncRemoteWebview(false);
+      document.documentElement.classList.toggle('ag-ko-remote-active', isRemote);
+      syncLocalInert(isRemote);
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
           btn.dataset.active = String(btn.dataset.tab === activeTab);
@@ -539,8 +574,7 @@
       }
       if (currentList) currentList.style.display = '';
       if (remotePanel) remotePanel.style.display = 'none';
-      renderRemotePanel();
-      syncRemoteWebview(false);
+      if (activeTab === 'remote') renderRemotePanel();
     }
 
     function setTab(next) {

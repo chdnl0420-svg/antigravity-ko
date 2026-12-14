@@ -519,6 +519,16 @@ ipcMain.handle('ag-ko-remote-view-sync', async (event, payload) => {
     if (existing && existing.attached) {
       try { ownerWin.contentView.removeChildView(existing.view); } catch {}
       existing.attached = false;
+      // Windows Electron에서 child WebContentsView 분리 직후 메인 webContents가 즉시 리페인트되도록 무효화(포커스는 창이 활성일 때만)
+      const wc = ownerWin && !ownerWin.isDestroyed() ? ownerWin.webContents : null;
+      if (wc && !wc.isDestroyed()) {
+        try { wc.invalidate(); } catch {}
+        try {
+          if (typeof ownerWin.isFocused === 'function' && ownerWin.isFocused()) {
+            wc.focus();
+          }
+        } catch {}
+      }
     }
     return true;
   }

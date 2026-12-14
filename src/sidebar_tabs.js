@@ -64,8 +64,8 @@
           z-index: 99990;
         }
         .ag-ko-st-bar {
-          position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
-          z-index: 99999 !important; -webkit-app-region: no-drag !important; pointer-events: auto !important;
+          position: fixed; top: 5px; left: 50%; transform: translate(-50%, -4px);
+          z-index: 99999 !important;
           display: inline-flex; align-items: center; gap: 3px;
           padding: 2px; border-radius: 8px;
           background: color-mix(in srgb, var(--sidebar-secondary, #1e2026) 88%, transparent);
@@ -73,14 +73,33 @@
           box-shadow: 0 2px 8px rgba(0,0,0,.22);
           backdrop-filter: blur(8px);
           user-select: none;
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 160ms ease, transform 160ms ease;
         }
         .ag-ko-st-tab {
           display: inline-flex; align-items: center; justify-content: center; gap: 5px;
           min-width: 58px; height: 24px; padding: 0 10px; border: none; border-radius: 6px;
           background: transparent; color: var(--muted-foreground, #9aa0a6);
           font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-          -webkit-app-region: no-drag !important; pointer-events: auto !important;
+          pointer-events: none;
           transition: background-color 120ms ease, color 120ms ease;
+        }
+        html.ag-ko-remote-active .ag-ko-st-bar,
+        .ag-ko-st-bar.ag-ko-st-visible,
+        .ag-ko-st-bar:hover,
+        .ag-ko-st-bar:has(:focus-visible) {
+          opacity: 1 !important;
+          pointer-events: auto !important;
+          -webkit-app-region: no-drag !important;
+          transform: translate(-50%, 0) !important;
+        }
+        html.ag-ko-remote-active .ag-ko-st-bar .ag-ko-st-tab,
+        .ag-ko-st-bar.ag-ko-st-visible .ag-ko-st-tab,
+        .ag-ko-st-bar:hover .ag-ko-st-tab,
+        .ag-ko-st-bar:has(:focus-visible) .ag-ko-st-tab {
+          pointer-events: auto !important;
+          -webkit-app-region: no-drag !important;
         }
         .ag-ko-st-tab:hover { color: var(--foreground, inherit); }
         .ag-ko-st-tab[data-active="true"] {
@@ -562,11 +581,78 @@
       }
     }
 
+    // 로컬 모드에서 상단 네이티브 헤더 칩과 겹치지 않도록 평소에 숨기고,
+    // 상단 중앙 근접 영역(y<=48, 중앙 ±130px)에 마우스가 들어올 때만 표시한다.
+    const PILL_PROXIMITY_Y = 48;
+    const PILL_PROXIMITY_HALF_X = 130;
+    const PILL_HIDE_DELAY_MS = 280;
+    let pillVisible = false;
+    let pillHovered = false;
+    let pillHideTimer = null;
+
+    function isPointNearPill(clientX, clientY, viewportWidth) {
+      if (typeof clientX !== 'number' || typeof clientY !== 'number') return false;
+      if (clientY < 0 || clientY > PILL_PROXIMITY_Y) return false;
+      const centerX = (Number(viewportWidth) || 0) / 2;
+      return Math.abs(clientX - centerX) <= PILL_PROXIMITY_HALF_X;
+    }
+
+    function setPillVisible(next) {
+      const want = Boolean(next);
+      if (pillVisible === want && (!tabBar || tabBar.classList.contains('ag-ko-st-visible') === want)) return;
+      pillVisible = want;
+      if (tabBar) tabBar.classList.toggle('ag-ko-st-visible', want);
+    }
+
+    function handlePillProximityMove(ev) {
+      if (activeTab === 'remote' && !isSshWindow) {
+        if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+        setPillVisible(true);
+        return;
+      }
+      const near = pillHovered || isPointNearPill(ev && ev.clientX, ev && ev.clientY, window.innerWidth);
+      if (near) {
+        if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+        setPillVisible(true);
+        return;
+      }
+      if (pillVisible && !pillHideTimer) {
+        pillHideTimer = setTimeout(() => {
+          pillHideTimer = null;
+          if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
+            setPillVisible(false);
+          }
+        }, PILL_HIDE_DELAY_MS);
+      }
+    }
+
+    function handlePillWindowLeave() {
+      pillHovered = false;
+      if (activeTab === 'remote' && !isSshWindow) return;
+      if (pillVisible && !pillHideTimer) {
+        pillHideTimer = setTimeout(() => {
+          pillHideTimer = null;
+          if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
+            setPillVisible(false);
+          }
+        }, PILL_HIDE_DELAY_MS);
+      }
+    }
+
     function applyTabState() {
       const isRemote = activeTab === 'remote' && !isSshWindow;
       syncRemoteWebview(false);
       document.documentElement.classList.toggle('ag-ko-remote-active', isRemote);
       syncLocalInert(isRemote);
+      if (isRemote) {
+        if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+        setPillVisible(true);
+      } else if (!pillHovered && pillVisible && !pillHideTimer) {
+        pillHideTimer = setTimeout(() => {
+          pillHideTimer = null;
+          if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) setPillVisible(false);
+        }, PILL_HIDE_DELAY_MS);
+      }
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
           btn.dataset.active = String(btn.dataset.tab === activeTab);
@@ -674,7 +760,7 @@
         localBtn.className = 'ag-ko-st-tab';
         localBtn.dataset.tab = 'local';
         localBtn.textContent = '로컬';
-        localBtn.addEventListener('click', () => setTab('local'));
+        localBtn.addEventListener('click', () => { setTab('local'); localBtn.blur?.(); });
 
         const remoteBtn = document.createElement('button');
         remoteBtn.type = 'button';
@@ -687,9 +773,26 @@
         remoteBadge.setAttribute('data-ag-ko-remote-count', '1');
         remoteBadge.style.display = 'none';
         remoteBtn.append(remoteLabel, remoteBadge);
-        remoteBtn.addEventListener('click', () => setTab('remote'));
+        remoteBtn.addEventListener('click', () => { setTab('remote'); remoteBtn.blur?.(); });
 
         tabBar.append(localBtn, remoteBtn);
+        tabBar.addEventListener('mouseenter', () => {
+          pillHovered = true;
+          if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+          setPillVisible(true);
+        });
+        tabBar.addEventListener('mouseleave', () => {
+          pillHovered = false;
+          if (!(activeTab === 'remote' && !isSshWindow) && pillVisible && !pillHideTimer) {
+            pillHideTimer = setTimeout(() => {
+              pillHideTimer = null;
+              if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
+                setPillVisible(false);
+              }
+            }, PILL_HIDE_DELAY_MS);
+          }
+        });
+        if (pillVisible) tabBar.classList.add('ag-ko-st-visible');
         document.body.appendChild(tabBar);
       }
 
@@ -701,6 +804,9 @@
     function start() {
       if (!document.body) return setTimeout(start, 20);
       new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+      window.addEventListener('mousemove', handlePillProximityMove, { passive: true });
+      document.addEventListener('mouseleave', handlePillWindowLeave, { passive: true });
+      window.addEventListener('blur', handlePillWindowLeave, { passive: true });
       window.addEventListener('resize', () => { if (activeTab === 'remote') syncRemoteWebview(false); }, { passive: true });
       window.addEventListener('ag-ko-modal-visibility', () => { if (activeTab === 'remote') syncRemoteWebview(false); });
       window.addEventListener('beforeunload', () => {

@@ -527,7 +527,8 @@ public static class AgComputerUseNative
                     if (OverlayActive)
                     {
                         long last = Interlocked.Read(ref LastActivityTicks);
-                        if (last > 0 && (DateTime.UtcNow.Ticks - last) > TimeSpan.FromSeconds(15).Ticks)
+                        // 작업 중간에 오버레이·커서가 꺼졌다 켜지지 않도록 5분(300초) 장기 안전망만 유지 (Esc 키는 즉시 해제)
+                        if (last > 0 && (DateTime.UtcNow.Ticks - last) > TimeSpan.FromSeconds(300).Ticks)
                         {
                             EndActiveSession();
                         }
@@ -928,6 +929,37 @@ public static class AgComputerUseNative
         return list.ToArray();
     }
 
+    public static bool GetWindowBounds(long hwndVal, string titleContains, out int x, out int y, out int w, out int h)
+    {
+        x = 0; y = 0; w = 0; h = 0;
+        IntPtr target = IntPtr.Zero;
+        if (hwndVal > 0)
+        {
+            target = new IntPtr(hwndVal);
+        }
+        else if (!string.IsNullOrWhiteSpace(titleContains))
+        {
+            string needle = titleContains.Trim().ToLowerInvariant();
+            WindowInfo[] wins = ListWindows();
+            foreach (WindowInfo wi in wins)
+            {
+                if (!string.IsNullOrEmpty(wi.title) && wi.title.ToLowerInvariant().Contains(needle))
+                {
+                    target = new IntPtr(wi.hwnd);
+                    break;
+                }
+            }
+        }
+        if (target == IntPtr.Zero) return false;
+        RECT r;
+        if (!GetWindowRect(target, out r)) return false;
+        int rw = r.Right - r.Left;
+        int rh = r.Bottom - r.Top;
+        if (rw <= 0 || rh <= 0) return false;
+        x = r.Left; y = r.Top; w = rw; h = rh;
+        return true;
+    }
+
     public static bool FocusWindow(long hwndVal, string titleContains, out long matchedHwnd, out string matchedTitle)
     {
         BeginActiveSession();
@@ -1150,6 +1182,15 @@ function Handle-Action([string]$action, $p) {
         cursorActive     = [bool][AgComputerUseNative]::CursorApplied
       }
     }
+    'end_session' {
+      [AgComputerUseNative]::EndActiveSession()
+      return @{
+        ok               = $true
+        overlayActive    = [bool][AgComputerUseNative]::OverlayActive
+        cursorActive     = [bool][AgComputerUseNative]::CursorApplied
+        emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
+      }
+    }
     'screenshot' {
       [AgComputerUseNative]::BeginActiveSession()
       $x = if ($null -ne $p.x) { [int]$p.x } else { 0 }
@@ -1157,6 +1198,17 @@ function Handle-Action([string]$action, $p) {
       $w = if ($null -ne $p.width) { [int]$p.width } else { 0 }
       $h = if ($null -ne $p.height) { [int]$p.height } else { 0 }
       $monIdx = if ($null -ne $p.monitor) { [int]$p.monitor } else { -1 }
+      $winHwnd = if ($null -ne $p.hwnd) { [long]$p.hwnd } else { 0L }
+      $winTitle = if ($p.windowTitle) { [string]$p.windowTitle } else { '' }
+      $cropFallback = $false
+      if ($monIdx -lt 0 -and $w -le 0 -and $h -le 0 -and ($winHwnd -gt 0 -or $winTitle)) {
+        [int]$wx = 0; [int]$wy = 0; [int]$ww = 0; [int]$wh = 0
+        if ([AgComputerUseNative]::GetWindowBounds($winHwnd, $winTitle, [ref]$wx, [ref]$wy, [ref]$ww, [ref]$wh)) {
+          $x = $wx; $y = $wy; $w = $ww; $h = $wh
+        } else {
+          $cropFallback = $true
+        }
+      }
       $fmtRaw = if ($p.format) { ([string]$p.format).ToLowerInvariant() } else { 'jpeg' }
       $fmtNorm = if ($fmtRaw -eq 'png') { 'png' } else { 'jpeg' }
       $maxW = if ($null -ne $p.maxWidth) { [int]$p.maxWidth } else { 1280 }
@@ -1178,6 +1230,11 @@ function Handle-Action([string]$action, $p) {
         mimeType     = if ($fmtNorm -eq 'jpeg') { 'image/jpeg' } else { 'image/png' }
         originX      = $dims[0]
         originY      = $dims[1]
+        cropX        = $dims[0]
+        cropY        = $dims[1]
+        cropWidth    = $dims[2]
+        cropHeight   = $dims[3]
+        cropFallback = $cropFallback
         width        = $dims[2]
         height       = $dims[3]
         screenWidth  = $dims[2]
@@ -1375,6 +1432,22 @@ try {
           elevated         = $IsElevated
           width            = $sm[2]
           height           = $sm[3]
+          emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
+        }
+        continue
+      }
+
+      if ($req.path -eq '/end_session' -and $req.method -eq 'POST') {
+        $hdrTok = $req.headers['x-ag-cu-token']
+        if ($hdrTok -ne $Token) {
+          Write-HttpJson $stream 401 @{ ok = $false; error = 'Unauthorized' }
+          continue
+        }
+        [AgComputerUseNative]::EndActiveSession()
+        Write-HttpJson $stream 200 @{
+          ok               = $true
+          overlayActive    = [bool][AgComputerUseNative]::OverlayActive
+          cursorActive     = [bool][AgComputerUseNative]::CursorApplied
           emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
         }
         continue

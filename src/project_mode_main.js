@@ -831,13 +831,15 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
   const projects = {};
   const childToProjId = new Map();
   for (const [id, p] of Object.entries(store.projects || {})) {
-    projects[id] = { ...p, waiting: false, running: false };
+    projects[id] = { ...p, waiting: false, running: false, liveStatusUnavailable: false };
     for (const t of (p?.manualThreads || [])) {
       if (t && t.id) childToProjId.set(t.id, id);
     }
-    for (const sub of extractSubagentIdsFromTranscript(id)) {
-      if (sub && sub.id) childToProjId.set(sub.id, id);
-    }
+    try {
+      for (const sub of extractSubagentIdsFromTranscript(id)) {
+        if (sub && sub.id) childToProjId.set(sub.id, id);
+      }
+    } catch {}
   }
   try {
     const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 1500);
@@ -863,7 +865,12 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
         if (isRun) projects[parentId].running = true;
       }
     }
-  } catch {}
+  } catch {
+    // 일시적인 Language Server 조회 실패 시 실행 중이던 CT가 '완료(done)'로 오인되지 않도록 표시한다.
+    for (const p of Object.values(projects)) {
+      p.liveStatusUnavailable = true;
+    }
+  }
   return {
     projects,
     childIds: collectAllKnownChildIds(store),

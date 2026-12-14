@@ -4683,11 +4683,24 @@
         }
         return 'running';
       }
+      if (proj.liveStatusUnavailable) {
+        if (id) {
+          const prevLive = ctLastLiveState.get(id);
+          if (prevLive === 'waiting') return 'waiting';
+          if (prevLive === 'running') return 'running';
+          if (id === activeProjectId) ctUnreadDoneIds.delete(id);
+          if (ctUnreadDoneIds.has(id)) return 'done';
+        }
+        if (isTimestampStale(proj.lastModifiedTime || proj.updateTime, nowMs) || isRelativeTimeStale(proj.timeText)) {
+          return 'stale';
+        }
+        return 'idle';
+      }
       if (id) {
         const prevLive = ctLastLiveState.get(id);
         if (id === activeProjectId) {
           ctUnreadDoneIds.delete(id);
-        } else if (prevLive === 'running') {
+        } else if (prevLive === 'running' || prevLive === 'waiting') {
           ctUnreadDoneIds.add(id);
         }
         ctLastLiveState.set(id, 'idle');

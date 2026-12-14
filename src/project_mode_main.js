@@ -67,7 +67,7 @@ function getLsInfo() {
     const ls = require('./languageServer');
     const port = typeof ls.getLsPort === 'function' ? Number(ls.getLsPort() || 0) : 0;
     const csrf = typeof ls.getLsCsrfToken === 'function' ? String(ls.getLsCsrfToken() || '') : '';
-    const baseUrl = typeof ls.getLsBaseUrl === 'function' ? String(ls.getLsBaseUrl() || '') : (port ? `https://127.0.0.1:${port}` : '');
+    const baseUrl = typeof ls.getLsBaseUrl === 'function' ? String(ls.getLsBaseUrl() || '') : '';
     return { port, csrf, baseUrl };
   } catch {
     return { port: 0, csrf: '', baseUrl: '' };
@@ -136,7 +136,6 @@ async function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
   let protocol = 'https:';
   let hostname = '127.0.0.1';
   let targetPort = port;
-  let explicitHttps = false;
   if (baseUrl) {
     let u;
     try {
@@ -152,7 +151,6 @@ async function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
       throw new Error('LS_INVALID_BASE_URL');
     }
     protocol = u.protocol;
-    explicitHttps = u.protocol === 'https:';
     hostname = hostLower === '[::1]' ? '::1' : hostLower;
     if (u.port) targetPort = Number(u.port) || targetPort;
   }
@@ -200,7 +198,7 @@ async function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
   } catch (err) {
     const code = String(err?.code || '');
     const msg = String(err?.message || '');
-    if (protocol === 'https:' && !explicitHttps && (code === 'EPROTO' || /wrong version number/i.test(msg))) {
+    if (protocol === 'https:' && (code === 'EPROTO' || code === 'ERR_SSL_WRONG_VERSION_NUMBER' || /wrong version number/i.test(msg))) {
       return await sendOnce('http:');
     }
     throw err;

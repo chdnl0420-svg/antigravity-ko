@@ -189,27 +189,43 @@ function saveProjectsStore(store) {
     return true;
   } catch { return false; }
 }
+const LOCAL_LS_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 function readLsEndpoint() {
   try {
     const p = path.join(getAntigravityUserDataDir(), 'ko-ls-endpoint.json');
     if (fs.existsSync(p)) {
       const d = JSON.parse(fs.readFileSync(p, 'utf8'));
-      if (d && Number(d.port) > 0 && d.csrf) return { port: Number(d.port), csrf: String(d.csrf) };
+      if (d && Number(d.port) > 0 && d.csrf) {
+        return { port: Number(d.port), csrf: String(d.csrf), baseUrl: String(d.baseUrl || '') };
+      }
     }
   } catch {}
   return null;
 }
-function callLocalLsApi(servicePath, method, payload, timeoutMs = 8000) {
-  return new Promise((resolve, reject) => {
-    const ep = readLsEndpoint();
-    if (!ep) return reject(new Error('LS_ENDPOINT_NOT_READY'));
-    const body = JSON.stringify(payload || {});
-    const req = https.request({
-      hostname: '127.0.0.1',
-      port: ep.port,
+async function callLocalLsApi(servicePath, method, payload, timeoutMs = 8000) {
+  const ep = readLsEndpoint();
+  if (!ep) throw new Error('LS_ENDPOINT_NOT_READY');
+  let protocol = 'https:';
+  let hostname = '127.0.0.1';
+  let targetPort = ep.port;
+  if (ep.baseUrl) {
+    let u;
+    try { u = new URL(ep.baseUrl); } catch { throw new Error('LS_INVALID_BASE_URL'); }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('LS_INVALID_BASE_URL');
+    const hostLower = String(u.hostname || '').toLowerCase();
+    if (!LOCAL_LS_HOSTS.has(hostLower)) throw new Error('LS_INVALID_BASE_URL');
+    protocol = u.protocol;
+    hostname = hostLower === '[::1]' ? '::1' : hostLower;
+    if (u.port) targetPort = Number(u.port) || targetPort;
+  }
+  const body = JSON.stringify(payload || {});
+  const sendOnce = (proto) => new Promise((resolve, reject) => {
+    const mod = proto === 'http:' ? http : https;
+    const reqOpts = {
+      hostname,
+      port: targetPort,
       path: `/${servicePath}/${method}`,
       method: 'POST',
-      rejectUnauthorized: false,
       timeout: timeoutMs,
       headers: {
         'Content-Type': 'application/json',
@@ -218,7 +234,9 @@ function callLocalLsApi(servicePath, method, payload, timeoutMs = 8000) {
         'x-codeium-csrf-token': ep.csrf,
         'x-antigravity-csrf-token': ep.csrf,
       },
-    }, res => {
+    };
+    if (proto === 'https:') reqOpts.rejectUnauthorized = false;
+    const req = mod.request(reqOpts, res => {
       let data = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { data += chunk; });
@@ -235,6 +253,16 @@ function callLocalLsApi(servicePath, method, payload, timeoutMs = 8000) {
     req.write(body);
     req.end();
   });
+  try {
+    return await sendOnce(protocol);
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (protocol === 'https:' && (code === 'EPROTO' || code === 'ERR_SSL_WRONG_VERSION_NUMBER' || /wrong version number/i.test(msg))) {
+      return await sendOnce('http:');
+    }
+    throw err;
+  }
 }
 function extractSubagentsFromTranscript(convId) {
   const found = [];

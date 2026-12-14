@@ -16,28 +16,46 @@ const WORKER_SCRIPT = fs.existsSync(path.join(STATE_DIR, 'computer_use_worker.ps
 
 const CACHE_TTL_MS = 30 * 1000;
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
-let cachedEnabled = null; // { value: boolean, expiresAt: number }
-let cachedWorker = null;  // { state: object, expiresAt: number }
+const READ_ONLY_ACTIONS = new Set(['status', 'screenshot', 'list_windows']);
+const UNREACHED_CONNECT_CODES = new Set(['ECONNREFUSED', 'ENOENT', 'EADDRNOTAVAIL']);
+let cachedEnabledMtime = -1;
+let cachedEnabledVal = true;
+let cachedWorker = null; // { state: object, expiresAt: number }
 
-function isComputerUseEnabled(forceRefresh = false) {
-  const now = Date.now();
-  if (!forceRefresh && cachedEnabled && now < cachedEnabled.expiresAt) {
-    return cachedEnabled.value;
-  }
-  let val = true; // 기본 ON
+function isComputerUseEnabled() {
   try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-      if (parsed && typeof parsed.enabled === 'boolean') val = parsed.enabled;
+    const st = fs.statSync(SETTINGS_FILE);
+    if (st.mtimeMs === cachedEnabledMtime) {
+      return cachedEnabledVal;
     }
-  } catch {}
-  cachedEnabled = { value: val, expiresAt: now + CACHE_TTL_MS };
-  return val;
+    let val = true;
+    const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    if (parsed && typeof parsed.enabled === 'boolean') val = parsed.enabled;
+    cachedEnabledMtime = st.mtimeMs;
+    cachedEnabledVal = val;
+    return val;
+  } catch {
+    cachedEnabledMtime = -1;
+    cachedEnabledVal = true;
+    return true; // 기본 ON
+  }
 }
 
 function invalidateWorkerCache() {
   cachedWorker = null;
-  cachedEnabled = null;
+}
+
+function computeActionTimeoutMs(action, params) {
+  if (action !== 'batch') return 25000;
+  const steps = Array.isArray(params?.steps) ? params.steps : [];
+  let totalWaitMs = 0;
+  for (const s of steps) {
+    if (s && s.action === 'wait' && typeof s.ms === 'number' && Number.isFinite(s.ms)) {
+      totalWaitMs += Math.min(5000, Math.max(0, Math.round(s.ms)));
+    }
+  }
+  const raw = totalWaitMs + steps.length * 1000 + 15000;
+  return Math.min(180000, Math.max(30000, raw));
 }
 
 function readWorkerState() {
@@ -155,16 +173,19 @@ async function callWorker(action, params = {}) {
       message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.',
     };
   }
-  const timeoutMs = action === 'batch' ? 60000 : 25000;
+  const timeoutMs = computeActionTimeoutMs(action, params);
   let st = await ensureWorker(false);
   try {
     const res = await httpRequestJson(st.port, 'POST', '/action', st.token, { action, params }, timeoutMs);
     cachedWorker = { state: st, expiresAt: Date.now() + CACHE_TTL_MS };
     return res;
   } catch (err) {
-    // 캐시된 워커가 재시작/종료됐을 수 있으므로 캐시 무효화 후 1회 재연결·재시도
+    // 캐시 무효화는 항상 수행하되, 비멱등 입력 액션의 중복 실행 방지를 위해
+    // 워커 미도달 연결 오류(ECONNREFUSED/ENOENT/EADDRNOTAVAIL) 또는 읽기 전용 액션일 때만 1회 재시도
     invalidateWorkerCache();
-    if (!isComputerUseEnabled(true)) {
+    const canRetry = UNREACHED_CONNECT_CODES.has(err && err.code) || READ_ONLY_ACTIONS.has(action);
+    if (!canRetry) throw err;
+    if (!isComputerUseEnabled()) {
       return {
         ok: false,
         error: 'DISABLED',

@@ -4,9 +4,11 @@ const { app, BrowserWindow, WebContentsView, ipcMain, dialog, shell } = require(
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const http = require('node:http');
 const https = require('node:https');
 
 const UUID_RE = /^[a-f0-9-]{36}$/i;
+const BRAIN_ROOT = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
 const CT_TAG = '[CT] ';
 const CT_ARCHIVE_TAG = '[CT-보관] ';
 const CT_TAG_RE = /^\[CT(?:-(?:보관|ARCHIVED))?\]\s*/i;
@@ -125,17 +127,45 @@ app.whenReady().then(() => {
   if (t.unref) t.unref();
 });
 
-function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
-  return new Promise((resolve, reject) => {
-    const { port, csrf } = getLsInfo();
-    if (!port) return reject(new Error('LS_NOT_READY'));
-    const body = JSON.stringify(payload || {});
-    const req = https.request({
-      hostname: '127.0.0.1',
-      port,
+const LOCAL_LS_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+async function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
+  const { port, csrf, baseUrl } = getLsInfo();
+  if (!port && !baseUrl) throw new Error('LS_NOT_READY');
+
+  let protocol = 'https:';
+  let hostname = '127.0.0.1';
+  let targetPort = port;
+  let explicitHttps = false;
+  if (baseUrl) {
+    let u;
+    try {
+      u = new URL(baseUrl);
+    } catch {
+      throw new Error('LS_INVALID_BASE_URL');
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new Error('LS_INVALID_BASE_URL');
+    }
+    const hostLower = String(u.hostname || '').toLowerCase();
+    if (!LOCAL_LS_HOSTS.has(hostLower)) {
+      throw new Error('LS_INVALID_BASE_URL');
+    }
+    protocol = u.protocol;
+    explicitHttps = u.protocol === 'https:';
+    hostname = hostLower === '[::1]' ? '::1' : hostLower;
+    if (u.port) targetPort = Number(u.port) || targetPort;
+  }
+  if (!targetPort) throw new Error('LS_NOT_READY');
+
+  const body = JSON.stringify(payload || {});
+  const sendOnce = (proto) => new Promise((resolve, reject) => {
+    const mod = proto === 'http:' ? http : https;
+    const reqOpts = {
+      hostname,
+      port: targetPort,
       path: `/${servicePath}/${method}`,
       method: 'POST',
-      rejectUnauthorized: false,
       timeout: timeoutMs,
       headers: {
         'Content-Type': 'application/json',
@@ -144,7 +174,9 @@ function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
         'x-codeium-csrf-token': csrf,
         'x-antigravity-csrf-token': csrf,
       },
-    }, res => {
+    };
+    if (proto === 'https:') reqOpts.rejectUnauthorized = false;
+    const req = mod.request(reqOpts, res => {
       let data = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { data += chunk; });
@@ -162,6 +194,17 @@ function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
     req.write(body);
     req.end();
   });
+
+  try {
+    return await sendOnce(protocol);
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (protocol === 'https:' && !explicitHttps && (code === 'EPROTO' || /wrong version number/i.test(msg))) {
+      return await sendOnce('http:');
+    }
+    throw err;
+  }
 }
 
 function normalizeAppLang(raw) {
@@ -979,8 +1022,8 @@ function extractDynamicThreadTitle(rawText) {
 
 function readLatestDynamicThreadTitleFromTranscript(convId) {
   if (!convId || !UUID_RE.test(convId)) return '';
-  const tp = path.join(BRAIN_ROOT, convId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
+    const tp = path.join(BRAIN_ROOT, convId, '.system_generated', 'logs', 'transcript.jsonl');
     const st = fs.statSync(tp);
     const cached = THREAD_TITLE_TRANSCRIPT_CACHE.get(convId);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {

@@ -829,23 +829,38 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
   if (!isValidHubSender(event)) return { projects: {}, childIds: [] };
   const store = loadStore();
   const projects = {};
+  const childToProjId = new Map();
   for (const [id, p] of Object.entries(store.projects || {})) {
-    projects[id] = { ...p };
+    projects[id] = { ...p, waiting: false, running: false };
+    for (const t of (p?.manualThreads || [])) {
+      if (t && t.id) childToProjId.set(t.id, id);
+    }
+    for (const sub of extractSubagentIdsFromTranscript(id)) {
+      if (sub && sub.id) childToProjId.set(sub.id, id);
+    }
   }
   try {
     const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 1500);
     const summaries = traj?.trajectorySummaries || traj?.summaries || {};
     for (const [cid, s] of Object.entries(summaries)) {
       if (!s || typeof s !== 'object') continue;
-      const target = projects[cid];
-      if (!target) continue;
       const st = String(s.status || s.runState || '');
       const isWait = Boolean(s.needsAttention || s.needs_attention || s.waitingForInput || s.waiting_for_input || s.needsConfirmation || /WAITING|PENDING_APPROVAL/i.test(st));
       const isRun = /RUNNING|BUSY/i.test(st);
-      target.waiting = isWait;
-      target.running = isRun;
-      if (s.lastModifiedTime || s.updateTime) {
-        target.updateTime = s.lastModifiedTime || s.updateTime;
+      const target = projects[cid];
+      if (target) {
+        if (isWait) target.waiting = true;
+        if (isRun) target.running = true;
+        if (s.lastModifiedTime || s.updateTime) {
+          target.updateTime = s.lastModifiedTime || s.updateTime;
+        }
+        continue;
+      }
+      // 미선택 CT라도 자식 스레드가 실행 중이거나 승인 대기 중이면 부모 CT 상태 점에 반영한다.
+      const parentId = childToProjId.get(cid);
+      if (parentId && projects[parentId]) {
+        if (isWait) projects[parentId].waiting = true;
+        if (isRun) projects[parentId].running = true;
       }
     }
   } catch {}

@@ -662,25 +662,29 @@
           height: 7px !important;
           border-radius: 50% !important;
           flex-shrink: 0 !important;
-          background: #22c55e !important;
+          background: #64748b !important;
+          opacity: 0.72 !important;
           animation: none !important;
         }
         .ag-proj-dot.running {
           background: #60a5fa !important;
           box-shadow: 0 0 8px #60a5fa !important;
+          opacity: 1 !important;
           animation: ag-ct-dot-pingpong 1.15s ease-in-out infinite !important;
         }
         .ag-proj-dot.waiting {
           background: #facc15 !important;
           box-shadow: 0 0 6px rgba(250, 204, 21, 0.45) !important;
+          opacity: 1 !important;
           animation: none !important;
         }
-        .ag-proj-dot.done, .ag-proj-dot.idle {
+        .ag-proj-dot.done {
           background: #22c55e !important;
-          box-shadow: none !important;
+          box-shadow: 0 0 6px rgba(34, 197, 94, 0.45) !important;
+          opacity: 1 !important;
           animation: none !important;
         }
-        .ag-proj-dot.stale, .ag-proj-dot.archived {
+        .ag-proj-dot.idle, .ag-proj-dot.stale, .ag-proj-dot.archived {
           background: #64748b !important;
           box-shadow: none !important;
           opacity: 0.7 !important;
@@ -2352,15 +2356,53 @@
       return ((nowMs || Date.now()) - ms) >= STALE_MS;
     }
 
+    // 앱 시작 시 이미 유휴 상태인 CT는 기준선(baseline)으로 'idle' 기록만 하고 초록(미확인 완료)으로 띄우지 않는다.
+    // 실제로 running -> idle로 방금 완료됐는데 아직 열어보지 않은 미선택 CT만 'done'(초록 점)으로 표시한다.
+    const ctLastLiveState = new Map();
+    const ctUnreadDoneIds = new Set();
+
+    function markCtDotSeen(projId) {
+      if (projId) ctUnreadDoneIds.delete(String(projId));
+    }
+
     function resolveCtDotState(proj, nowMs) {
-      if (!proj) return 'done';
-      if (proj.archived) return 'archived';
-      if (proj.waiting) return 'waiting';
-      if (proj.running) return 'running';
+      if (!proj) return 'idle';
+      const id = String(proj.id || '');
+      if (proj.archived) {
+        if (id) {
+          ctUnreadDoneIds.delete(id);
+          ctLastLiveState.set(id, 'idle');
+        }
+        return 'archived';
+      }
+      if (proj.waiting) {
+        if (id) {
+          ctUnreadDoneIds.delete(id);
+          ctLastLiveState.set(id, 'waiting');
+        }
+        return 'waiting';
+      }
+      if (proj.running) {
+        if (id) {
+          ctUnreadDoneIds.delete(id);
+          ctLastLiveState.set(id, 'running');
+        }
+        return 'running';
+      }
+      if (id) {
+        const prevLive = ctLastLiveState.get(id);
+        if (id === activeProjectId) {
+          ctUnreadDoneIds.delete(id);
+        } else if (prevLive === 'running') {
+          ctUnreadDoneIds.add(id);
+        }
+        ctLastLiveState.set(id, 'idle');
+        if (ctUnreadDoneIds.has(id)) return 'done';
+      }
       if (isTimestampStale(proj.lastModifiedTime || proj.updateTime, nowMs) || isRelativeTimeStale(proj.timeText)) {
         return 'stale';
       }
-      return 'done';
+      return 'idle';
     }
 
     function isSidebarRowWaiting(row, cid, proj) {
@@ -2461,6 +2503,7 @@
         ev.preventDefault();
         ev.stopPropagation();
         unlockGroupPointer();
+        markCtDotSeen(proj.id);
         openLocalConv(proj.id);
         setTimeout(() => checkActiveConversation(false), 60);
       };
@@ -2578,7 +2621,7 @@
       );
       const activeItems = items.filter(p => !p?.archived);
       const archivedItems = items.filter(p => Boolean(p?.archived));
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'done'}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'idle'}`).join('|');
       const list = group.querySelector('.ag-ct-list');
       if (!recreated && !forceRebuild && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
         const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');
@@ -2826,6 +2869,7 @@
       if (nextProjId !== activeProjectId || forceReloadThreads) {
         const switchedToProject = Boolean(nextProjId && nextProjId !== activeProjectId);
         activeProjectId = nextProjId;
+        if (activeProjectId) markCtDotSeen(activeProjectId);
         window.__agCtActive = Boolean(activeProjectId);
         pendingPreserveMainFocus = switchedToProject;
         if (!activeProjectId) clearMainComposerFocusTimers();

@@ -51,22 +51,22 @@
       const style = document.createElement('style');
       style.id = 'ag-ko-sidebar-tabs-style';
       style.textContent = `
-        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]),
-        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]) * {
-          visibility: hidden !important;
-          pointer-events: none !important;
-        }
-        html.ag-ko-remote-active body > :not([data-ag-ko-sidebar-tabs]):not([data-ag-ko-patch-update]) {
-          opacity: 0 !important;
-        }
+        /* 전체 DOM(*)에 visibility:hidden/opacity:0을 걸면 긴 대화의 GPU 타일이 파기되어 복귀가 느려지므로 단일 고정 오버레이 1장만 덮는다 */
         html.ag-ko-remote-active body::before {
+          content: '';
+          position: fixed;
+          inset: 0;
+          background: var(--background, #0f1115);
+          z-index: 99990;
+          pointer-events: auto;
+        }
+        html.ag-ko-remote-active body::after {
           content: '';
           position: fixed;
           top: 0; left: 0; right: 0;
           height: var(--ag-ko-remote-top, 40px);
-          background: var(--background, #0f1115);
           -webkit-app-region: drag;
-          z-index: 99990;
+          z-index: 99991;
         }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
@@ -531,6 +531,7 @@
     }
 
     function applyTabState() {
+      syncRemoteWebview(false);
       document.documentElement.classList.toggle('ag-ko-remote-active', activeTab === 'remote' && !isSshWindow);
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
@@ -539,8 +540,7 @@
       }
       if (currentList) currentList.style.display = '';
       if (remotePanel) remotePanel.style.display = 'none';
-      renderRemotePanel();
-      syncRemoteWebview(false);
+      if (activeTab === 'remote') renderRemotePanel();
     }
 
     function setTab(next) {

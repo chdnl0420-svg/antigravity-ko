@@ -527,7 +527,8 @@ public static class AgComputerUseNative
                     if (OverlayActive)
                     {
                         long last = Interlocked.Read(ref LastActivityTicks);
-                        if (last > 0 && (DateTime.UtcNow.Ticks - last) > TimeSpan.FromSeconds(15).Ticks)
+                        // 작업 중간에 오버레이·커서가 꺼졌다 켜지지 않도록 5분(300초) 장기 안전망만 유지 (Esc 키는 즉시 해제)
+                        if (last > 0 && (DateTime.UtcNow.Ticks - last) > TimeSpan.FromSeconds(300).Ticks)
                         {
                             EndActiveSession();
                         }
@@ -1150,6 +1151,15 @@ function Handle-Action([string]$action, $p) {
         cursorActive     = [bool][AgComputerUseNative]::CursorApplied
       }
     }
+    'end_session' {
+      [AgComputerUseNative]::EndActiveSession()
+      return @{
+        ok               = $true
+        overlayActive    = [bool][AgComputerUseNative]::OverlayActive
+        cursorActive     = [bool][AgComputerUseNative]::CursorApplied
+        emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
+      }
+    }
     'screenshot' {
       [AgComputerUseNative]::BeginActiveSession()
       $x = if ($null -ne $p.x) { [int]$p.x } else { 0 }
@@ -1375,6 +1385,22 @@ try {
           elevated         = $IsElevated
           width            = $sm[2]
           height           = $sm[3]
+          emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
+        }
+        continue
+      }
+
+      if ($req.path -eq '/end_session' -and $req.method -eq 'POST') {
+        $hdrTok = $req.headers['x-ag-cu-token']
+        if ($hdrTok -ne $Token) {
+          Write-HttpJson $stream 401 @{ ok = $false; error = 'Unauthorized' }
+          continue
+        }
+        [AgComputerUseNative]::EndActiveSession()
+        Write-HttpJson $stream 200 @{
+          ok               = $true
+          overlayActive    = [bool][AgComputerUseNative]::OverlayActive
+          cursorActive     = [bool][AgComputerUseNative]::CursorApplied
           emergencyStopped = [bool][AgComputerUseNative]::EmergencyStopped
         }
         continue

@@ -197,6 +197,29 @@ async function callWorker(action, params = {}) {
   }
 }
 
+async function callEndSession() {
+  const st = (cachedWorker && cachedWorker.state) ? cachedWorker.state : readWorkerState();
+  if (!st || !st.port || !st.token) {
+    return {
+      ok: true,
+      overlayActive: false,
+      cursorActive: false,
+      message: '활성 컴퓨터 사용 세션이 없습니다.',
+    };
+  }
+  try {
+    return await httpRequestJson(st.port, 'POST', '/end_session', st.token, {}, 5000);
+  } catch {
+    invalidateWorkerCache();
+    return {
+      ok: true,
+      overlayActive: false,
+      cursorActive: false,
+      message: '컴퓨터 사용 워커가 실행 중이 아니거나 이미 종료되었습니다.',
+    };
+  }
+}
+
 function buildToolResultContent(res, inlineImage = true) {
   const content = [{ type: 'text', text: JSON.stringify(res, null, 2) }];
   if (inlineImage === false || !res || typeof res !== 'object') return content;
@@ -240,8 +263,13 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'computer_end_session',
+    description: 'Hide the Computer Use overlay/border and restore the normal Windows cursor without changing Esc emergencyStopped state. Do NOT call between intermediate steps — call ONCE only when all computer-use tasks are completely finished.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'computer_screenshot',
-    description: 'Capture full multi-monitor VirtualScreen (default), a specific monitor by index, or a custom region as a DPI-aware JPEG (default, resized to maxWidth 1280) or PNG, returning both inline image and exact screenWidth/screenHeight coordinates.',
+    description: 'Capture full multi-monitor VirtualScreen (default), a specific monitor by index, or a custom region as a DPI-aware JPEG (default, resized to maxWidth 1280) or PNG, returning both inline image and exact screenWidth/screenHeight coordinates. Keep the session active across steps and call computer_end_session once only when all computer-use work is finished.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -272,7 +300,7 @@ const TOOLS = [
   },
   {
     name: 'computer_click',
-    description: 'Move (if x,y provided) and click/double-click mouse button. Supports optional screenshotAfterMs for 1-turn visual verification.',
+    description: 'Move (if x,y provided) and click/double-click mouse button. Supports optional screenshotAfterMs for 1-turn visual verification. Keep the session active across steps and call computer_end_session once only when all computer-use work is finished.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -357,7 +385,7 @@ const TOOLS = [
   },
   {
     name: 'computer_batch',
-    description: 'Execute up to 30 sequential desktop actions (focus_window, click, mouse_move, drag, scroll, type_text, press_key, wait, screenshot) in a single turn. Stops immediately on Esc emergency stop or step failure, and returns inline image if a screenshot step ran.',
+    description: 'Execute up to 30 sequential desktop actions (focus_window, click, mouse_move, drag, scroll, type_text, press_key, wait, screenshot) in a single turn. Stops immediately on Esc emergency stop or step failure, and returns inline image if a screenshot step ran. Do not turn off the overlay mid-task; call computer_end_session once only when all computer-use work is finished.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -386,6 +414,7 @@ const TOOLS = [
 const ACTION_MAP = {
   computer_status: 'status',
   computer_resume: 'resume',
+  computer_end_session: 'end_session',
   computer_screenshot: 'screenshot',
   computer_mouse_move: 'mouse_move',
   computer_click: 'click',
@@ -450,7 +479,9 @@ async function handleMcpRequest(msg) {
     try {
       const args = (params && params.arguments && typeof params.arguments === 'object') ? params.arguments : {};
       const inlineImage = args.inlineImage !== false;
-      const res = await callWorker(action, args);
+      const res = toolName === 'computer_end_session'
+        ? await callEndSession()
+        : await callWorker(action, args);
       if (
         res && res.ok !== false &&
         SCREENSHOT_AFTER_TOOLS.has(toolName) &&

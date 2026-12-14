@@ -696,21 +696,27 @@ public static class AgComputerUseNative
 
     public static void MouseClick(int x, int y, bool hasPos, string button, int clicks)
     {
+        MouseClick(x, y, hasPos, button, clicks, 10);
+    }
+
+    public static void MouseClick(int x, int y, bool hasPos, string button, int clicks, int holdMs)
+    {
         BeginActiveSession();
-        if (hasPos) { SetCursorPos(x, y); Thread.Sleep(5); }
+        if (hasPos) { SetCursorPos(x, y); Thread.Sleep(2); }
         uint downFlag = MOUSEEVENTF_LEFTDOWN;
         uint upFlag = MOUSEEVENTF_LEFTUP;
         string b = (button ?? "left").ToLowerInvariant();
         if (b == "right") { downFlag = MOUSEEVENTF_RIGHTDOWN; upFlag = MOUSEEVENTF_RIGHTUP; }
         else if (b == "middle") { downFlag = MOUSEEVENTF_MIDDLEDOWN; upFlag = MOUSEEVENTF_MIDDLEUP; }
         int cnt = clicks <= 1 ? 1 : Math.Min(3, clicks);
+        int hold = Math.Max(5, Math.Min(200, holdMs <= 0 ? 10 : holdMs));
         for (int i = 0; i < cnt; i++)
         {
             if (EmergencyStopped) return;
             SendMouseFlag(downFlag);
-            Thread.Sleep(10);
+            Thread.Sleep(hold);
             SendMouseFlag(upFlag);
-            if (i + 1 < cnt) Thread.Sleep(50);
+            if (i + 1 < cnt) Thread.Sleep(45);
         }
     }
 
@@ -1213,8 +1219,9 @@ function Handle-Action([string]$action, $p) {
       $fmtNorm = if ($fmtRaw -eq 'png') { 'png' } else { 'jpeg' }
       $maxW = if ($null -ne $p.maxWidth) { [int]$p.maxWidth } else { 1280 }
       if ($maxW -lt 0) { $maxW = 0 }
+      elseif ($maxW -gt 0 -and $maxW -lt 320) { $maxW = 320 }
       $qual = if ($null -ne $p.quality) { [int]$p.quality } else { 80 }
-      if ($qual -lt 10) { $qual = 10 } elseif ($qual -gt 100) { $qual = 100 }
+      if ($qual -lt 30) { $qual = 30 } elseif ($qual -gt 100) { $qual = 100 }
       $ext = if ($fmtNorm -eq 'jpeg') { '.jpg' } else { '.png' }
       $outPath = if ($p.savePath) { [string]$p.savePath } else { Join-Path $ShotDir ("screen_" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + $ext) }
       $dims = [AgComputerUseNative]::CaptureScreenEx($outPath, $x, $y, $w, $h, $monIdx, $fmtNorm, $maxW, $qual)
@@ -1348,8 +1355,10 @@ function Handle-Action([string]$action, $p) {
       $y = if ($hasPos) { [int]$p.y } else { 0 }
       $btn = if ($p.button) { [string]$p.button } else { 'left' }
       $clicks = if ($null -ne $p.clicks) { [int]$p.clicks } else { 1 }
-      [AgComputerUseNative]::MouseClick($x, $y, $hasPos, $btn, $clicks)
-      return @{ ok = $true; button = $btn; clicks = $clicks }
+      $holdMs = if ($null -ne $p.holdMs) { [int]$p.holdMs } else { 10 }
+      if ($holdMs -lt 5) { $holdMs = 5 } elseif ($holdMs -gt 200) { $holdMs = 200 }
+      [AgComputerUseNative]::MouseClick($x, $y, $hasPos, $btn, $clicks, $holdMs)
+      return @{ ok = $true; button = $btn; clicks = $clicks; holdMs = $holdMs }
     }
     'drag' {
       $dur = if ($null -ne $p.durationMs) { [int]$p.durationMs } else { 220 }

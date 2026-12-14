@@ -393,6 +393,53 @@ const THREAD_PANE_CSS = `
 const THREAD_PANE_PLACEHOLDER_JS = `(() => {
   try {
     window.__agKoThreadPane = true;
+
+    // 우측 스레드 뷰가 자동 로드될 때 React/Lexical 입력창이 스스로 focus()를 호출해
+    // 가운데 컨트롤 타워(CT) 메인 입력창의 커서를 빼앗는 현상을 원천 차단한다.
+    // 사용자가 스레드 영역을 직접 클릭(신뢰된 pointerdown/mousedown/touchstart)한 뒤에는 즉시 해제한다.
+    const isEditableTarget = (el) => {
+      if (!el || el === document.body || el === document.documentElement) return false;
+      if (el.isContentEditable) return true;
+      const tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'INPUT') return true;
+      return Boolean(el.closest && el.closest('[data-testid="agent-input-box"], [contenteditable="true"]'));
+    };
+    const blurAutoFocusedEditor = () => {
+      if (window.__agKoThreadUserInteracted) return;
+      const ae = document.activeElement;
+      if (isEditableTarget(ae)) {
+        try { ae.blur(); } catch {}
+      }
+    };
+    if (!window.__agKoThreadFocusGuardInstalled) {
+      window.__agKoThreadFocusGuardInstalled = true;
+      window.__agKoThreadUserInteracted = Boolean(window.__agKoThreadUserInteracted);
+
+      const markUserInteracted = (ev) => {
+        if (ev && ev.isTrusted === false) return;
+        window.__agKoThreadUserInteracted = true;
+      };
+      window.addEventListener('pointerdown', markUserInteracted, true);
+      window.addEventListener('mousedown', markUserInteracted, true);
+      window.addEventListener('touchstart', markUserInteracted, true);
+
+      if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype && typeof HTMLElement.prototype.focus === 'function') {
+        const origFocus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function () {
+          if (!window.__agKoThreadUserInteracted) return;
+          return origFocus.apply(this, arguments);
+        };
+      }
+
+      document.addEventListener('focusin', (ev) => {
+        if (window.__agKoThreadUserInteracted) return;
+        if (isEditableTarget(ev && ev.target)) {
+          try { ev.target.blur(); } catch {}
+        }
+      }, true);
+    }
+    blurAutoFocusedEditor();
+
     if (window.__agKoThreadPanePhInstalled) return;
     window.__agKoThreadPanePhInstalled = true;
 
@@ -652,6 +699,62 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
   } catch {}
 })();`;
 
+const THREAD_VIEW_FOCUS_GUARD_MS = 2500;
+const THREAD_VIEW_UNSOLICITED_FOCUS_DEFER_MS = 45;
+
+function clearThreadFocusTimers(entry) {
+  if (!entry || !Array.isArray(entry.focusRestoreTimers)) return;
+  for (const t of entry.focusRestoreTimers) {
+    try { clearTimeout(t); } catch {}
+  }
+  entry.focusRestoreTimers.length = 0;
+}
+
+// 우측 스레드 WebContentsView(Electron 내장 하위 웹뷰)가 자동 로드·표시되면서
+// 창 포커스를 가져갔을 때, 메인 창이 활성 상태이고 사용자가 스레드를 직접 클릭하지 않은 경우에만
+// 메인 웹뷰로 포커스를 되돌리고 가운데 CT 입력창 커서를 활성화한다.
+function restoreMainWindowFocus(entry, focusComposer, reason) {
+  if (!entry || entry.userInteracted) return false;
+  const win = entry.win;
+  if (!win || win.isDestroyed() || !win.isFocused()) return false;
+  if (!win.webContents || win.webContents.isDestroyed()) return false;
+  try { win.webContents.focus(); } catch {}
+  if (focusComposer) {
+    try {
+      win.webContents.send('ag-ko-proj-focus-center-composer', { reason: reason || 'thread-view-sync' });
+    } catch {}
+  }
+  return true;
+}
+
+function scheduleMainWindowFocusRestore(entry, delayMs, focusComposer, reason) {
+  if (!entry || entry.userInteracted) return;
+  if (!Array.isArray(entry.focusRestoreTimers)) entry.focusRestoreTimers = [];
+  const timer = setTimeout(() => {
+    const idx = entry.focusRestoreTimers.indexOf(timer);
+    if (idx >= 0) entry.focusRestoreTimers.splice(idx, 1);
+    if (entry.userInteracted || !entry.attached) return;
+    const win = entry.win;
+    if (!win || win.isDestroyed() || !win.isFocused()) return;
+    const threadFocused = Boolean(entry.view && !entry.view.webContents.isDestroyed() && entry.view.webContents.isFocused());
+    if (focusComposer || threadFocused) {
+      restoreMainWindowFocus(entry, focusComposer, reason);
+    }
+  }, delayMs);
+  entry.focusRestoreTimers.push(timer);
+}
+
+ipcMain.on('ag-ko-proj-thread-view-user-interact', (event) => {
+  for (const entry of threadViews.values()) {
+    if (entry && entry.view && !entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender) {
+      entry.userInteracted = true;
+      entry.preserveMainFocusUntil = 0;
+      clearThreadFocusTimers(entry);
+      return;
+    }
+  }
+});
+
 function ensureThreadView(ownerWin) {
   const winId = ownerWin.id;
   let entry = threadViews.get(winId);
@@ -668,7 +771,16 @@ function ensureThreadView(ownerWin) {
   });
   try { view.setBackgroundColor('#0d1017'); } catch {}
 
-  entry = { win: ownerWin, view, attached: false, loadedUrl: '', lastRectKey: '' };
+  entry = {
+    win: ownerWin,
+    view,
+    attached: false,
+    loadedUrl: '',
+    lastRectKey: '',
+    userInteracted: false,
+    preserveMainFocusUntil: 0,
+    focusRestoreTimers: [],
+  };
   threadViews.set(winId, entry);
 
   const applyPaneChrome = () => {
@@ -676,13 +788,30 @@ function ensureThreadView(ownerWin) {
       if (view.webContents.isDestroyed()) return;
       view.webContents.insertCSS(THREAD_PANE_CSS, { cssOrigin: 'user' }).catch(() => {});
       view.webContents.executeJavaScript(THREAD_PANE_PLACEHOLDER_JS, true).catch(() => {});
+      if (!entry.userInteracted && entry.attached && Date.now() < entry.preserveMainFocusUntil) {
+        restoreMainWindowFocus(entry, true, 'thread-view-loaded');
+        scheduleMainWindowFocusRestore(entry, 180, true, 'thread-view-post-load');
+      }
     } catch {}
   };
+  view.webContents.on('did-start-navigation', (_ev, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      entry.userInteracted = false;
+    }
+  });
+  view.webContents.on('focus', () => {
+    // 사용자가 직접 클릭한 경우에도 Electron의 focus 이벤트가 렌더러 pointerdown IPC보다 수 ms 먼저 도착하므로,
+    // 짧은 유예(45ms) 동안 user-interact 신호가 오면 복원을 취소하고, 신호가 없을 때만 자동 포커스 탈취로 간주한다.
+    if (!entry.userInteracted && entry.attached && Date.now() < entry.preserveMainFocusUntil) {
+      scheduleMainWindowFocusRestore(entry, THREAD_VIEW_UNSOLICITED_FOCUS_DEFER_MS, true, 'thread-view-autofocus');
+    }
+  });
   view.webContents.on('dom-ready', applyPaneChrome);
   view.webContents.on('did-finish-load', applyPaneChrome);
   view.webContents.on('did-navigate-in-page', applyPaneChrome);
 
   ownerWin.once('closed', () => {
+    clearThreadFocusTimers(entry);
     const cur = threadViews.get(winId);
     if (cur === entry) threadViews.delete(winId);
     try { if (!view.webContents.isDestroyed()) view.webContents.close(); } catch {}
@@ -1260,9 +1389,12 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
   const existing = threadViews.get(ownerWin.id);
 
   if (!visible) {
-    if (existing && existing.attached) {
-      try { ownerWin.contentView.removeChildView(existing.view); } catch {}
-      existing.attached = false;
+    if (existing) {
+      clearThreadFocusTimers(existing);
+      if (existing.attached) {
+        try { ownerWin.contentView.removeChildView(existing.view); } catch {}
+        existing.attached = false;
+      }
     }
     return true;
   }
@@ -1270,9 +1402,12 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
   const convId = String(payload?.conversationId || '').trim();
   const bounds = payload?.bounds;
   if (!UUID_RE.test(convId) || !bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') {
-    if (existing && existing.attached) {
-      try { ownerWin.contentView.removeChildView(existing.view); } catch {}
-      existing.attached = false;
+    if (existing) {
+      clearThreadFocusTimers(existing);
+      if (existing.attached) {
+        try { ownerWin.contentView.removeChildView(existing.view); } catch {}
+        existing.attached = false;
+      }
     }
     return false;
   }
@@ -1285,6 +1420,7 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
   }
 
   const entry = ensureThreadView(ownerWin);
+  const preserveMainFocus = Boolean(payload?.preserveMainFocus);
   const zoom = typeof event.sender.getZoomFactor === 'function' ? event.sender.getZoomFactor() : 1;
   const rect = {
     x: Math.max(0, Math.round(bounds.x * zoom)),
@@ -1293,21 +1429,45 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
     height: Math.max(120, Math.round(bounds.height * zoom)),
   };
 
-  if (!entry.attached) {
+  const didAttach = !entry.attached;
+  const rectKey = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+  const didChangeBounds = entry.lastRectKey !== rectKey;
+  const targetUrl = `${origin.replace(/\/+$/, '')}/c/${convId}?ag_thread_pane=1`;
+  const didLoadNewUrl = entry.loadedUrl !== targetUrl;
+
+  if (preserveMainFocus) {
+    entry.userInteracted = false;
+    entry.preserveMainFocusUntil = Date.now() + THREAD_VIEW_FOCUS_GUARD_MS;
+    clearThreadFocusTimers(entry);
+    if (!didLoadNewUrl && !entry.view.webContents.isDestroyed()) {
+      entry.view.webContents.executeJavaScript(
+        '(() => { try { window.__agKoThreadUserInteracted = false; const ae = document.activeElement; if (ae && ae !== document.body && ae !== document.documentElement && typeof ae.blur === "function") ae.blur(); } catch {} })();',
+        true
+      ).catch(() => {});
+    }
+  } else if (didAttach || didLoadNewUrl) {
+    entry.userInteracted = false;
+    entry.preserveMainFocusUntil = Math.max(entry.preserveMainFocusUntil, Date.now() + 2000);
+  }
+
+  if (didAttach) {
     try { ownerWin.contentView.addChildView(entry.view); } catch {}
     entry.attached = true;
   }
 
-  const rectKey = `${rect.x},${rect.y},${rect.width},${rect.height}`;
-  if (entry.lastRectKey !== rectKey) {
+  if (didChangeBounds) {
     entry.lastRectKey = rectKey;
     entry.view.setBounds(rect);
   }
 
-  const targetUrl = `${origin.replace(/\/+$/, '')}/c/${convId}?ag_thread_pane=1`;
-  if (entry.loadedUrl !== targetUrl) {
+  if (didLoadNewUrl) {
     entry.loadedUrl = targetUrl;
     entry.view.webContents.loadURL(targetUrl).catch(() => {});
+  }
+
+  if ((preserveMainFocus || didAttach || didLoadNewUrl || (didChangeBounds && Date.now() < entry.preserveMainFocusUntil)) && !entry.userInteracted && ownerWin.isFocused()) {
+    restoreMainWindowFocus(entry, preserveMainFocus || didAttach || didLoadNewUrl, 'thread-view-sync');
+    scheduleMainWindowFocusRestore(entry, 120, preserveMainFocus, 'thread-view-sync-settle');
   }
 
   return true;

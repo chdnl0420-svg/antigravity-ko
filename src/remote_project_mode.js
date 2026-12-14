@@ -3939,6 +3939,99 @@
       return null;
     }
 
+    function isVisibleFocusTarget(el) {
+      if (!el || !el.isConnected) return false;
+      try {
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      } catch {
+        return true;
+      }
+    }
+
+    function findRemoteMainComposerEditor() {
+      const box = findMainComposerBox();
+      if (box) {
+        const ed = box.querySelector('[data-lexical-editor="true"][contenteditable="true"], [contenteditable="true"], textarea');
+        if (ed && isVisibleFocusTarget(ed)) return ed;
+      }
+      const fallback = document.querySelectorAll('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] [contenteditable="true"], [data-testid="agent-input-box"] textarea');
+      for (const ed of fallback) {
+        if (ed.closest('#ag-rct-pane, #ag-rct-create-modal, #ag-rct-group')) continue;
+        if (isVisibleFocusTarget(ed)) return ed;
+      }
+      return null;
+    }
+
+    function focusRemoteMainComposer() {
+      if (!activeProjectId) return false;
+      if (document.visibilityState === 'hidden') return false;
+      if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+      const modal = document.querySelector('#ag-rct-create-modal, [role="dialog"][aria-modal="true"]');
+      if (modal && isVisibleFocusTarget(modal)) return false;
+
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae !== document.documentElement) {
+        const mainBox = findMainComposerBox();
+        if (mainBox && mainBox.contains(ae)) return true;
+        const tag = String(ae.tagName || '').toUpperCase();
+        const isOtherEditable = Boolean(
+          ae.isContentEditable ||
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT'
+        );
+        if (isOtherEditable) return false;
+      }
+
+      const editor = findRemoteMainComposerEditor();
+      if (!editor) return false;
+      try { editor.focus({ preventScroll: true }); } catch { try { editor.focus(); } catch {} }
+      if (editor.isContentEditable && typeof window.getSelection === 'function') {
+        try {
+          const sel = window.getSelection();
+          if (sel && (sel.rangeCount === 0 || !editor.contains(sel.anchorNode))) {
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } catch {}
+      }
+      return document.activeElement === editor;
+    }
+
+    let remoteMainFocusTimers = [];
+    function clearRemoteMainFocusTimers() {
+      for (const t of remoteMainFocusTimers) {
+        try { clearTimeout(t); } catch {}
+      }
+      remoteMainFocusTimers = [];
+    }
+
+    function scheduleRemoteMainComposerFocus() {
+      clearRemoteMainFocusTimers();
+      const targetProjId = activeProjectId;
+      if (!targetProjId) return;
+      // 이전 CT의 우측 스레드 입력창에 남아 있던 포커스를 정리하고 가운데 CT 입력창으로 이동한다.
+      if (composerTa && document.activeElement === composerTa) {
+        try { composerTa.blur(); } catch {}
+      }
+      const delays = [0, 90, 260];
+      for (const ms of delays) {
+        const timer = setTimeout(() => {
+          if (activeProjectId !== targetProjId) return;
+          if (focusRemoteMainComposer()) {
+            clearRemoteMainFocusTimers();
+          }
+        }, ms);
+        remoteMainFocusTimers.push(timer);
+      }
+    }
+
     let liveTickerEl = null;
     const liveTickerTids = new Set();
     let lastLiveTickerSig = '';
@@ -4710,14 +4803,17 @@
       const isCtNow = isKnownOrMarkedCt(curCid);
       const nextActive = isCtNow ? (curCid || '__active_ct__') : '';
       if (nextActive !== activeProjectId) {
+        const switchedToProject = Boolean(nextActive);
         activeProjectId = nextActive;
         window.__agCtActive = Boolean(activeProjectId);
+        if (!activeProjectId) clearRemoteMainFocusTimers();
         dropdownOpen = false;
         selectedThreadId = '';
         threadFrameEl = null;
         threadFrameConvId = '';
         threadFrameFallback = false;
         if (activeProjectId && RCT_UUID_EXACT_RE.test(activeProjectId)) syncRemoteThreadsForActive(true);
+        if (switchedToProject) scheduleRemoteMainComposerFocus();
       }
       if (activeProjectId) scanDomForThreads(activeProjectId);
       renderPane();

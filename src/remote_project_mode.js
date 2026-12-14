@@ -3969,8 +3969,10 @@
       if (!activeProjectId) return false;
       if (document.visibilityState === 'hidden') return false;
       if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
-      const modal = document.querySelector('#ag-rct-create-modal, [role="dialog"][aria-modal="true"]');
-      if (modal && isVisibleFocusTarget(modal)) return false;
+      const modals = document.querySelectorAll('#ag-rct-create-modal, [role="dialog"][aria-modal="true"]');
+      for (const m of modals) {
+        if (isVisibleFocusTarget(m)) return false;
+      }
 
       const ae = document.activeElement;
       if (ae && ae !== document.body && ae !== document.documentElement) {

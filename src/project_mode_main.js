@@ -414,10 +414,12 @@ const THREAD_PANE_PLACEHOLDER_JS = `(() => {
     if (!window.__agKoThreadFocusGuardInstalled) {
       window.__agKoThreadFocusGuardInstalled = true;
       window.__agKoThreadUserInteracted = Boolean(window.__agKoThreadUserInteracted);
+      window.__agKoThreadUserInteractedAt = Number(window.__agKoThreadUserInteractedAt) || 0;
 
       const markUserInteracted = (ev) => {
         if (ev && ev.isTrusted === false) return;
         window.__agKoThreadUserInteracted = true;
+        window.__agKoThreadUserInteractedAt = Date.now();
       };
       window.addEventListener('pointerdown', markUserInteracted, true);
       window.addEventListener('mousedown', markUserInteracted, true);
@@ -714,7 +716,7 @@ function clearThreadFocusTimers(entry) {
 // 창 포커스를 가져갔을 때, 메인 창이 활성 상태이고 사용자가 스레드를 직접 클릭하지 않은 경우에만
 // 메인 웹뷰로 포커스를 되돌리고 가운데 CT 입력창 커서를 활성화한다.
 function restoreMainWindowFocus(entry, focusComposer, reason) {
-  if (!entry || entry.userInteracted) return false;
+  if (!entry || entry.userInteracted === true) return false;
   const win = entry.win;
   if (!win || win.isDestroyed() || !win.isFocused()) return false;
   if (!win.webContents || win.webContents.isDestroyed()) return false;
@@ -728,12 +730,13 @@ function restoreMainWindowFocus(entry, focusComposer, reason) {
 }
 
 function scheduleMainWindowFocusRestore(entry, delayMs, focusComposer, reason) {
-  if (!entry || entry.userInteracted) return;
+  if (!entry || entry.userInteracted === true) return;
   if (!Array.isArray(entry.focusRestoreTimers)) entry.focusRestoreTimers = [];
+  const expectedEpoch = entry.focusGuardEpoch || 0;
   const timer = setTimeout(() => {
     const idx = entry.focusRestoreTimers.indexOf(timer);
     if (idx >= 0) entry.focusRestoreTimers.splice(idx, 1);
-    if (entry.userInteracted || !entry.attached) return;
+    if (entry.userInteracted === true || !entry.attached || (entry.focusGuardEpoch || 0) !== expectedEpoch) return;
     const win = entry.win;
     if (!win || win.isDestroyed() || !win.isFocused()) return;
     const threadFocused = Boolean(entry.view && !entry.view.webContents.isDestroyed() && entry.view.webContents.isFocused());
@@ -749,6 +752,7 @@ ipcMain.on('ag-ko-proj-thread-view-user-interact', (event) => {
     if (entry && entry.view && !entry.view.webContents.isDestroyed() && entry.view.webContents === event.sender) {
       entry.userInteracted = true;
       entry.preserveMainFocusUntil = 0;
+      entry.focusGuardEpoch = (entry.focusGuardEpoch || 0) + 1;
       clearThreadFocusTimers(entry);
       return;
     }
@@ -779,6 +783,7 @@ function ensureThreadView(ownerWin) {
     lastRectKey: '',
     userInteracted: false,
     preserveMainFocusUntil: 0,
+    focusGuardEpoch: 0,
     focusRestoreTimers: [],
   };
   threadViews.set(winId, entry);
@@ -1436,12 +1441,16 @@ ipcMain.handle('ag-ko-proj-thread-view-sync', async (event, payload) => {
   const didLoadNewUrl = entry.loadedUrl !== targetUrl;
 
   if (preserveMainFocus) {
+    const requestedAt = Date.now();
     entry.userInteracted = false;
-    entry.preserveMainFocusUntil = Date.now() + THREAD_VIEW_FOCUS_GUARD_MS;
+    entry.preserveMainFocusUntil = requestedAt + THREAD_VIEW_FOCUS_GUARD_MS;
+    entry.focusGuardEpoch = (entry.focusGuardEpoch || 0) + 1;
     clearThreadFocusTimers(entry);
     if (!didLoadNewUrl && !entry.view.webContents.isDestroyed()) {
+      // 비동기 executeJavaScript가 도착하기 전에 사용자가 이미 스레드 패널을 클릭했다면
+      // 클릭 시각(__agKoThreadUserInteractedAt)을 비교해 가드 재설정·blur를 건너뛴다.
       entry.view.webContents.executeJavaScript(
-        '(() => { try { window.__agKoThreadUserInteracted = false; const ae = document.activeElement; if (ae && ae !== document.body && ae !== document.documentElement && typeof ae.blur === "function") ae.blur(); } catch {} })();',
+        `(() => { try { if (Number(window.__agKoThreadUserInteractedAt || 0) >= ${requestedAt}) return; window.__agKoThreadUserInteracted = false; const ae = document.activeElement; if (ae && ae !== document.body && ae !== document.documentElement && typeof ae.blur === "function") ae.blur(); } catch {} })();`,
         true
       ).catch(() => {});
     }

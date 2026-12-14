@@ -3149,10 +3149,10 @@
         .ag-rct-title { display: inline-flex !important; align-items: center !important; gap: 6px !important; font-size: 11.5px !important; font-weight: 700 !important; color: #a5b4fc !important; }
         @keyframes ag-ct-dot-pingpong { 0%, 100% { opacity: 0.45; transform: scale(0.82); box-shadow: 0 0 2px rgba(96, 165, 250, 0.35); } 50% { opacity: 1; transform: scale(1.22); box-shadow: 0 0 10px #60a5fa; } }
         .ag-rct-dot { width: 6px !important; height: 6px !important; border-radius: 50% !important; background: #818cf8 !important; box-shadow: 0 0 8px #818cf8 !important; flex-shrink: 0 !important; animation: none !important; }
-        .ag-rct-dot.running { background: #60a5fa !important; box-shadow: 0 0 8px #60a5fa !important; animation: ag-ct-dot-pingpong 1.15s ease-in-out infinite !important; }
-        .ag-rct-dot.waiting { background: #facc15 !important; box-shadow: 0 0 6px rgba(250, 204, 21, 0.45) !important; animation: none !important; }
-        .ag-rct-dot.done, .ag-rct-dot.idle { background: #22c55e !important; box-shadow: none !important; animation: none !important; }
-        .ag-rct-dot.stale, .ag-rct-dot.archived { background: #64748b !important; box-shadow: none !important; opacity: 0.7 !important; animation: none !important; }
+        .ag-rct-dot.running { background: #60a5fa !important; box-shadow: 0 0 8px #60a5fa !important; opacity: 1 !important; animation: ag-ct-dot-pingpong 1.15s ease-in-out infinite !important; }
+        .ag-rct-dot.waiting { background: #facc15 !important; box-shadow: 0 0 6px rgba(250, 204, 21, 0.45) !important; opacity: 1 !important; animation: none !important; }
+        .ag-rct-dot.done { background: #22c55e !important; box-shadow: 0 0 6px rgba(34, 197, 94, 0.45) !important; opacity: 1 !important; animation: none !important; }
+        .ag-rct-dot.idle, .ag-rct-dot.stale, .ag-rct-dot.archived { background: #64748b !important; box-shadow: none !important; opacity: 0.7 !important; animation: none !important; }
         .ag-rct-comp-card { display: flex !important; flex-direction: column !important; gap: 6px !important; border-radius: 18px !important; background: #161922 !important; border: 1px solid rgba(255, 255, 255, 0.12) !important; padding: 10px 12px 8px !important; transition: border-color 140ms ease, box-shadow 140ms ease !important; box-sizing: border-box !important; }
         .ag-rct-comp-card:focus-within { border-color: rgba(129, 140, 248, 0.55) !important; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16) !important; }
         .ag-rct-item {
@@ -4650,15 +4650,66 @@
       return ((nowMs || Date.now()) - ms) >= STALE_MS;
     }
 
+    // 앱 시작 시 이미 유휴 상태인 CT는 기준선(baseline)으로 'idle' 기록만 하고 초록(미확인 완료)으로 띄우지 않는다.
+    // 실제로 running -> idle로 방금 완료됐는데 아직 열어보지 않은 미선택 CT만 'done'(초록 점)으로 표시한다.
+    const ctLastLiveState = new Map();
+    const ctUnreadDoneIds = new Set();
+
+    function markCtDotSeen(projId) {
+      if (projId) ctUnreadDoneIds.delete(String(projId));
+    }
+
     function resolveCtDotState(proj, nowMs) {
-      if (!proj) return 'done';
-      if (proj.archived) return 'archived';
-      if (proj.waiting) return 'waiting';
-      if (proj.running) return 'running';
+      if (!proj) return 'idle';
+      const id = String(proj.id || '');
+      if (proj.archived) {
+        if (id) {
+          ctUnreadDoneIds.delete(id);
+          ctLastLiveState.set(id, 'idle');
+        }
+        return 'archived';
+      }
+      if (proj.waiting) {
+        if (id) {
+          ctUnreadDoneIds.delete(id);
+          ctLastLiveState.set(id, 'waiting');
+        }
+        return 'waiting';
+      }
+      if (proj.running) {
+        if (id) {
+          ctUnreadDoneIds.delete(id);
+          ctLastLiveState.set(id, 'running');
+        }
+        return 'running';
+      }
+      if (proj.liveStatusUnavailable) {
+        if (id) {
+          const prevLive = ctLastLiveState.get(id);
+          if (prevLive === 'waiting') return 'waiting';
+          if (prevLive === 'running') return 'running';
+          if (id === activeProjectId) ctUnreadDoneIds.delete(id);
+          if (ctUnreadDoneIds.has(id)) return 'done';
+        }
+        if (isTimestampStale(proj.lastModifiedTime || proj.updateTime, nowMs) || isRelativeTimeStale(proj.timeText)) {
+          return 'stale';
+        }
+        return 'idle';
+      }
+      if (id) {
+        const prevLive = ctLastLiveState.get(id);
+        if (id === activeProjectId) {
+          ctUnreadDoneIds.delete(id);
+        } else if (prevLive === 'running' || prevLive === 'waiting') {
+          ctUnreadDoneIds.add(id);
+        }
+        ctLastLiveState.set(id, 'idle');
+        if (ctUnreadDoneIds.has(id)) return 'done';
+      }
       if (isTimestampStale(proj.lastModifiedTime || proj.updateTime, nowMs) || isRelativeTimeStale(proj.timeText)) {
         return 'stale';
       }
-      return 'done';
+      return 'idle';
     }
 
     function isSidebarRowWaiting(row, cid) {
@@ -4807,6 +4858,7 @@
       if (nextActive !== activeProjectId) {
         const switchedToProject = Boolean(nextActive);
         activeProjectId = nextActive;
+        if (activeProjectId) markCtDotSeen(activeProjectId);
         window.__agCtActive = Boolean(activeProjectId);
         if (!activeProjectId) clearRemoteMainFocusTimers();
         dropdownOpen = false;
@@ -4868,7 +4920,7 @@
         .sort((a, b) => a.order - b.order);
       const activeItems = items.filter(p => !p.archived);
       const archivedItems = items.filter(p => p.archived);
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'done'}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'idle'}`).join('|');
       const ls = group.querySelector('.ag-rct-list');
       const needRebuild = recreated || forceRebuild || sig !== lastGroupSig || (ls && ls.childElementCount === 0);
 
@@ -4893,6 +4945,7 @@
             }
             btn.addEventListener('click', ev => {
               ev.preventDefault(); ev.stopPropagation();
+              markCtDotSeen(proj.id);
               unlockGroupPointer();
               openRemoteConv(proj.id);
             });

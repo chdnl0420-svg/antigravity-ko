@@ -576,7 +576,22 @@ public static class AgComputerUseNative
         return arr;
     }
 
+    private static ImageCodecInfo GetJpegEncoder()
+    {
+        foreach (ImageCodecInfo codec in ImageCodecInfo.GetImageEncoders())
+        {
+            if (codec.MimeType == "image/jpeg") return codec;
+        }
+        return null;
+    }
+
     public static int[] CaptureScreen(string outPath, int x, int y, int width, int height, int monitorIndex)
+    {
+        int[] r = CaptureScreenEx(outPath, x, y, width, height, monitorIndex, "png", 0, 80);
+        return new int[] { r[0], r[1], r[2], r[3] };
+    }
+
+    public static int[] CaptureScreenEx(string outPath, int x, int y, int width, int height, int monitorIndex, string format, int maxWidth, int quality)
     {
         Rectangle target;
         Screen[] screens = Screen.AllScreens;
@@ -595,15 +610,72 @@ public static class AgComputerUseNative
 
         int cw = Math.Max(1, target.Width);
         int ch = Math.Max(1, target.Height);
+        int outW = cw;
+        int outH = ch;
+        if (maxWidth > 0 && cw > maxWidth)
+        {
+            outW = maxWidth;
+            outH = Math.Max(1, (int)Math.Round(ch * (double)maxWidth / cw));
+        }
+
         string dir = Path.GetDirectoryName(outPath);
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+        bool useJpeg = string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(format, "jpg", StringComparison.OrdinalIgnoreCase);
+
         using (Bitmap bmp = new Bitmap(cw, ch, PixelFormat.Format32bppArgb))
-        using (Graphics g = Graphics.FromImage(bmp))
         {
-            g.CopyFromScreen(target.X, target.Y, 0, 0, new Size(cw, ch), CopyPixelOperation.SourceCopy);
-            bmp.Save(outPath, ImageFormat.Png);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.CopyFromScreen(target.X, target.Y, 0, 0, new Size(cw, ch), CopyPixelOperation.SourceCopy);
+            }
+
+            Bitmap saveBmp = bmp;
+            Bitmap resized = null;
+            try
+            {
+                if (outW != cw || outH != ch)
+                {
+                    resized = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
+                    using (Graphics rg = Graphics.FromImage(resized))
+                    {
+                        rg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        rg.SmoothingMode = SmoothingMode.HighQuality;
+                        rg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        rg.DrawImage(bmp, 0, 0, outW, outH);
+                    }
+                    saveBmp = resized;
+                }
+
+                if (useJpeg)
+                {
+                    ImageCodecInfo jpegCodec = GetJpegEncoder();
+                    if (jpegCodec != null)
+                    {
+                        int q = Math.Max(10, Math.Min(100, quality <= 0 ? 80 : quality));
+                        using (EncoderParameters ep = new EncoderParameters(1))
+                        {
+                            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)q);
+                            saveBmp.Save(outPath, jpegCodec, ep);
+                        }
+                    }
+                    else
+                    {
+                        saveBmp.Save(outPath, ImageFormat.Jpeg);
+                    }
+                }
+                else
+                {
+                    saveBmp.Save(outPath, ImageFormat.Png);
+                }
+            }
+            finally
+            {
+                if (resized != null) resized.Dispose();
+            }
         }
-        return new int[] { target.X, target.Y, cw, ch };
+        return new int[] { target.X, target.Y, cw, ch, outW, outH };
     }
 
     public static void MouseMove(int x, int y)
@@ -624,7 +696,7 @@ public static class AgComputerUseNative
     public static void MouseClick(int x, int y, bool hasPos, string button, int clicks)
     {
         BeginActiveSession();
-        if (hasPos) { SetCursorPos(x, y); Thread.Sleep(15); }
+        if (hasPos) { SetCursorPos(x, y); Thread.Sleep(5); }
         uint downFlag = MOUSEEVENTF_LEFTDOWN;
         uint upFlag = MOUSEEVENTF_LEFTUP;
         string b = (button ?? "left").ToLowerInvariant();
@@ -635,9 +707,9 @@ public static class AgComputerUseNative
         {
             if (EmergencyStopped) return;
             SendMouseFlag(downFlag);
-            Thread.Sleep(20);
+            Thread.Sleep(10);
             SendMouseFlag(upFlag);
-            if (i + 1 < cnt) Thread.Sleep(60);
+            if (i + 1 < cnt) Thread.Sleep(50);
         }
     }
 
@@ -1030,7 +1102,9 @@ function Read-HttpRequest($stream) {
   return @{ method = $method; path = $pathOnly; headers = $headers; body = $bodyStr }
 }
 
-$MUTATING_ACTIONS = @('mouse_move', 'click', 'drag', 'scroll', 'type_text', 'press_key', 'focus_window')
+$MUTATING_ACTIONS = @('mouse_move', 'click', 'drag', 'scroll', 'type_text', 'press_key', 'focus_window', 'batch')
+$BATCH_ALLOWED_ACTIONS = @('focus_window', 'click', 'mouse_move', 'drag', 'scroll', 'type_text', 'press_key', 'wait', 'screenshot')
+$script:ShotCounter = 0
 
 function Handle-Action([string]$action, $p) {
   if ($MUTATING_ACTIONS -contains $action -and [AgComputerUseNative]::EmergencyStopped) {
@@ -1083,19 +1157,128 @@ function Handle-Action([string]$action, $p) {
       $w = if ($null -ne $p.width) { [int]$p.width } else { 0 }
       $h = if ($null -ne $p.height) { [int]$p.height } else { 0 }
       $monIdx = if ($null -ne $p.monitor) { [int]$p.monitor } else { -1 }
-      $outPath = if ($p.savePath) { [string]$p.savePath } else { Join-Path $ShotDir ("screen_" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".png") }
-      $dims = [AgComputerUseNative]::CaptureScreen($outPath, $x, $y, $w, $h, $monIdx)
+      $fmtRaw = if ($p.format) { ([string]$p.format).ToLowerInvariant() } else { 'jpeg' }
+      $fmtNorm = if ($fmtRaw -eq 'png') { 'png' } else { 'jpeg' }
+      $maxW = if ($null -ne $p.maxWidth) { [int]$p.maxWidth } else { 1280 }
+      if ($maxW -lt 0) { $maxW = 0 }
+      $qual = if ($null -ne $p.quality) { [int]$p.quality } else { 80 }
+      if ($qual -lt 10) { $qual = 10 } elseif ($qual -gt 100) { $qual = 100 }
+      $ext = if ($fmtNorm -eq 'jpeg') { '.jpg' } else { '.png' }
+      $outPath = if ($p.savePath) { [string]$p.savePath } else { Join-Path $ShotDir ("screen_" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + $ext) }
+      $dims = [AgComputerUseNative]::CaptureScreenEx($outPath, $x, $y, $w, $h, $monIdx, $fmtNorm, $maxW, $qual)
       $size = (Get-Item -LiteralPath $outPath).Length
-      Prune-ScreenshotDir -Dir $ShotDir -MaxBytes $ShotMaxBytes -KeepPath $outPath
+      $script:ShotCounter++
+      if (($script:ShotCounter % 20) -eq 0) {
+        Prune-ScreenshotDir -Dir $ShotDir -MaxBytes $ShotMaxBytes -KeepPath $outPath
+      }
       return @{
-        ok       = $true
-        path     = $outPath
-        originX  = $dims[0]
-        originY  = $dims[1]
-        width    = $dims[2]
-        height   = $dims[3]
-        bytes    = $size
-        monitors = (Get-MonitorsArray)
+        ok           = $true
+        path         = $outPath
+        format       = $fmtNorm
+        mimeType     = if ($fmtNorm -eq 'jpeg') { 'image/jpeg' } else { 'image/png' }
+        originX      = $dims[0]
+        originY      = $dims[1]
+        width        = $dims[2]
+        height       = $dims[3]
+        screenWidth  = $dims[2]
+        screenHeight = $dims[3]
+        imageWidth   = $dims[4]
+        imageHeight  = $dims[5]
+        bytes        = $size
+        monitors     = (Get-MonitorsArray)
+      }
+    }
+    'wait' {
+      $ms = if ($null -ne $p.ms) { [int]$p.ms } else { 0 }
+      if ($ms -lt 0) { $ms = 0 }
+      if ($ms -gt 5000) { $ms = 5000 }
+      $remaining = $ms
+      while ($remaining -gt 0) {
+        if ([AgComputerUseNative]::EmergencyStopped) {
+          return @{ ok = $false; error = 'EMERGENCY_STOPPED'; message = '대기 도중 Esc 키로 긴급 중지되었습니다.' }
+        }
+        $slice = [Math]::Min(50, $remaining)
+        [System.Threading.Thread]::Sleep($slice)
+        $remaining -= $slice
+      }
+      return @{ ok = $true; waitedMs = $ms }
+    }
+    'batch' {
+      $steps = $p.steps
+      if ($null -eq $steps) {
+        return @{ ok = $false; error = 'MISSING_STEPS'; message = 'steps 배열이 필요합니다.' }
+      }
+      $stepArr = @($steps)
+      if ($stepArr.Count -eq 0) {
+        return @{ ok = $true; completedSteps = 0; totalSteps = 0; results = @(); lastScreenshot = $null }
+      }
+      if ($stepArr.Count -gt 30) {
+        return @{ ok = $false; error = 'TOO_MANY_STEPS'; message = 'batch steps는 최대 30개까지 허용됩니다.' }
+      }
+      $results = @()
+      $lastShot = $null
+      for ($i = 0; $i -lt $stepArr.Count; $i++) {
+        if ([AgComputerUseNative]::EmergencyStopped) {
+          return @{
+            ok             = $false
+            error          = 'EMERGENCY_STOPPED'
+            message        = 'Esc 키로 긴급 중지되었습니다.'
+            failedStep     = $i
+            completedSteps = $i
+            totalSteps     = $stepArr.Count
+            results        = $results
+            lastScreenshot = $lastShot
+          }
+        }
+        $step = $stepArr[$i]
+        $stepAct = if ($step -and $step.action) { [string]$step.action } else { '' }
+        if ($BATCH_ALLOWED_ACTIONS -notcontains $stepAct) {
+          return @{
+            ok             = $false
+            error          = "INVALID_BATCH_ACTION: $stepAct"
+            failedStep     = $i
+            completedSteps = $i
+            totalSteps     = $stepArr.Count
+            results        = $results
+            lastScreenshot = $lastShot
+          }
+        }
+        $stepRes = Handle-Action $stepAct $step
+        $results += @{ step = $i; action = $stepAct; result = $stepRes }
+        if ($stepAct -eq 'screenshot' -and $stepRes -and $stepRes.ok -eq $true) {
+          $lastShot = $stepRes
+        }
+        if (-not $stepRes -or $stepRes.ok -eq $false) {
+          return @{
+            ok             = $false
+            error          = if ($stepRes -and $stepRes.error) { $stepRes.error } else { 'STEP_FAILED' }
+            message        = if ($stepRes -and $stepRes.message) { $stepRes.message } else { "스텝 $i ($stepAct) 실행 실패" }
+            failedStep     = $i
+            completedSteps = $i
+            totalSteps     = $stepArr.Count
+            results        = $results
+            lastScreenshot = $lastShot
+          }
+        }
+        if ([AgComputerUseNative]::EmergencyStopped) {
+          return @{
+            ok             = $false
+            error          = 'EMERGENCY_STOPPED'
+            message        = 'Esc 키로 긴급 중지되었습니다.'
+            failedStep     = $i
+            completedSteps = $i + 1
+            totalSteps     = $stepArr.Count
+            results        = $results
+            lastScreenshot = $lastShot
+          }
+        }
+      }
+      return @{
+        ok             = $true
+        completedSteps = $stepArr.Count
+        totalSteps     = $stepArr.Count
+        results        = $results
+        lastScreenshot = $lastShot
       }
     }
     'mouse_move' {

@@ -14,14 +14,30 @@ const WORKER_SCRIPT = fs.existsSync(path.join(STATE_DIR, 'computer_use_worker.ps
   ? path.join(STATE_DIR, 'computer_use_worker.ps1')
   : path.join(__dirname, 'computer_use_worker.ps1');
 
-function isComputerUseEnabled() {
+const CACHE_TTL_MS = 30 * 1000;
+const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
+let cachedEnabled = null; // { value: boolean, expiresAt: number }
+let cachedWorker = null;  // { state: object, expiresAt: number }
+
+function isComputerUseEnabled(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedEnabled && now < cachedEnabled.expiresAt) {
+    return cachedEnabled.value;
+  }
+  let val = true; // 기본 ON
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-      if (parsed && typeof parsed.enabled === 'boolean') return parsed.enabled;
+      if (parsed && typeof parsed.enabled === 'boolean') val = parsed.enabled;
     }
   } catch {}
-  return true; // 기본 ON
+  cachedEnabled = { value: val, expiresAt: now + CACHE_TTL_MS };
+  return val;
+}
+
+function invalidateWorkerCache() {
+  cachedWorker = null;
+  cachedEnabled = null;
 }
 
 function readWorkerState() {
@@ -78,9 +94,16 @@ async function checkAlive(state) {
 }
 
 let startingPromise = null;
-async function ensureWorker() {
+async function ensureWorker(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedWorker && now < cachedWorker.expiresAt) {
+    return cachedWorker.state;
+  }
   const existing = readWorkerState();
-  if (existing && await checkAlive(existing)) return existing;
+  if (existing && await checkAlive(existing)) {
+    cachedWorker = { state: existing, expiresAt: Date.now() + CACHE_TTL_MS };
+    return existing;
+  }
 
   if (startingPromise) return startingPromise;
   startingPromise = (async () => {
@@ -104,7 +127,10 @@ async function ensureWorker() {
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 200));
       const st = readWorkerState();
-      if (st && await checkAlive(st)) return st;
+      if (st && await checkAlive(st)) {
+        cachedWorker = { state: st, expiresAt: Date.now() + CACHE_TTL_MS };
+        return st;
+      }
     }
     let detail = '';
     try {
@@ -129,9 +155,57 @@ async function callWorker(action, params = {}) {
       message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.',
     };
   }
-  const st = await ensureWorker();
-  return httpRequestJson(st.port, 'POST', '/action', st.token, { action, params }, 25000);
+  const timeoutMs = action === 'batch' ? 60000 : 25000;
+  let st = await ensureWorker(false);
+  try {
+    const res = await httpRequestJson(st.port, 'POST', '/action', st.token, { action, params }, timeoutMs);
+    cachedWorker = { state: st, expiresAt: Date.now() + CACHE_TTL_MS };
+    return res;
+  } catch (err) {
+    // 캐시된 워커가 재시작/종료됐을 수 있으므로 캐시 무효화 후 1회 재연결·재시도
+    invalidateWorkerCache();
+    if (!isComputerUseEnabled(true)) {
+      return {
+        ok: false,
+        error: 'DISABLED',
+        message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.',
+      };
+    }
+    st = await ensureWorker(true);
+    return httpRequestJson(st.port, 'POST', '/action', st.token, { action, params }, timeoutMs);
+  }
 }
+
+function buildToolResultContent(res, inlineImage = true) {
+  const content = [{ type: 'text', text: JSON.stringify(res, null, 2) }];
+  if (inlineImage === false || !res || typeof res !== 'object') return content;
+  const shot = (res.path && (res.mimeType || res.imageWidth || res.width))
+    ? res
+    : (res.lastScreenshot && res.lastScreenshot.path)
+      ? res.lastScreenshot
+      : (res.screenshot && res.screenshot.path)
+        ? res.screenshot
+        : null;
+  if (!shot || !shot.path) return content;
+  try {
+    const stat = fs.statSync(shot.path);
+    if (stat.isFile() && stat.size > 0 && stat.size <= MAX_INLINE_IMAGE_BYTES) {
+      const buf = fs.readFileSync(shot.path);
+      const ext = path.extname(shot.path).toLowerCase();
+      const mimeType = shot.mimeType || (ext === '.png' ? 'image/png' : 'image/jpeg');
+      content.push({ type: 'image', data: buf.toString('base64'), mimeType });
+    }
+  } catch {}
+  return content;
+}
+
+const SCREENSHOT_AFTER_PROPS = {
+  screenshotAfterMs: { type: 'number', description: 'Optional delay in ms (0..5000) after the action to capture and inline a lightweight screenshot in the same turn.' },
+  screenshotMonitor: { type: 'number', description: 'Optional monitor index for screenshotAfterMs capture.' },
+  screenshotFormat: { type: 'string', enum: ['jpeg', 'png'], description: 'Optional format for screenshotAfterMs (default: jpeg).' },
+  screenshotMaxWidth: { type: 'number', description: 'Optional maxWidth for screenshotAfterMs (default: 1280, 0 for original).' },
+  inlineImage: { type: 'boolean', description: 'Include inline base64 image in MCP response (default: true).' },
+};
 
 const TOOLS = [
   {
@@ -146,7 +220,7 @@ const TOOLS = [
   },
   {
     name: 'computer_screenshot',
-    description: 'Capture full multi-monitor VirtualScreen (default), a specific monitor by index, or a custom region as a DPI-aware PNG file and return path, originX/originY, dimensions, and monitors list.',
+    description: 'Capture full multi-monitor VirtualScreen (default), a specific monitor by index, or a custom region as a DPI-aware JPEG (default, resized to maxWidth 1280) or PNG, returning both inline image and exact screenWidth/screenHeight coordinates.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -155,7 +229,11 @@ const TOOLS = [
         y: { type: 'number', description: 'Optional top coordinate' },
         width: { type: 'number', description: 'Optional region width' },
         height: { type: 'number', description: 'Optional region height' },
-        savePath: { type: 'string', description: 'Optional PNG output path' },
+        format: { type: 'string', enum: ['jpeg', 'png'], description: 'Image format (default: jpeg)' },
+        maxWidth: { type: 'number', description: 'Resize width cap in px (default: 1280; 0 = original resolution)' },
+        quality: { type: 'number', description: 'JPEG quality 10..100 (default: 80)' },
+        inlineImage: { type: 'boolean', description: 'Return inline base64 image in MCP content (default: true)' },
+        savePath: { type: 'string', description: 'Optional output file path' },
       },
     },
   },
@@ -173,7 +251,7 @@ const TOOLS = [
   },
   {
     name: 'computer_click',
-    description: 'Move (if x,y provided) and click/double-click mouse button.',
+    description: 'Move (if x,y provided) and click/double-click mouse button. Supports optional screenshotAfterMs for 1-turn visual verification.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -181,6 +259,7 @@ const TOOLS = [
         y: { type: 'number' },
         button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'Default: left' },
         clicks: { type: 'number', description: '1 for single click, 2 for double click' },
+        ...SCREENSHOT_AFTER_PROPS,
       },
     },
   },
@@ -195,6 +274,7 @@ const TOOLS = [
         toX: { type: 'number' },
         toY: { type: 'number' },
         durationMs: { type: 'number', description: 'Drag duration in ms (default 220)' },
+        ...SCREENSHOT_AFTER_PROPS,
       },
       required: ['fromX', 'fromY', 'toX', 'toY'],
     },
@@ -209,6 +289,7 @@ const TOOLS = [
         y: { type: 'number' },
         deltaX: { type: 'number' },
         deltaY: { type: 'number' },
+        ...SCREENSHOT_AFTER_PROPS,
       },
       required: ['deltaY'],
     },
@@ -220,6 +301,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         text: { type: 'string' },
+        ...SCREENSHOT_AFTER_PROPS,
       },
       required: ['text'],
     },
@@ -231,6 +313,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         keys: { type: 'string' },
+        ...SCREENSHOT_AFTER_PROPS,
       },
       required: ['keys'],
     },
@@ -251,6 +334,32 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'computer_batch',
+    description: 'Execute up to 30 sequential desktop actions (focus_window, click, mouse_move, drag, scroll, type_text, press_key, wait, screenshot) in a single turn. Stops immediately on Esc emergency stop or step failure, and returns inline image if a screenshot step ran.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'array',
+          maxItems: 30,
+          description: 'Ordered array of step objects, each with an "action" field and its parameters (e.g. { "action": "click", "x": 100, "y": 200 }, { "action": "wait", "ms": 300 }, { "action": "screenshot", "monitor": 0 }).',
+          items: {
+            type: 'object',
+            properties: {
+              action: {
+                type: 'string',
+                enum: ['focus_window', 'click', 'mouse_move', 'drag', 'scroll', 'type_text', 'press_key', 'wait', 'screenshot'],
+              },
+            },
+            required: ['action'],
+          },
+        },
+        inlineImage: { type: 'boolean', description: 'Return inline base64 image from the last screenshot step (default: true).' },
+      },
+      required: ['steps'],
+    },
+  },
 ];
 
 const ACTION_MAP = {
@@ -265,7 +374,16 @@ const ACTION_MAP = {
   computer_press_key: 'press_key',
   computer_list_windows: 'list_windows',
   computer_focus_window: 'focus_window',
+  computer_batch: 'batch',
 };
+
+const SCREENSHOT_AFTER_TOOLS = new Set([
+  'computer_click',
+  'computer_type_text',
+  'computer_press_key',
+  'computer_drag',
+  'computer_scroll',
+]);
 
 function writeMcpMessage(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
@@ -309,13 +427,33 @@ async function handleMcpRequest(msg) {
       return;
     }
     try {
-      const res = await callWorker(action, params?.arguments || {});
+      const args = (params && params.arguments && typeof params.arguments === 'object') ? params.arguments : {};
+      const inlineImage = args.inlineImage !== false;
+      const res = await callWorker(action, args);
+      if (
+        res && res.ok !== false &&
+        SCREENSHOT_AFTER_TOOLS.has(toolName) &&
+        typeof args.screenshotAfterMs === 'number' &&
+        Number.isFinite(args.screenshotAfterMs) &&
+        args.screenshotAfterMs >= 0
+      ) {
+        const delayMs = Math.min(5000, Math.max(0, Math.round(args.screenshotAfterMs)));
+        if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+        const shotParams = {
+          format: args.screenshotFormat || 'jpeg',
+          maxWidth: typeof args.screenshotMaxWidth === 'number' ? args.screenshotMaxWidth : 1280,
+          quality: 80,
+        };
+        if (typeof args.screenshotMonitor === 'number') shotParams.monitor = args.screenshotMonitor;
+        const shotRes = await callWorker('screenshot', shotParams);
+        res.screenshot = shotRes;
+      }
       writeMcpMessage({
         jsonrpc: '2.0',
         id,
         result: {
           isError: res && res.ok === false ? true : undefined,
-          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          content: buildToolResultContent(res, inlineImage),
         },
       });
     } catch (err) {

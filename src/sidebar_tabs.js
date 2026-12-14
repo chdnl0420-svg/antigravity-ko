@@ -57,7 +57,7 @@
         html.ag-ko-remote-active body::before {
           content: '';
           position: fixed;
-          top: 0; left: 0; right: 0;
+          top: 0; left: 0; right: 160px;
           height: var(--ag-ko-remote-top, 40px);
           background: var(--background, #0f1115);
           -webkit-app-region: drag;

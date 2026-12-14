@@ -18,7 +18,7 @@
 
     const NATIVE_UPDATE_SPECIFIC_RE = /^(?:Update\s+Available|Update\s+Anyway|Restart\s+to\s+Update|Install\s+Update|업데이트\s*사용\s*가능|업데이트\s*설치|업데이트\s*(?:및|&)\s*패치|다시\s*시작하여\s*업데이트|그래도\s*업데이트)$/i;
     const NATIVE_UPDATE_GENERIC_RE = /^(?:Update|업데이트)$/i;
-    const NATIVE_EXCLUDE_SEL = '[data-ag-ko-patch-update], [role="dialog"], [data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid*="plugin"], [data-testid*="extension"], [data-testid*="settings"]';
+    const NATIVE_EXCLUDE_SEL = '[data-ag-ko-patch-update], [role="dialog"], [aria-modal="true"], [data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid*="plugin"], [data-testid*="extension"], [data-testid*="settings"]';
 
     function injectStyles() {
       if (document.getElementById('ag-ko-patch-update-style')) return;
@@ -179,15 +179,10 @@
       if (cands.some(c => NATIVE_UPDATE_SPECIFIC_RE.test(c))) return true;
       if (cands.some(c => NATIVE_UPDATE_GENERIC_RE.test(c))) {
         if (btn.closest && btn.closest('form')) return false;
-        if (btn.closest && btn.closest('aside, nav, [role="navigation"], [data-testid="conversation-list-sidebar"], [role="status"], [role="alert"], [data-testid*="update"], [data-main-content-header="true"], [data-testid="title-menu-bar"]')) {
+        if (btn.closest && btn.closest('header, aside, nav, [role="navigation"], [data-testid="conversation-list-sidebar"], [role="status"], [role="alert"], [data-testid*="update"], [data-main-content-header="true"], [data-testid="title-menu-bar"]')) {
           return true;
         }
-        try {
-          const rect = btn.getBoundingClientRect();
-          if ((rect.width > 0 || btn.getAttribute('data-ag-ko-hidden-native-update') === '1') && rect.top >= 0 && rect.top < 110) {
-            return true;
-          }
-        } catch {}
+        return false;
       }
       return false;
     }
@@ -280,10 +275,22 @@
       confirmBtn.textContent = '업데이트 & 패치';
       confirmBtn.addEventListener('click', async () => {
         if (status.updating) return;
-        const nativeBtn = (nativeUpdateBtn && nativeUpdateBtn.isConnected) ? nativeUpdateBtn : findNativeAppUpdateButton();
-        if (nativeBtn) {
-          closePatchNotesModal();
-          try { nativeBtn.click(); } catch {}
+        const cand = (nativeUpdateBtn && nativeUpdateBtn.isConnected) ? nativeUpdateBtn : findNativeAppUpdateButton();
+        const canClickNative = Boolean(cand && cand.isConnected && !cand.disabled && isNativeAppUpdateButton(cand));
+        if (canClickNative) {
+          try {
+            closePatchNotesModal();
+            cand.click();
+            return;
+          } catch {}
+        } else if (hasNative && !status.available) {
+          noticeEl.style.color = '#fca5a5';
+          noticeEl.textContent = '앱 업데이트 버튼을 찾을 수 없습니다. 앱 메뉴에서 업데이트를 다시 확인해 주세요.';
+          return;
+        }
+        if (!status.available) {
+          noticeEl.style.color = '#fca5a5';
+          noticeEl.textContent = '진행할 업데이트가 없습니다.';
           return;
         }
         status.updating = true;

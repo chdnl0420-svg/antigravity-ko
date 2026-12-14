@@ -63,7 +63,7 @@
         html.ag-ko-remote-active body::after {
           content: '';
           position: fixed;
-          top: 0; left: 0; right: 0;
+          top: 0; left: 0; right: 160px;
           height: var(--ag-ko-remote-top, 40px);
           -webkit-app-region: drag;
           z-index: 99991;
@@ -530,9 +530,33 @@
       ipc.invoke('ag-ko-remote-view-sync', { visible: true, url, bounds, navigate: Boolean(forceNavigate) }).catch(() => {});
     }
 
+    function syncLocalInert(isRemote) {
+      if (!document.body) return;
+      if (isRemote) {
+        try { document.activeElement?.blur?.(); } catch {}
+        for (const el of document.body.children) {
+          if (!el || el.nodeType !== 1) continue;
+          if (el.hasAttribute('data-ag-ko-sidebar-tabs') || el.hasAttribute('data-ag-ko-patch-update') || el.hasAttribute('data-ag-ko-modal-open') || el.id === 'ag-ko-local-img-modal') {
+            continue;
+          }
+          if (!el.inert) {
+            el.inert = true;
+            el.dataset.agKoRemoteInert = '1';
+          }
+        }
+      } else {
+        for (const el of document.body.querySelectorAll('[data-ag-ko-remote-inert="1"]')) {
+          el.inert = false;
+          delete el.dataset.agKoRemoteInert;
+        }
+      }
+    }
+
     function applyTabState() {
+      const isRemote = activeTab === 'remote' && !isSshWindow;
       syncRemoteWebview(false);
-      document.documentElement.classList.toggle('ag-ko-remote-active', activeTab === 'remote' && !isSshWindow);
+      document.documentElement.classList.toggle('ag-ko-remote-active', isRemote);
+      syncLocalInert(isRemote);
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
           btn.dataset.active = String(btn.dataset.tab === activeTab);

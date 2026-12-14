@@ -3739,11 +3739,12 @@
       return false;
     }
 
-    async function waitForThumbRemoved(root, origImg, expectedMaxCount, timeoutMs = 240) {
+    async function waitForThumbRemoved(root, origSrc, afterAttachCount, timeoutMs = 240) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() <= deadline) {
-        if (!origImg || !origImg.isConnected) return true;
-        if (getComposerThumbList(root).length <= expectedMaxCount) return true;
+        const cur = getComposerThumbList(root);
+        if (cur.length < afterAttachCount) return true;
+        if (origSrc && !cur.some(im => (im.currentSrc || im.src || '') === origSrc)) return true;
         await new Promise(r => setTimeout(r, 30));
       }
       return false;
@@ -3758,6 +3759,7 @@
         || document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"], [contenteditable="true"], textarea');
 
       const beforeCount = getComposerThumbList(root).length;
+      const origSrc = imgEl ? (imgEl.currentSrc || imgEl.src || '') : '';
       captureOriginalFile(newFile);
 
       // 1) 먼저 paste로 새 마크업 PNG 첨부 시도 + 실제 DOM 썸네일 개수 증가 확인 (600ms)
@@ -3777,11 +3779,9 @@
         } catch {}
       }
 
-      // 2) paste로 새 썸네일이 늘지 않았으면 대상 컴포저 내부/직계 폼의 input[type="file"]만 폴백
-      if (!added && typeof DataTransfer !== 'undefined' && root) {
-        const form = root.closest ? root.closest('form') : null;
-        const fileInput = (root.querySelector && root.querySelector('input[type="file"]'))
-          || (form && form.querySelector('input[type="file"]'));
+      // 2) paste로 새 썸네일이 늘지 않았으면 대상 컴포저 내부의 input[type="file"]만 폴백
+      if (!added && typeof DataTransfer !== 'undefined' && root && root.querySelector) {
+        const fileInput = root.querySelector('input[type="file"]');
         if (fileInput) {
           try {
             const dt = new DataTransfer();
@@ -3799,11 +3799,12 @@
       }
 
       // 4) 새 첨부가 확인된 뒤에만 기존 썸네일의 삭제 버튼 클릭 + 실제 제거 확인
+      const afterAttachCount = getComposerThumbList(root).length;
       const removeBtn = findRemoveButtonForThumb(imgEl, root);
       let removed = false;
       if (removeBtn) {
         try { removeBtn.click(); } catch {}
-        removed = await waitForThumbRemoved(root, imgEl, beforeCount, 240);
+        removed = await waitForThumbRemoved(root, origSrc, afterAttachCount, 240);
       }
       if (!removed) {
         return { ok: true, warning: '수정본이 첨부되었습니다. 기존 이미지는 X 버튼으로 삭제해 주세요.' };

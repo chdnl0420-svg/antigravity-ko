@@ -127,26 +127,36 @@ app.whenReady().then(() => {
   if (t.unref) t.unref();
 });
 
-function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
+const LOCAL_LS_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+async function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
   const { port, csrf, baseUrl } = getLsInfo();
-  if (!port && !baseUrl) return Promise.reject(new Error('LS_NOT_READY'));
+  if (!port && !baseUrl) throw new Error('LS_NOT_READY');
 
   let protocol = 'https:';
   let hostname = '127.0.0.1';
   let targetPort = port;
   let explicitHttps = false;
   if (baseUrl) {
+    let u;
     try {
-      const u = new URL(baseUrl);
-      if (u.protocol === 'http:' || u.protocol === 'https:') {
-        protocol = u.protocol;
-        explicitHttps = u.protocol === 'https:';
-      }
-      if (u.hostname) hostname = u.hostname;
-      if (u.port) targetPort = Number(u.port) || targetPort;
-    } catch {}
+      u = new URL(baseUrl);
+    } catch {
+      throw new Error('LS_INVALID_BASE_URL');
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new Error('LS_INVALID_BASE_URL');
+    }
+    const hostLower = String(u.hostname || '').toLowerCase();
+    if (!LOCAL_LS_HOSTS.has(hostLower)) {
+      throw new Error('LS_INVALID_BASE_URL');
+    }
+    protocol = u.protocol;
+    explicitHttps = u.protocol === 'https:';
+    hostname = hostLower === '[::1]' ? '::1' : hostLower;
+    if (u.port) targetPort = Number(u.port) || targetPort;
   }
-  if (!targetPort) return Promise.reject(new Error('LS_NOT_READY'));
+  if (!targetPort) throw new Error('LS_NOT_READY');
 
   const body = JSON.stringify(payload || {});
   const sendOnce = (proto) => new Promise((resolve, reject) => {
@@ -185,14 +195,16 @@ function callLocalLs(servicePath, method, payload, timeoutMs = 8000) {
     req.end();
   });
 
-  return sendOnce(protocol).catch((err) => {
+  try {
+    return await sendOnce(protocol);
+  } catch (err) {
     const code = String(err?.code || '');
     const msg = String(err?.message || '');
     if (protocol === 'https:' && !explicitHttps && (code === 'EPROTO' || /wrong version number/i.test(msg))) {
-      return sendOnce('http:');
+      return await sendOnce('http:');
     }
     throw err;
-  });
+  }
 }
 
 function normalizeAppLang(raw) {

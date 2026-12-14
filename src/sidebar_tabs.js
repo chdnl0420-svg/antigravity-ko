@@ -51,26 +51,21 @@
       const style = document.createElement('style');
       style.id = 'ag-ko-sidebar-tabs-style';
       style.textContent = `
-        /* 전체 DOM(*)에 visibility:hidden/opacity:0을 걸면 긴 대화의 GPU 타일이 파기되어 복귀가 느려지므로 단일 고정 오버레이 1장만 덮는다 */
+        /* 전체 DOM(*)에 visibility:hidden/opacity:0을 걸면 긴 대화의 GPU 타일이 파기되어 복귀가 느려지므로,
+           아래 영역은 원격 WebContentsView가 덮게 두고 상단 타이틀바 띠만 body::before로 덮는다.
+           (body::after에 drag를 두면 DOM 순서상 .ag-ko-st-bar 뒤에 계산돼 로컬/원격 클릭을 가로채므로 절대 사용하지 않는다.) */
         html.ag-ko-remote-active body::before {
           content: '';
           position: fixed;
-          inset: 0;
-          background: var(--background, #0f1115);
-          z-index: 99990;
-          pointer-events: auto;
-        }
-        html.ag-ko-remote-active body::after {
-          content: '';
-          position: fixed;
-          top: 0; left: 0; right: 160px;
+          top: 0; left: 0; right: 0;
           height: var(--ag-ko-remote-top, 40px);
+          background: var(--background, #0f1115);
           -webkit-app-region: drag;
-          z-index: 99991;
+          z-index: 99990;
         }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translateX(-50%);
-          z-index: 99999; -webkit-app-region: no-drag;
+          z-index: 99999 !important; -webkit-app-region: no-drag !important; pointer-events: auto !important;
           display: inline-flex; align-items: center; gap: 3px;
           padding: 2px; border-radius: 8px;
           background: color-mix(in srgb, var(--sidebar-secondary, #1e2026) 88%, transparent);
@@ -84,6 +79,7 @@
           min-width: 58px; height: 24px; padding: 0 10px; border: none; border-radius: 6px;
           background: transparent; color: var(--muted-foreground, #9aa0a6);
           font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+          -webkit-app-region: no-drag !important; pointer-events: auto !important;
           transition: background-color 120ms ease, color 120ms ease;
         }
         .ag-ko-st-tab:hover { color: var(--foreground, inherit); }
@@ -506,8 +502,8 @@
       return {
         x: 0,
         y: top,
-        width: Math.max(0, Math.floor(window.innerWidth)),
-        height: Math.max(0, Math.floor(window.innerHeight - top)),
+        width: Math.max(0, Math.ceil(window.innerWidth)),
+        height: Math.max(0, Math.ceil(window.innerHeight - top)),
       };
     }
 
@@ -536,8 +532,8 @@
       if (!container || !container.children) return;
       for (const el of container.children) {
         if (!el || el.nodeType !== 1) continue;
-        if (el.matches && el.matches(INERT_PROTECTED_SEL)) continue;
-        if (el.querySelector && el.querySelector(INERT_PROTECTED_SEL)) {
+        if (el === tabBar || (el.matches && el.matches(INERT_PROTECTED_SEL))) continue;
+        if ((tabBar && el.contains && el.contains(tabBar)) || (el.querySelector && el.querySelector(INERT_PROTECTED_SEL))) {
           // 보호 대상을 자손으로 포함한 조상은 통째로 inert 걸지 않고 형제 자식만 선별 적용
           markInertRecursive(el);
           continue;
@@ -554,6 +550,10 @@
       if (isRemote) {
         try { document.activeElement?.blur?.(); } catch {}
         markInertRecursive(document.body);
+        if (tabBar) {
+          tabBar.inert = false;
+          delete tabBar.dataset.agKoRemoteInert;
+        }
       } else {
         for (const el of document.body.querySelectorAll('[data-ag-ko-remote-inert="1"]')) {
           el.inert = false;

@@ -6,8 +6,25 @@
     const isLocalApp = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(location.origin);
     if (!isLocalApp) return;
 
-    // 우측 스레드 WebContentsView 내부에서는 중첩 UI를 띄우지 않음
-    if (location.search.includes('ag_thread_pane=1') || window.__agKoThreadPane) return;
+    // 우측 스레드 WebContentsView 내부에서는 중첩 UI를 띄우지 않음.
+    // 단, 사용자가 스레드 패널을 직접 클릭했을 때 메인 프로세스에 즉시 알려
+    // CT 진입·전환 직후의 자동 포커스 탈취 차단 가드를 해제하고 정상 입력을 허용한다.
+    if (location.search.includes('ag_thread_pane=1') || window.__agKoThreadPane) {
+      try {
+        const threadIpc = require('electron').ipcRenderer;
+        if (threadIpc && !window.__agKoThreadInteractWired) {
+          window.__agKoThreadInteractWired = true;
+          const notifyUserInteract = ev => {
+            if (ev && ev.isTrusted === false) return;
+            try { threadIpc.send('ag-ko-proj-thread-view-user-interact'); } catch {}
+          };
+          window.addEventListener('pointerdown', notifyUserInteract, true);
+          window.addEventListener('mousedown', notifyUserInteract, true);
+          window.addEventListener('touchstart', notifyUserInteract, true);
+        }
+      } catch {}
+      return;
+    }
     if (window.__agKoProjectModeInstalled) return;
     window.__agKoProjectModeInstalled = true;
 
@@ -1084,6 +1101,8 @@
       }
     }
 
+    let pendingPreserveMainFocus = false;
+
     function syncThreadView() {
       const shouldShowView = Boolean(
         activeProjectId &&
@@ -1108,10 +1127,13 @@
         ipc.invoke('ag-ko-proj-thread-view-sync', { visible: false }).catch(() => {});
         return;
       }
+      const preserveMainFocus = pendingPreserveMainFocus;
+      pendingPreserveMainFocus = false;
       ipc.invoke('ag-ko-proj-thread-view-sync', {
         visible: true,
         conversationId: selectedThreadId,
         bounds: { x: r.left, y: r.top, width: r.width, height: r.height },
+        preserveMainFocus,
       }).catch(() => {});
     }
 
@@ -1256,6 +1278,116 @@
       }
       return null;
     }
+
+    function isVisibleElement(el) {
+      if (!el || !el.isConnected) return false;
+      try {
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      } catch {
+        return true;
+      }
+    }
+
+    function findMainComposerEditor() {
+      const box = findMainComposerBox();
+      if (box) {
+        const ed = box.querySelector('[data-lexical-editor="true"][contenteditable="true"], [contenteditable="true"], textarea');
+        if (ed && isVisibleElement(ed)) return ed;
+      }
+      const fallback = document.querySelectorAll('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] [contenteditable="true"], [data-testid="agent-input-box"] textarea');
+      for (const ed of fallback) {
+        if (ed.closest('#ag-ko-project-pane, .ag-proj-modal-bg, .ag-proj-modal-backdrop, #ag-ko-ct-group')) continue;
+        if (isVisibleElement(ed)) return ed;
+      }
+      return null;
+    }
+
+    function hasOpenModalOrDialog() {
+      if (modalOpen) return true;
+      const dialogs = document.querySelectorAll('.ag-proj-modal-backdrop, .ag-proj-modal-bg, [role="dialog"][aria-modal="true"]');
+      for (const d of dialogs) {
+        if (isVisibleElement(d)) return true;
+      }
+      return false;
+    }
+
+    function canAutoFocusMainComposer() {
+      if (!activeProjectId || !projectsMap[activeProjectId] || isRemoteTabActive()) return false;
+      if (document.visibilityState === 'hidden') return false;
+      if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+      if (hasOpenModalOrDialog()) return false;
+
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae !== document.documentElement) {
+        const mainBox = findMainComposerBox();
+        if (mainBox && mainBox.contains(ae)) return true;
+        const tag = String(ae.tagName || '').toUpperCase();
+        const isOtherEditable = Boolean(
+          ae.isContentEditable ||
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT'
+        );
+        if (isOtherEditable) return false;
+      }
+      return true;
+    }
+
+    function focusMainComposer() {
+      if (!canAutoFocusMainComposer()) return false;
+      const editor = findMainComposerEditor();
+      if (!editor) return false;
+      if (document.activeElement === editor) return true;
+      try { editor.focus({ preventScroll: true }); } catch { try { editor.focus(); } catch {} }
+      // contenteditable(Lexical) 입력창이 비어 있거나 선택 영역이 밖에 있으면 커서를 입력창 끝으로 활성화한다.
+      if (editor.isContentEditable && typeof window.getSelection === 'function') {
+        try {
+          const sel = window.getSelection();
+          if (sel && (sel.rangeCount === 0 || !editor.contains(sel.anchorNode))) {
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } catch {}
+      }
+      return document.activeElement === editor;
+    }
+
+    let mainFocusTimers = [];
+    function clearMainComposerFocusTimers() {
+      for (const t of mainFocusTimers) {
+        try { clearTimeout(t); } catch {}
+      }
+      mainFocusTimers = [];
+    }
+
+    function scheduleMainComposerFocus() {
+      clearMainComposerFocusTimers();
+      const targetProjId = activeProjectId;
+      if (!targetProjId) return;
+      const delays = [0, 90, 260];
+      for (const ms of delays) {
+        const timer = setTimeout(() => {
+          if (activeProjectId !== targetProjId) return;
+          if (focusMainComposer()) {
+            clearMainComposerFocusTimers();
+          }
+        }, ms);
+        mainFocusTimers.push(timer);
+      }
+    }
+
+    try {
+      ipc.on('ag-ko-proj-focus-center-composer', () => {
+        if (!activeProjectId) return;
+        focusMainComposer();
+      });
+    } catch {}
 
     let liveTickerEl = null;
     let lastLiveTickerSig = '';
@@ -2692,8 +2824,11 @@
       const cid = getCurrentConvId();
       const nextProjId = (cid && projectsMap[cid]) ? cid : '';
       if (nextProjId !== activeProjectId || forceReloadThreads) {
+        const switchedToProject = Boolean(nextProjId && nextProjId !== activeProjectId);
         activeProjectId = nextProjId;
         window.__agCtActive = Boolean(activeProjectId);
+        pendingPreserveMainFocus = switchedToProject;
+        if (!activeProjectId) clearMainComposerFocusTimers();
         dropdownOpen = false;
         activeTab = 'threads';
         const cached = activeProjectId ? threadsCacheByProj[activeProjectId] : null;
@@ -2704,6 +2839,9 @@
           : (threadsList[0]?.id || '');
         styleSidebar();
         renderPane();
+        if (switchedToProject) {
+          scheduleMainComposerFocus();
+        }
         if (activeProjectId) {
           void refreshThreads();
         }

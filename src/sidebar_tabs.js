@@ -65,7 +65,7 @@
         }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translate(-50%, -4px);
-          z-index: 99999 !important; -webkit-app-region: no-drag !important;
+          z-index: 99999 !important;
           display: inline-flex; align-items: center; gap: 3px;
           padding: 2px; border-radius: 8px;
           background: color-mix(in srgb, var(--sidebar-secondary, #1e2026) 88%, transparent);
@@ -82,22 +82,24 @@
           min-width: 58px; height: 24px; padding: 0 10px; border: none; border-radius: 6px;
           background: transparent; color: var(--muted-foreground, #9aa0a6);
           font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-          -webkit-app-region: no-drag !important; pointer-events: none;
+          pointer-events: none;
           transition: background-color 120ms ease, color 120ms ease;
         }
         html.ag-ko-remote-active .ag-ko-st-bar,
         .ag-ko-st-bar.ag-ko-st-visible,
         .ag-ko-st-bar:hover,
-        .ag-ko-st-bar:focus-within {
+        .ag-ko-st-bar:has(:focus-visible) {
           opacity: 1 !important;
           pointer-events: auto !important;
+          -webkit-app-region: no-drag !important;
           transform: translate(-50%, 0) !important;
         }
         html.ag-ko-remote-active .ag-ko-st-bar .ag-ko-st-tab,
         .ag-ko-st-bar.ag-ko-st-visible .ag-ko-st-tab,
         .ag-ko-st-bar:hover .ag-ko-st-tab,
-        .ag-ko-st-bar:focus-within .ag-ko-st-tab {
+        .ag-ko-st-bar:has(:focus-visible) .ag-ko-st-tab {
           pointer-events: auto !important;
+          -webkit-app-region: no-drag !important;
         }
         .ag-ko-st-tab:hover { color: var(--foreground, inherit); }
         .ag-ko-st-tab[data-active="true"] {
@@ -758,7 +760,7 @@
         localBtn.className = 'ag-ko-st-tab';
         localBtn.dataset.tab = 'local';
         localBtn.textContent = '로컬';
-        localBtn.addEventListener('click', () => setTab('local'));
+        localBtn.addEventListener('click', () => { setTab('local'); localBtn.blur?.(); });
 
         const remoteBtn = document.createElement('button');
         remoteBtn.type = 'button';
@@ -771,7 +773,7 @@
         remoteBadge.setAttribute('data-ag-ko-remote-count', '1');
         remoteBadge.style.display = 'none';
         remoteBtn.append(remoteLabel, remoteBadge);
-        remoteBtn.addEventListener('click', () => setTab('remote'));
+        remoteBtn.addEventListener('click', () => { setTab('remote'); remoteBtn.blur?.(); });
 
         tabBar.append(localBtn, remoteBtn);
         tabBar.addEventListener('mouseenter', () => {

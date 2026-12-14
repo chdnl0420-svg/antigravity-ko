@@ -244,7 +244,7 @@ function isValidHubSender(event) {
   if (!frame || frame.parent || !BrowserWindow.fromWebContents(event.sender)) return false;
   try {
     const u = new URL(frame.url);
-    return u.protocol === 'https:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+    return (u.protocol === 'https:' || u.protocol === 'http:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
   } catch { return false; }
 }
 

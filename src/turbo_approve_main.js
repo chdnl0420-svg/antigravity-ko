@@ -13,7 +13,7 @@ ipcMain.handle('ag-ko-check-background-approval', async (event, id) => {
   const contents = getLocalHubWindows().map(getHubWebContents).filter(web => web && !web.isDestroyed());
   if (!contents.includes(event.sender)) return false;
   const source = new URL(frame.url);
-  if (source.protocol !== 'https:' || source.hostname !== '127.0.0.1' || !source.port) return false;
+  if ((source.protocol !== 'https:' && source.protocol !== 'http:') || (source.hostname !== '127.0.0.1' && source.hostname !== 'localhost') || !source.port) return false;
   const url = new URL(`/c/${id}`, source.origin);
   if (contents.some(web => {
     const current = web.getURL();

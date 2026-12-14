@@ -2,7 +2,7 @@
 (function () {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (window !== window.top || !/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin)) return;
+    if (window !== window.top || !/^https?:\/\/(?:127\.0\.0\.1|localhost)(:\d+)?$/.test(location.origin)) return;
     if (location.search.includes('ag_thread_pane=1') || window.__agKoThreadPane) return;
     if (window.__agKoPatchSelfUpdate) return;
     window.__agKoPatchSelfUpdate = true;

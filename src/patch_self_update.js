@@ -11,15 +11,21 @@
     try { ipc = require('electron').ipcRenderer; } catch { return; }
 
     let status = { available: false, currentCommit: '', latestCommit: '', updating: false };
+    let nativeUpdateBtn = null;
     let banner = null;
     let modalBackdrop = null;
     let frame = 0;
+
+    const NATIVE_UPDATE_SPECIFIC_RE = /^(?:Update\s+Available|Update\s+Anyway|Restart\s+to\s+Update|Install\s+Update|업데이트\s*사용\s*가능|업데이트\s*설치|업데이트\s*(?:및|&)\s*패치|다시\s*시작하여\s*업데이트|그래도\s*업데이트)$/i;
+    const NATIVE_UPDATE_GENERIC_RE = /^(?:Update|업데이트)$/i;
+    const NATIVE_EXCLUDE_SEL = '[data-ag-ko-patch-update], [role="dialog"], [aria-modal="true"], [data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid*="plugin"], [data-testid*="extension"], [data-testid*="settings"]';
 
     function injectStyles() {
       if (document.getElementById('ag-ko-patch-update-style')) return;
       const style = document.createElement('style');
       style.id = 'ag-ko-patch-update-style';
       style.textContent = `
+        [data-ag-ko-hidden-native-update="1"] { display: none !important; }
         .ag-ko-pu-wrap {
           position: fixed; top: 5px; left: calc(50% + 96px);
           z-index: 99999; -webkit-app-region: no-drag;
@@ -161,9 +167,54 @@
       }
     }
 
+    function isNativeAppUpdateButton(btn) {
+      if (!btn || !btn.isConnected) return false;
+      if (btn.closest && btn.closest(NATIVE_EXCLUDE_SEL)) return false;
+      const txt = String(btn.textContent || '').replace(/\s+/g, ' ').trim();
+      const aria = String(btn.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      const title = String(btn.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      const cands = [txt, aria, title].filter(Boolean);
+      if (!cands.length) return false;
+
+      if (cands.some(c => NATIVE_UPDATE_SPECIFIC_RE.test(c))) return true;
+      if (cands.some(c => NATIVE_UPDATE_GENERIC_RE.test(c))) {
+        if (btn.closest && btn.closest('form')) return false;
+        if (btn.closest && btn.closest('header, aside, nav, [role="navigation"], [data-testid="conversation-list-sidebar"], [role="status"], [role="alert"], [data-testid*="update"], [data-main-content-header="true"], [data-testid="title-menu-bar"]')) {
+          return true;
+        }
+        return false;
+      }
+      return false;
+    }
+
+    function findNativeAppUpdateButton() {
+      if (!document.body) return null;
+      const buttons = document.body.querySelectorAll('button, [role="button"]');
+      let primary = null;
+      const matched = new Set();
+      for (const btn of buttons) {
+        if (isNativeAppUpdateButton(btn)) {
+          matched.add(btn);
+          if (btn.getAttribute('data-ag-ko-hidden-native-update') !== '1') {
+            btn.setAttribute('data-ag-ko-hidden-native-update', '1');
+          }
+          if (!primary) primary = btn;
+        }
+      }
+      const prevHidden = document.body.querySelectorAll('[data-ag-ko-hidden-native-update="1"]');
+      for (const el of prevHidden) {
+        if (!matched.has(el)) {
+          el.removeAttribute('data-ag-ko-hidden-native-update');
+        }
+      }
+      return primary;
+    }
+
     async function openPatchNotesModal(triggerBtn) {
       if (modalBackdrop || status.updating || !document.body) return;
       injectStyles();
+
+      const hasNative = Boolean(findNativeAppUpdateButton());
 
       const bg = document.createElement('div');
       bg.className = 'ag-ko-pu-modal-bg';
@@ -178,26 +229,35 @@
       hdr.className = 'ag-ko-pu-mhdr';
       const titleEl = document.createElement('div');
       titleEl.className = 'ag-ko-pu-mtitle';
-      titleEl.textContent = '패치 업데이트';
+      titleEl.textContent = '업데이트 & 패치';
       const badgeEl = document.createElement('span');
       badgeEl.className = 'ag-ko-pu-mbadge';
       const curShort = (status.currentCommit || '').slice(0, 7);
       const latShort = (status.latestCommit || '').slice(0, 7);
-      badgeEl.textContent = curShort && latShort ? `${curShort} → ${latShort}` : '새 버전';
+      if (hasNative && status.available) {
+        badgeEl.textContent = '앱 업데이트 + 최신 패치';
+      } else if (hasNative) {
+        badgeEl.textContent = '앱 업데이트 + 패치 유지';
+      } else {
+        badgeEl.textContent = curShort && latShort ? `${curShort} → ${latShort}` : '새 버전';
+      }
       hdr.append(titleEl, badgeEl);
 
       const body = document.createElement('div');
       body.className = 'ag-ko-pu-mbody';
       const loadingEl = document.createElement('div');
       loadingEl.className = 'ag-ko-pu-state';
-      loadingEl.textContent = '패치노트를 불러오는 중…';
+      loadingEl.textContent = status.available ? '패치노트를 불러오는 중…' : 'Antigravity 새 버전이 준비되었습니다.\n아래 [업데이트 & 패치]를 누르면 앱 업데이트 후 한글·컨트롤 타워 패치까지 자동으로 재적용됩니다.';
+      loadingEl.style.whiteSpace = 'pre-line';
       body.appendChild(loadingEl);
 
       const ftr = document.createElement('div');
       ftr.className = 'ag-ko-pu-mftr';
       const noticeEl = document.createElement('div');
       noticeEl.className = 'ag-ko-pu-notice';
-      noticeEl.textContent = '업데이트를 진행하면 설치를 위해 Antigravity가 잠깐 종료되었다가 자동으로 다시 열립니다.';
+      noticeEl.textContent = hasNative
+        ? 'Antigravity 앱 업데이트와 최신 한글·컨트롤 타워 패치를 함께 적용한 뒤 자동으로 다시 열립니다.'
+        : '업데이트를 진행하면 설치를 위해 Antigravity가 잠깐 종료되었다가 자동으로 다시 열립니다.';
       const acts = document.createElement('div');
       acts.className = 'ag-ko-pu-macts';
 
@@ -212,9 +272,27 @@
       const confirmBtn = document.createElement('button');
       confirmBtn.type = 'button';
       confirmBtn.className = 'ag-ko-pu-mbtn confirm';
-      confirmBtn.textContent = '업데이트';
+      confirmBtn.textContent = '업데이트 & 패치';
       confirmBtn.addEventListener('click', async () => {
         if (status.updating) return;
+        const cand = (nativeUpdateBtn && nativeUpdateBtn.isConnected) ? nativeUpdateBtn : findNativeAppUpdateButton();
+        const canClickNative = Boolean(cand && cand.isConnected && !cand.disabled && isNativeAppUpdateButton(cand));
+        if (canClickNative) {
+          try {
+            closePatchNotesModal();
+            cand.click();
+            return;
+          } catch {}
+        } else if (hasNative && !status.available) {
+          noticeEl.style.color = '#fca5a5';
+          noticeEl.textContent = '앱 업데이트 버튼을 찾을 수 없습니다. 앱 메뉴에서 업데이트를 다시 확인해 주세요.';
+          return;
+        }
+        if (!status.available) {
+          noticeEl.style.color = '#fca5a5';
+          noticeEl.textContent = '진행할 업데이트가 없습니다.';
+          return;
+        }
         status.updating = true;
         cancelBtn.disabled = true;
         confirmBtn.disabled = true;
@@ -225,9 +303,9 @@
           status.updating = false;
           cancelBtn.disabled = false;
           confirmBtn.disabled = false;
-          confirmBtn.textContent = '업데이트';
+          confirmBtn.textContent = '업데이트 & 패치';
           noticeEl.style.color = '#fca5a5';
-          noticeEl.textContent = res?.error || '패치 업데이트를 시작하지 못했습니다. 다시 시도해 주세요.';
+          noticeEl.textContent = res?.error || '업데이트 & 패치를 시작하지 못했습니다. 다시 시도해 주세요.';
           if (triggerBtn) updateButtonText(triggerBtn);
         }
       });
@@ -249,6 +327,8 @@
       document.body.appendChild(bg);
       document.addEventListener('keydown', onModalKeydown, true);
       notifyModalVisibility(true);
+
+      if (!status.available) return;
 
       const notesRes = await ipc.invoke('ag-ko-patch-update-notes').catch(() => null);
       if (modalBackdrop !== bg) return;
@@ -308,12 +388,14 @@
 
     function render() {
       frame = 0;
-      if (!status.available) {
+      if (!document.body) return;
+      injectStyles();
+      nativeUpdateBtn = findNativeAppUpdateButton();
+      const shouldShow = Boolean(nativeUpdateBtn || status.available);
+      if (!shouldShow) {
         if (banner) { banner.remove(); banner = null; }
         return;
       }
-      if (!document.body) return;
-      injectStyles();
 
       if (!banner || !banner.isConnected) {
         if (banner) banner.remove();
@@ -339,10 +421,21 @@
 
     function updateButtonText(btn) {
       btn.disabled = Boolean(status.updating);
-      btn.textContent = status.updating ? '패치 업데이트 설치 중…' : '⬇ 패치 업데이트 (새 버전)';
+      const hasNative = Boolean(nativeUpdateBtn && nativeUpdateBtn.isConnected);
+      if (status.updating) {
+        btn.textContent = '업데이트 & 패치 설치 중…';
+      } else if (hasNative && status.available) {
+        btn.textContent = '⬇ 업데이트 & 패치 (앱 + 패치)';
+      } else {
+        btn.textContent = '⬇ 업데이트 & 패치';
+      }
       const cur = (status.currentCommit || '').slice(0, 7);
       const lat = (status.latestCommit || '').slice(0, 7);
-      btn.title = cur && lat ? `한글화 패치 새 버전 (${cur} → ${lat})` : 'GitHub 최신 한글화 패치 설치';
+      if (hasNative) {
+        btn.title = 'Antigravity 앱 업데이트 및 최신 한글·컨트롤 타워 패치 자동 적용';
+      } else {
+        btn.title = cur && lat ? `한글화 패치 새 버전 (${cur} → ${lat})` : 'GitHub 최신 한글화 패치 설치';
+      }
     }
 
     async function poll(force) {
@@ -360,6 +453,7 @@
     function start() {
       if (!document.body) return setTimeout(start, 20);
       new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+      schedule();
       setTimeout(() => poll(true), 4000);
       setInterval(() => poll(true), 60 * 1000);
       window.addEventListener('focus', () => {

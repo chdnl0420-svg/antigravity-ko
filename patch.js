@@ -106,7 +106,7 @@ function patchUpdater(contents, dict) {
       updater.split(install).length !== 3 ||
       !contents.get('node_modules/electron-updater/out/NsisUpdater.js')?.includes('this.spawnLog(installerPath, args)')) return false;
 
-  const title = '업데이트 및 패치';
+  const title = '업데이트 & 패치';
   const checkTitle = `${title} 확인`;
   Object.assign(dict, {
     'Update Available': title, 'Restart to Update': title, 'Install Update': title,

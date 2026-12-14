@@ -2,7 +2,7 @@
 (function () {
   try {
   const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
-  if ((window !== window.top && !isRemoteWeb) || (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb)) return;
+  if ((window !== window.top && !isRemoteWeb) || (!/^https?:\/\/(?:127\.0\.0\.1|localhost)(:\d+)?$/.test(location.origin) && !isRemoteWeb)) return;
   if (window.__agKoTurboApprove) return;
   window.__agKoTurboApprove = true;
 

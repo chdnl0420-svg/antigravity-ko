@@ -6,7 +6,7 @@
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     const isRemoteWeb = Boolean(window.__agKoRemotePreload) && !/^(?:accounts|myaccount|gds)\.google\.com$/i.test(location.hostname);
-    if (!/^https:\/\/127\.0\.0\.1(:\d+)?$/.test(location.origin) && !isRemoteWeb) return;
+    if (!/^https?:\/\/(?:127\.0\.0\.1|localhost)(:\d+)?$/.test(location.origin) && !isRemoteWeb) return;
     if (window.__agKoUsage) return;
     window.__agKoUsage = true;
 

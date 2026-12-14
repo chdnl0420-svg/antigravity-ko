@@ -929,6 +929,37 @@ public static class AgComputerUseNative
         return list.ToArray();
     }
 
+    public static bool GetWindowBounds(long hwndVal, string titleContains, out int x, out int y, out int w, out int h)
+    {
+        x = 0; y = 0; w = 0; h = 0;
+        IntPtr target = IntPtr.Zero;
+        if (hwndVal > 0)
+        {
+            target = new IntPtr(hwndVal);
+        }
+        else if (!string.IsNullOrWhiteSpace(titleContains))
+        {
+            string needle = titleContains.Trim().ToLowerInvariant();
+            WindowInfo[] wins = ListWindows();
+            foreach (WindowInfo wi in wins)
+            {
+                if (!string.IsNullOrEmpty(wi.title) && wi.title.ToLowerInvariant().Contains(needle))
+                {
+                    target = new IntPtr(wi.hwnd);
+                    break;
+                }
+            }
+        }
+        if (target == IntPtr.Zero) return false;
+        RECT r;
+        if (!GetWindowRect(target, out r)) return false;
+        int rw = r.Right - r.Left;
+        int rh = r.Bottom - r.Top;
+        if (rw <= 0 || rh <= 0) return false;
+        x = r.Left; y = r.Top; w = rw; h = rh;
+        return true;
+    }
+
     public static bool FocusWindow(long hwndVal, string titleContains, out long matchedHwnd, out string matchedTitle)
     {
         BeginActiveSession();
@@ -1167,6 +1198,14 @@ function Handle-Action([string]$action, $p) {
       $w = if ($null -ne $p.width) { [int]$p.width } else { 0 }
       $h = if ($null -ne $p.height) { [int]$p.height } else { 0 }
       $monIdx = if ($null -ne $p.monitor) { [int]$p.monitor } else { -1 }
+      $winHwnd = if ($null -ne $p.hwnd) { [long]$p.hwnd } else { 0L }
+      $winTitle = if ($p.windowTitle) { [string]$p.windowTitle } else { '' }
+      if ($monIdx -lt 0 -and $w -le 0 -and $h -le 0 -and ($winHwnd -gt 0 -or $winTitle)) {
+        [int]$wx = 0; [int]$wy = 0; [int]$ww = 0; [int]$wh = 0
+        if ([AgComputerUseNative]::GetWindowBounds($winHwnd, $winTitle, [ref]$wx, [ref]$wy, [ref]$ww, [ref]$wh)) {
+          $x = $wx; $y = $wy; $w = $ww; $h = $wh
+        }
+      }
       $fmtRaw = if ($p.format) { ([string]$p.format).ToLowerInvariant() } else { 'jpeg' }
       $fmtNorm = if ($fmtRaw -eq 'png') { 'png' } else { 'jpeg' }
       $maxW = if ($null -ne $p.maxWidth) { [int]$p.maxWidth } else { 1280 }
@@ -1188,6 +1227,10 @@ function Handle-Action([string]$action, $p) {
         mimeType     = if ($fmtNorm -eq 'jpeg') { 'image/jpeg' } else { 'image/png' }
         originX      = $dims[0]
         originY      = $dims[1]
+        cropX        = $dims[0]
+        cropY        = $dims[1]
+        cropWidth    = $dims[2]
+        cropHeight   = $dims[3]
         width        = $dims[2]
         height       = $dims[3]
         screenWidth  = $dims[2]

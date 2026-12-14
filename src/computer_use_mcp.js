@@ -209,13 +209,29 @@ async function callEndSession() {
   }
   try {
     return await httpRequestJson(st.port, 'POST', '/end_session', st.token, {}, 5000);
-  } catch {
+  } catch (err) {
     invalidateWorkerCache();
+    // 워커를 새로 기동하지 않고 상태 파일만 재읽기해 포트가 변경된 경우에만 1회 재시도
+    const fresh = readWorkerState();
+    if (fresh && fresh.port && fresh.token && (fresh.port !== st.port || fresh.token !== st.token)) {
+      try {
+        return await httpRequestJson(fresh.port, 'POST', '/end_session', fresh.token, {}, 5000);
+      } catch (retryErr) {
+        err = retryErr;
+      }
+    }
+    if (UNREACHED_CONNECT_CODES.has(err && err.code)) {
+      return {
+        ok: true,
+        overlayActive: false,
+        cursorActive: false,
+        message: '컴퓨터 사용 워커가 실행 중이 아닙니다.',
+      };
+    }
     return {
-      ok: true,
-      overlayActive: false,
-      cursorActive: false,
-      message: '컴퓨터 사용 워커가 실행 중이 아니거나 이미 종료되었습니다.',
+      ok: false,
+      error: (err && err.code) || 'END_SESSION_FAILED',
+      message: (err && err.message) ? err.message : String(err),
     };
   }
 }
@@ -244,11 +260,15 @@ function buildToolResultContent(res, inlineImage = true) {
 }
 
 const SCREENSHOT_AFTER_PROPS = {
-  screenshotAfterMs: { type: 'number', description: 'Optional delay in ms (0..5000) after the action to capture and inline a lightweight screenshot in the same turn.' },
+  screenshotAfterMs: { type: 'number', description: 'Optional delay in ms (0..5000) after the action to capture a lightweight screenshot in the same turn.' },
   screenshotMonitor: { type: 'number', description: 'Optional monitor index for screenshotAfterMs capture.' },
+  screenshotHwnd: { type: 'number', description: 'Optional window hwnd to crop screenshotAfterMs to that window bounds (returns cropX/cropY/cropWidth/cropHeight).' },
+  screenshotWindowTitle: { type: 'string', description: 'Optional window title substring to crop screenshotAfterMs to that window bounds.' },
   screenshotFormat: { type: 'string', enum: ['jpeg', 'png'], description: 'Optional format for screenshotAfterMs (default: jpeg).' },
-  screenshotMaxWidth: { type: 'number', description: 'Optional maxWidth for screenshotAfterMs (default: 1280, 0 for original).' },
-  inlineImage: { type: 'boolean', description: 'Include inline base64 image in MCP response (default: true).' },
+  screenshotMaxWidth: { type: 'number', description: 'Optional maxWidth for screenshotAfterMs (default: 960, 0 for original).' },
+  screenshotQuality: { type: 'number', description: 'Optional JPEG quality 10..100 for screenshotAfterMs (default: 65).' },
+  screenshotInline: { type: 'boolean', description: 'Include inline base64 image for screenshotAfterMs (default: true; set false to return path only without base64 overhead).' },
+  inlineImage: { type: 'boolean', description: 'Alias for screenshotInline (default: true).' },
 };
 
 const TOOLS = [
@@ -274,6 +294,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         monitor: { type: 'number', description: 'Optional monitor index (0, 1, ...) from computer_status.monitors' },
+        hwnd: { type: 'number', description: 'Optional window hwnd to crop capture to that window bounds (returns cropX/cropY/cropWidth/cropHeight)' },
+        windowTitle: { type: 'string', description: 'Optional window title substring to crop capture to that window bounds' },
         x: { type: 'number', description: 'Optional left coordinate (supports negative multi-monitor coordinates)' },
         y: { type: 'number', description: 'Optional top coordinate' },
         width: { type: 'number', description: 'Optional region width' },
@@ -478,7 +500,7 @@ async function handleMcpRequest(msg) {
     }
     try {
       const args = (params && params.arguments && typeof params.arguments === 'object') ? params.arguments : {};
-      const inlineImage = args.inlineImage !== false;
+      const inlineImage = (args.inlineImage !== false) && (args.screenshotInline !== false);
       const res = toolName === 'computer_end_session'
         ? await callEndSession()
         : await callWorker(action, args);
@@ -493,10 +515,12 @@ async function handleMcpRequest(msg) {
         if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
         const shotParams = {
           format: args.screenshotFormat || 'jpeg',
-          maxWidth: typeof args.screenshotMaxWidth === 'number' ? args.screenshotMaxWidth : 1280,
-          quality: 80,
+          maxWidth: typeof args.screenshotMaxWidth === 'number' ? args.screenshotMaxWidth : 960,
+          quality: typeof args.screenshotQuality === 'number' ? args.screenshotQuality : 65,
         };
         if (typeof args.screenshotMonitor === 'number') shotParams.monitor = args.screenshotMonitor;
+        if (typeof args.screenshotHwnd === 'number') shotParams.hwnd = args.screenshotHwnd;
+        if (typeof args.screenshotWindowTitle === 'string' && args.screenshotWindowTitle) shotParams.windowTitle = args.screenshotWindowTitle;
         const shotRes = await callWorker('screenshot', shotParams);
         res.screenshot = shotRes;
       }

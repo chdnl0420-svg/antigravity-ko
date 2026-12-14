@@ -1200,10 +1200,13 @@ function Handle-Action([string]$action, $p) {
       $monIdx = if ($null -ne $p.monitor) { [int]$p.monitor } else { -1 }
       $winHwnd = if ($null -ne $p.hwnd) { [long]$p.hwnd } else { 0L }
       $winTitle = if ($p.windowTitle) { [string]$p.windowTitle } else { '' }
+      $cropFallback = $false
       if ($monIdx -lt 0 -and $w -le 0 -and $h -le 0 -and ($winHwnd -gt 0 -or $winTitle)) {
         [int]$wx = 0; [int]$wy = 0; [int]$ww = 0; [int]$wh = 0
         if ([AgComputerUseNative]::GetWindowBounds($winHwnd, $winTitle, [ref]$wx, [ref]$wy, [ref]$ww, [ref]$wh)) {
           $x = $wx; $y = $wy; $w = $ww; $h = $wh
+        } else {
+          $cropFallback = $true
         }
       }
       $fmtRaw = if ($p.format) { ([string]$p.format).ToLowerInvariant() } else { 'jpeg' }
@@ -1231,6 +1234,7 @@ function Handle-Action([string]$action, $p) {
         cropY        = $dims[1]
         cropWidth    = $dims[2]
         cropHeight   = $dims[3]
+        cropFallback = $cropFallback
         width        = $dims[2]
         height       = $dims[3]
         screenWidth  = $dims[2]

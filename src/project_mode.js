@@ -2983,7 +2983,7 @@
       return '';
     }
 
-    function openLocalImageLightbox(dataUrl, fileName, filePath) {
+    function openLocalImageLightbox(dataUrl, fileName, filePath, opts = {}) {
       const prev = document.getElementById('ag-ko-local-img-modal');
       if (prev) {
         if (typeof prev.__agClose === 'function') prev.__agClose();
@@ -3043,6 +3043,14 @@
       revealBtn.addEventListener('click', () => {
         if (filePath) ipc.invoke('ag-ko-reveal-local-image', { path: filePath }).catch(() => {});
       });
+      if (!filePath) {
+        copyPathBtn.style.display = 'none';
+        revealBtn.style.display = 'none';
+      }
+
+      const applyBtn = typeof opts.onApply === 'function'
+        ? mkBtn('적용', { border: 'rgba(52,211,153,0.7)', bg: '#059669', color: '#ffffff', bold: true, pad: '5px 14px' })
+        : null;
 
       const closeBtn = mkBtn('닫기', { bg: 'rgba(30,41,59,0.95)', color: '#f8fafc', pad: '5px 12px' });
 
@@ -3398,27 +3406,378 @@
           }
         }
       };
+      if (applyBtn && typeof opts.onApply === 'function') {
+        applyBtn.addEventListener('click', () => {
+          if (applyBtn.disabled) return;
+          const outCanvas = buildCompositeCanvas();
+          if (!outCanvas || typeof outCanvas.toBlob !== 'function') return;
+          applyBtn.disabled = true;
+          applyBtn.textContent = '적용 중…';
+          outCanvas.toBlob(blob => {
+            if (!blob) {
+              applyBtn.disabled = false;
+              applyBtn.textContent = '적용';
+              return;
+            }
+            try {
+              const base = String(fileName || 'image').replace(/\.[^.]+$/, '') || 'image';
+              const newFile = new File([blob], `${base}_markup.png`, { type: 'image/png' });
+              Promise.resolve(opts.onApply(newFile)).then(ok => {
+                if (ok !== false) {
+                  close();
+                } else {
+                  applyBtn.disabled = false;
+                  applyBtn.textContent = '적용';
+                }
+              }).catch(() => {
+                applyBtn.disabled = false;
+                applyBtn.textContent = '적용';
+              });
+            } catch {
+              applyBtn.disabled = false;
+              applyBtn.textContent = '적용';
+            }
+          }, 'image/png');
+        });
+      }
+
       closeBtn.addEventListener('click', close);
       bg.addEventListener('click', ev => { if (ev.target === bg) close(); });
       window.addEventListener('keydown', onKey, true);
 
-      acts.append(zoomOutBtn, zoomResetBtn, zoomInBtn, markupToggleBtn, copyImgBtn, savePngBtn, copyPathBtn, revealBtn, closeBtn);
+      if (applyBtn) {
+        acts.append(zoomOutBtn, zoomResetBtn, zoomInBtn, markupToggleBtn, applyBtn, copyImgBtn, savePngBtn, copyPathBtn, revealBtn, closeBtn);
+      } else {
+        acts.append(zoomOutBtn, zoomResetBtn, zoomInBtn, markupToggleBtn, copyImgBtn, savePngBtn, copyPathBtn, revealBtn, closeBtn);
+      }
       hdr.append(titleEl, acts);
       bg.append(hdr, markupBar, viewport);
       document.body.appendChild(bg);
-      syncTransform();
+      if (opts && opts.initialMarkup) {
+        setMarkupMode(true);
+      } else {
+        syncTransform();
+      }
+    }
+
+    // ==== PC 로컬 첨부 원본 이미지 캡처 (LRU + revokeObjectURL) & 썸네일/채팅 이미지 마크업 진입 ====
+    const MAX_CAPTURED_ORIGINALS = 24;
+    const capturedOriginals = []; // { url, name, width, height, ratio, ts }
+
+    function captureOriginalFile(file) {
+      if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) return null;
+      try {
+        const objUrl = URL.createObjectURL(file);
+        const entry = {
+          url: objUrl,
+          name: String(file.name || 'image.png'),
+          width: 0,
+          height: 0,
+          ratio: 0,
+          ts: Date.now(),
+        };
+        const probe = new Image();
+        probe.onload = () => {
+          entry.width = probe.naturalWidth || 0;
+          entry.height = probe.naturalHeight || 0;
+          entry.ratio = entry.height > 0 ? (entry.width / entry.height) : 0;
+        };
+        probe.src = objUrl;
+        capturedOriginals.push(entry);
+        while (capturedOriginals.length > MAX_CAPTURED_ORIGINALS) {
+          const evicted = capturedOriginals.shift();
+          if (evicted && evicted.url) {
+            try { URL.revokeObjectURL(evicted.url); } catch {}
+          }
+        }
+        setTimeout(() => { bindRecentComposerThumbnails(); }, 120);
+        return entry;
+      } catch {
+        return null;
+      }
+    }
+
+    function captureFileList(files) {
+      if (!files || !files.length) return;
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        if (f && typeof f.type === 'string' && f.type.startsWith('image/')) {
+          captureOriginalFile(f);
+        }
+      }
+    }
+
+    document.addEventListener('paste', ev => {
+      try {
+        const dt = ev.clipboardData;
+        if (!dt) return;
+        if (dt.files && dt.files.length) {
+          captureFileList(dt.files);
+          return;
+        }
+        if (dt.items && dt.items.length) {
+          for (let i = 0; i < dt.items.length; i++) {
+            const it = dt.items[i];
+            if (it && it.kind === 'file' && typeof it.type === 'string' && it.type.startsWith('image/')) {
+              const f = it.getAsFile();
+              if (f) captureOriginalFile(f);
+            }
+          }
+        }
+      } catch {}
+    }, true);
+
+    document.addEventListener('drop', ev => {
+      try {
+        if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+          captureFileList(ev.dataTransfer.files);
+        }
+      } catch {}
+    }, true);
+
+    document.addEventListener('change', ev => {
+      try {
+        const t = ev.target;
+        if (t && t.tagName === 'INPUT' && t.type === 'file' && t.files && t.files.length) {
+          captureFileList(t.files);
+        }
+      } catch {}
+    }, true);
+
+    function findComposerRoot(el) {
+      if (!el || !el.closest) return null;
+      const direct = el.closest('[data-testid="agent-input-box"], [data-testid="composer"]');
+      if (direct) return direct;
+      if (el.closest('[data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"]')) {
+        return null;
+      }
+      let cur = el.parentElement;
+      for (let depth = 0; depth < 6 && cur && cur !== document.body; depth++) {
+        if (cur.querySelector && cur.querySelector('[contenteditable="true"], textarea')) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+
+    function bindRecentComposerThumbnails() {
+      if (!capturedOriginals.length) return;
+      try {
+        const latest = capturedOriginals[capturedOriginals.length - 1];
+        if (!latest || (Date.now() - latest.ts) > 5000) return;
+        const roots = document.querySelectorAll('[data-testid="agent-input-box"], [data-testid="composer"]');
+        for (const root of roots) {
+          const imgs = root.querySelectorAll('img');
+          const unbound = [...imgs].filter(im => !im.dataset.agOrigUrl && !im.closest('[data-testid*="avatar"], [class*="avatar"]'));
+          if (unbound.length === 1) {
+            unbound[0].dataset.agOrigUrl = latest.url;
+            unbound[0].dataset.agOrigName = latest.name;
+          }
+        }
+      } catch {}
+    }
+
+    function resolveHighResSrcForThumb(imgEl, composerRoot) {
+      const fallbackSrc = imgEl.currentSrc || imgEl.src || '';
+      const fallbackName = imgEl.alt || imgEl.title || '첨부 이미지';
+      const boundUrl = imgEl.dataset?.agOrigUrl || '';
+      if (boundUrl) {
+        const hit = capturedOriginals.find(e => e.url === boundUrl);
+        if (hit) return { src: hit.url, name: hit.name || fallbackName };
+      }
+      if (!capturedOriginals.length) return { src: fallbackSrc, name: fallbackName };
+
+      const altLower = String(imgEl.alt || imgEl.title || '').trim().toLowerCase();
+      if (altLower) {
+        for (let i = capturedOriginals.length - 1; i >= 0; i--) {
+          if (capturedOriginals[i].name.toLowerCase() === altLower) {
+            return { src: capturedOriginals[i].url, name: capturedOriginals[i].name };
+          }
+        }
+      }
+
+      const nw = imgEl.naturalWidth || 0;
+      const nh = imgEl.naturalHeight || 0;
+      const thumbRatio = nh > 0 ? (nw / nh) : 0;
+      if (thumbRatio > 0) {
+        for (let i = capturedOriginals.length - 1; i >= 0; i--) {
+          const e = capturedOriginals[i];
+          if (e.ratio > 0 && Math.abs(e.ratio - thumbRatio) < 0.08 && (e.width >= nw || e.height >= nh)) {
+            return { src: e.url, name: e.name };
+          }
+        }
+      }
+
+      if (composerRoot) {
+        const thumbs = [...composerRoot.querySelectorAll('img')].filter(im => isComposerAttachmentThumb(im));
+        const latest = capturedOriginals[capturedOriginals.length - 1];
+        if (thumbs.length === 1 && latest && (Date.now() - latest.ts) < 5 * 60 * 1000) {
+          return { src: latest.url, name: latest.name };
+        }
+      }
+      return { src: fallbackSrc, name: fallbackName };
+    }
+
+    function isDeleteButtonClick(target) {
+      if (!target || !target.closest) return false;
+      const btn = target.closest('button, [role="button"]');
+      if (!btn) return false;
+      // 썸네일을 감싸는 <button><img/></button> 자체는 삭제 버튼이 아님
+      if (btn.querySelector && btn.querySelector('img')) return false;
+      const txt = String(btn.textContent || '').trim();
+      const label = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''}`.trim();
+      if (/^[×✕xX]$/.test(txt)) return true;
+      if (/remove|delete|close|삭제|제거|닫기/i.test(label)) return true;
+      return false;
+    }
+
+    function findRemoveButtonForThumb(imgEl, composerRoot) {
+      let cur = imgEl ? imgEl.parentElement : null;
+      for (let depth = 0; depth < 4 && cur && cur !== composerRoot && cur !== document.body; depth++) {
+        const btns = cur.querySelectorAll ? cur.querySelectorAll('button, [role="button"]') : [];
+        for (const b of btns) {
+          if (b.contains(imgEl)) continue;
+          if (b.querySelector && b.querySelector('img')) continue;
+          if (isDeleteButtonClick(b)) return b;
+          const rect = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 99, height: 99 };
+          if (b.querySelector && b.querySelector('svg') && rect.width > 0 && rect.width <= 28 && rect.height > 0 && rect.height <= 28) {
+            return b;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+
+    function isComposerAttachmentThumb(imgEl) {
+      if (!imgEl || imgEl.tagName !== 'IMG') return false;
+      const src = imgEl.currentSrc || imgEl.src || '';
+      if (!src || src.startsWith('data:image/svg')) return false;
+      if (imgEl.closest && imgEl.closest('#ag-ko-local-img-modal')) return false;
+      if (imgEl.closest && imgEl.closest('[data-testid*="avatar"], [class*="avatar"]')) return false;
+      const composerRoot = findComposerRoot(imgEl);
+      if (!composerRoot) return false;
+      const rect = imgEl.getBoundingClientRect ? imgEl.getBoundingClientRect() : { width: 0, height: 0 };
+      if ((imgEl.naturalWidth || 0) < 16 && rect.width < 24) return false;
+      return true;
+    }
+
+    function isChatContentImage(imgEl) {
+      if (!imgEl || imgEl.tagName !== 'IMG') return false;
+      const src = imgEl.currentSrc || imgEl.src || '';
+      if (!src || src.startsWith('data:image/svg')) return false;
+      if (imgEl.closest && imgEl.closest('#ag-ko-local-img-modal')) return false;
+      if (findComposerRoot(imgEl)) return false;
+      if (imgEl.closest && imgEl.closest('[data-testid*="avatar"], [class*="avatar"], nav, aside, [role="navigation"]')) return false;
+      const rect = imgEl.getBoundingClientRect ? imgEl.getBoundingClientRect() : { width: 0, height: 0 };
+      if (rect.width <= 40 || rect.height <= 40) return false;
+      try {
+        const br = getComputedStyle(imgEl).borderRadius || '';
+        if ((br === '50%' || br === '9999px') && rect.width <= 64 && rect.height <= 64) return false;
+      } catch {}
+      return true;
+    }
+
+    async function replaceAttachmentWithFile(imgEl, composerRoot, newFile) {
+      if (!newFile) return false;
+      captureOriginalFile(newFile);
+      const removeBtn = findRemoveButtonForThumb(imgEl, composerRoot);
+      if (removeBtn) {
+        try { removeBtn.click(); } catch {}
+        await new Promise(r => setTimeout(r, 60));
+      }
+      const root = (composerRoot && composerRoot.isConnected)
+        ? composerRoot
+        : document.querySelector('[data-testid="agent-input-box"], [data-testid="composer"]');
+      const editor = root?.querySelector('[contenteditable="true"], textarea')
+        || document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"], [contenteditable="true"], textarea');
+
+      let pasted = false;
+      if (editor && typeof DataTransfer !== 'undefined' && typeof ClipboardEvent !== 'undefined') {
+        try {
+          editor.focus();
+          const dt = new DataTransfer();
+          dt.items.add(newFile);
+          const pasteEvt = new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          });
+          editor.dispatchEvent(pasteEvt);
+          pasted = true;
+        } catch {}
+      }
+
+      if (!pasted && typeof DataTransfer !== 'undefined') {
+        const fileInput = (root && root.querySelector('input[type="file"]')) || document.querySelector('input[type="file"]');
+        if (fileInput) {
+          try {
+            const dt = new DataTransfer();
+            dt.items.add(newFile);
+            fileInput.files = dt.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            pasted = true;
+          } catch {}
+        }
+      }
+      return pasted;
     }
 
     document.addEventListener('click', ev => {
+      if (ev.target && ev.target.closest && ev.target.closest('#ag-ko-local-img-modal')) return;
       const imgPath = extractLocalImagePathFromTarget(ev.target);
-      if (!imgPath) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      ipc.invoke('ag-ko-read-local-image', { path: imgPath }).then(res => {
-        if (res && res.ok && res.dataUrl) {
-          openLocalImageLightbox(res.dataUrl, res.fileName || '이미지 미리보기', res.path || imgPath);
+      if (imgPath) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ipc.invoke('ag-ko-read-local-image', { path: imgPath }).then(res => {
+          if (res && res.ok && res.dataUrl) {
+            openLocalImageLightbox(res.dataUrl, res.fileName || '이미지 미리보기', res.path || imgPath);
+          }
+        }).catch(() => {});
+        return;
+      }
+
+      // 실제 삭제(×) 버튼 클릭은 그대로 통과
+      if (isDeleteButtonClick(ev.target)) return;
+
+      // 입력창 첨부 썸네일 <img> 또는 <button><img/></button> 클릭 → 마크업 모드 즉시 진입
+      let thumbImg = null;
+      if (ev.target && ev.target.tagName === 'IMG') {
+        thumbImg = ev.target;
+      } else if (ev.target && ev.target.closest) {
+        const wrapBtn = ev.target.closest('button, [role="button"]');
+        if (wrapBtn) {
+          const innerImgs = wrapBtn.querySelectorAll ? wrapBtn.querySelectorAll('img') : [];
+          if (innerImgs.length === 1) thumbImg = innerImgs[0];
         }
-      }).catch(() => {});
+      }
+
+      if (thumbImg && isComposerAttachmentThumb(thumbImg)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+        const composerRoot = findComposerRoot(thumbImg);
+        const resolved = resolveHighResSrcForThumb(thumbImg, composerRoot);
+        if (!resolved.src) return;
+        openLocalImageLightbox(resolved.src, resolved.name, '', {
+          initialMarkup: true,
+          onApply: (newFile) => replaceAttachmentWithFile(thumbImg, composerRoot, newFile),
+        });
+        return;
+      }
+
+      // 채팅 본문 일반 이미지 <img> 클릭 → 줌·마크업 라이트박스
+      if (ev.target && ev.target.tagName === 'IMG' && isChatContentImage(ev.target)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+        const src = ev.target.currentSrc || ev.target.src || '';
+        if (!src) return;
+        openLocalImageLightbox(src, ev.target.alt || ev.target.title || '이미지 미리보기', '', {
+          initialMarkup: false,
+        });
+      }
     }, true);
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });

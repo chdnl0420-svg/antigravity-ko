@@ -10,11 +10,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-function atomicWriteJson(filePath, obj) {
+function atomicWriteJson(filePath, obj, options = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    const writeOpts = { encoding: 'utf8' };
+    if (typeof options.mode === 'number') writeOpts.mode = options.mode;
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', writeOpts);
+    if (typeof options.mode === 'number') {
+      try { fs.chmodSync(tmp, options.mode); } catch {}
+    }
     fs.renameSync(tmp, filePath);
   } catch (err) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
@@ -102,17 +107,28 @@ function registerMcpInFile(cfgPath, desired) {
   return true;
 }
 
+function normalizeSettings(raw) {
+  const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    ...base,
+    enabled: typeof base.enabled === 'boolean' ? base.enabled : true,
+    streamingEnabled: base.streamingEnabled === true,
+    geminiApiKey: typeof base.geminiApiKey === 'string' ? base.geminiApiKey.trim() : '',
+  };
+}
+
 function ensureDefaultSettings(settingsPath) {
   try {
     if (fs.existsSync(settingsPath)) {
       const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-      if (parsed && typeof parsed.enabled === 'boolean') {
-        return { enabled: parsed.enabled };
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        // 기존 enabled, streamingEnabled, geminiApiKey 등 사용자 설정 필드를 그대로 보존한다.
+        return normalizeSettings(parsed);
       }
     }
   } catch {}
-  const defaults = { enabled: true };
-  atomicWriteJson(settingsPath, defaults);
+  const defaults = { enabled: true, streamingEnabled: false, geminiApiKey: '' };
+  atomicWriteJson(settingsPath, defaults, { mode: 0o600 });
   return defaults;
 }
 
@@ -135,6 +151,7 @@ function syncRuntimeFiles({ runtimeDir, srcDir, assetsDir } = {}) {
   const pairs = [
     [path.join(srcDir, 'computer_use_worker.ps1'), path.join(runtimeDir, 'computer_use_worker.ps1')],
     [path.join(srcDir, 'computer_use_mcp.js'), path.join(runtimeDir, 'computer_use_mcp.js')],
+    [path.join(srcDir, 'computer_use_stream.js'), path.join(runtimeDir, 'computer_use_stream.js')],
     [path.join(srcDir, 'computer_use_launcher.cs'), path.join(runtimeDir, 'computer_use_launcher.cs')],
     [path.join(srcDir, 'antigravity.ico'), path.join(runtimeDir, 'antigravity.ico')],
   ];
@@ -156,6 +173,16 @@ function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
   if (!srcRule) return false;
   const dstRule = path.join(homeDir, '.gemini', 'config', 'rules', 'computer-use.md');
   return copyFileIfChanged(srcRule, dstRule);
+}
+
+function syncSkillsFile({ homeDir, skillsDir, fallbackFile } = {}) {
+  const candidates = [];
+  if (skillsDir) candidates.push(path.join(skillsDir, 'stream-cu', 'SKILL.md'));
+  if (fallbackFile) candidates.push(fallbackFile);
+  const srcSkill = candidates.find(p => p && fs.existsSync(p));
+  if (!srcSkill) return false;
+  const dstSkill = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu', 'SKILL.md');
+  return copyFileIfChanged(srcSkill, dstSkill);
 }
 
 function findCscExe() {
@@ -213,7 +240,9 @@ function setupComputerUse(opts = {}) {
   const srcDir = opts.srcDir || __dirname;
   const assetsDir = opts.assetsDir || path.join(srcDir, '..', 'assets');
   const rulesDir = opts.rulesDir || path.join(srcDir, '..', 'rules');
+  const skillsDir = opts.skillsDir || path.join(srcDir, '..', 'skills');
   const fallbackRuleFile = opts.fallbackRuleFile || path.join(srcDir, 'computer-use.md');
+  const fallbackSkillFile = opts.fallbackSkillFile || path.join(srcDir, 'stream-cu-SKILL.md');
   const mcpDst = path.join(runtimeDir, 'computer_use_mcp.js');
   const settingsPath = path.join(runtimeDir, 'settings.json');
 
@@ -224,6 +253,8 @@ function setupComputerUse(opts = {}) {
   }
   let ruleUpdated = false;
   try { ruleUpdated = syncRulesFile({ homeDir, rulesDir, fallbackFile: fallbackRuleFile }); } catch {}
+  let skillUpdated = false;
+  try { skillUpdated = syncSkillsFile({ homeDir, skillsDir, fallbackFile: fallbackSkillFile }); } catch {}
 
   const desiredMcp = resolveMcpRuntime({
     mcpScriptPath: mcpDst,
@@ -237,7 +268,7 @@ function setupComputerUse(opts = {}) {
   try { mcpUpdated = registerMcpInFile(configPrimary, desiredMcp) || mcpUpdated; } catch {}
   try { mcpUpdated = registerMcpInFile(configAlt, desiredMcp) || mcpUpdated; } catch {}
 
-  let settings = { enabled: true };
+  let settings = { enabled: true, streamingEnabled: false, geminiApiKey: '' };
   try { settings = ensureDefaultSettings(settingsPath); } catch {}
 
   return {
@@ -245,6 +276,7 @@ function setupComputerUse(opts = {}) {
     runtimeDir,
     launcherExe,
     ruleUpdated,
+    skillUpdated,
     mcpUpdated,
     mcpConfig: desiredMcp,
     settings,
@@ -253,12 +285,14 @@ function setupComputerUse(opts = {}) {
 
 module.exports = {
   atomicWriteJson,
+  normalizeSettings,
   detectSystemNode,
   resolveMcpRuntime,
   registerMcpInFile,
   ensureDefaultSettings,
   syncRuntimeFiles,
   syncRulesFile,
+  syncSkillsFile,
   ensureLauncherExe,
   setupComputerUse,
 };

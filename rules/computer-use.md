@@ -7,3 +7,7 @@
 - **`Esc` 긴급 중지 (`EMERGENCY_STOPPED`) 처리**:
   - 조작 응답에서 `EMERGENCY_STOPPED`를 받으면 즉시 현재 자동 조작을 중단하고 사용자에게 상황을 짧게 보고한다.
   - 백그라운드 워커 프로세스는 종료하지 않고 그대로 대기 상태를 유지하며, 사용자의 새 지시나 재개 요청이 있을 때만 `computer_resume`을 호출해 재개한다.
+- **실시간 스트리밍 컴퓨터 사용 (`computer_stream_run`) 엄격 제한**:
+  - 일반 컴퓨터사용 작업에서는 **절대 `computer_stream_run`을 자동 호출하지 않는다.**
+  - **오직 사용자가 `/stream-cu <목표>`로 명시적으로 호출했을 때만** `computer_stream_status`로 옵션 ON 및 Gemini API Key 설정 여부를 먼저 확인한 뒤 `computer_stream_run`을 실행한다.
+  - 미설정(`DISABLED` / `STREAMING_DISABLED` / `API_KEY_NOT_CONFIGURED`)이면 `설정 > 컴퓨터 사용` 안내 후 즉시 중단한다.

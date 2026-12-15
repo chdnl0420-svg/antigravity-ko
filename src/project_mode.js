@@ -2734,8 +2734,23 @@
           const card = document.createElement('div');
           card.setAttribute('data-ag-cu-setting', '1');
           card.setAttribute('data-ag-ko-skip', '1');
-          card.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;margin:8px 0 12px;border-radius:10px;border:1px solid rgba(129,140,248,0.28);background:rgba(99,102,241,0.08);box-sizing:border-box;';
+          card.style.cssText = 'display:flex;flex-direction:column;gap:12px;padding:12px 14px;margin:8px 0 12px;border-radius:10px;border:1px solid rgba(129,140,248,0.28);background:rgba(99,102,241,0.08);box-sizing:border-box;';
 
+          const makeSwitch = (checked) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'switch');
+            btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+            btn.style.cssText = 'position:relative;width:40px;height:22px;border-radius:999px;border:none;background:' + (checked ? '#22c55e' : '#475569') + ';cursor:pointer;flex-shrink:0;transition:background 150ms ease;padding:0;';
+            const k = document.createElement('span');
+            k.style.cssText = 'position:absolute;top:3px;left:' + (checked ? '21px' : '3px') + ';width:16px;height:16px;border-radius:50%;background:#ffffff;transition:left 150ms ease;';
+            btn.appendChild(k);
+            return { btn, knob: k };
+          };
+
+          // 1) 컴퓨터 사용 온/오프 행
+          const mainRow = document.createElement('div');
+          mainRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:14px;';
           const left = document.createElement('div');
           left.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;';
           const titleRow = document.createElement('div');
@@ -2754,17 +2769,86 @@
             : 'AI가 화면을 보고 마우스·키보드·창을 제어할 수 있도록 백그라운드 워커를 실행합니다. (Esc 키로 언제든 긴급 중지)';
           left.append(titleRow, desc);
 
-          const toggle = document.createElement('button');
-          toggle.type = 'button';
-          toggle.setAttribute('role', 'switch');
-          toggle.setAttribute('aria-checked', 'true');
-          toggle.style.cssText = 'position:relative;width:40px;height:22px;border-radius:999px;border:none;background:#22c55e;cursor:pointer;flex-shrink:0;transition:background 150ms ease;padding:0;';
-          const knob = document.createElement('span');
-          knob.style.cssText = 'position:absolute;top:3px;left:21px;width:16px;height:16px;border-radius:50%;background:#ffffff;transition:left 150ms ease;';
-          toggle.appendChild(knob);
+          const { btn: toggle, knob } = makeSwitch(true);
+          mainRow.append(left, toggle);
+
+          // 구분선
+          const divider = document.createElement('div');
+          divider.style.cssText = 'height:1px;background:rgba(148,163,184,0.18);width:100%;';
+
+          // 2) 스트리밍 컴퓨터 사용 온/오프 행
+          const streamRow = document.createElement('div');
+          streamRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:14px;';
+          const streamLeft = document.createElement('div');
+          streamLeft.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;';
+          const streamTitleRow = document.createElement('div');
+          streamTitleRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:#e2e8f0;';
+          const streamTitleTxt = document.createElement('span');
+          streamTitleTxt.textContent = isEn ? 'Streaming Computer Use' : '스트리밍 컴퓨터 사용';
+          const streamBadge = document.createElement('span');
+          streamBadge.style.cssText = 'font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgba(148,163,184,0.18);color:#94a3b8;';
+          streamBadge.textContent = isEn ? 'Off' : '꺼짐';
+          streamTitleRow.append(streamTitleTxt, streamBadge);
+
+          const streamDesc = document.createElement('div');
+          streamDesc.style.cssText = 'font-size:11.5px;line-height:1.45;color:#94a3b8;';
+          streamDesc.textContent = isEn
+            ? 'Real-time screen streaming for high-speed control. Runs ONLY when explicitly invoked with /stream-cu.'
+            : '실시간 화면 스트리밍 기반 고속 제어입니다. /stream-cu 명령어로 명시적 호출 시에만 동작합니다.';
+          streamLeft.append(streamTitleRow, streamDesc);
+
+          const { btn: streamToggle, knob: streamKnob } = makeSwitch(false);
+          streamRow.append(streamLeft, streamToggle);
+
+          // 3) Gemini API Key 입력 영역
+          const keyBox = document.createElement('div');
+          keyBox.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding-top:2px;';
+          const keyHeader = document.createElement('div');
+          keyHeader.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:#cbd5e1;';
+          const keyLabel = document.createElement('span');
+          keyLabel.textContent = 'Gemini API Key';
+          const keyStatus = document.createElement('span');
+          keyStatus.style.cssText = 'font-size:11px;font-weight:500;color:#94a3b8;';
+          keyStatus.textContent = isEn ? 'Not set' : '미설정';
+          keyHeader.append(keyLabel, keyStatus);
+
+          const keyInputRow = document.createElement('div');
+          keyInputRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
+          const keyInput = document.createElement('input');
+          keyInput.type = 'password';
+          keyInput.autocomplete = 'off';
+          keyInput.spellcheck = false;
+          keyInput.placeholder = isEn ? 'Enter Google AI Studio API Key (AIza...)' : 'Google AI Studio Gemini API Key 입력 (AIza...)';
+          keyInput.style.cssText = 'flex:1;min-width:180px;height:30px;padding:0 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(15,23,42,0.55);color:#e2e8f0;font-size:12px;outline:none;box-sizing:border-box;';
+
+          const mkKeyBtn = (label, primary) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.style.cssText = 'height:30px;padding:0 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;box-sizing:border-box;'
+              + (primary
+                ? 'border:1px solid rgba(99,102,241,0.65);background:rgba(99,102,241,0.35);color:#e0e7ff;'
+                : 'border:1px solid rgba(148,163,184,0.28);background:rgba(30,41,59,0.65);color:#cbd5e1;');
+            return b;
+          };
+
+          const keyEyeBtn = mkKeyBtn(isEn ? 'Show' : '보기', false);
+          const keySaveBtn = mkKeyBtn(isEn ? 'Save' : '저장', true);
+          const keyClearBtn = mkKeyBtn(isEn ? 'Delete' : '삭제', false);
+          keyInputRow.append(keyInput, keyEyeBtn, keySaveBtn, keyClearBtn);
+
+          const keyDesc = document.createElement('div');
+          keyDesc.style.cssText = 'font-size:11px;line-height:1.45;color:#94a3b8;';
+          keyDesc.textContent = isEn
+            ? 'Stored only in local settings. Used exclusively when you invoke /stream-cu; API usage fees may apply based on token consumption.'
+            : 'Google AI Studio에서 발급한 Gemini API Key를 입력합니다. 로컬 설정 파일에만 저장되며 /stream-cu 호출 시에만 사용되고, 토큰 사용에 따라 API 비용이 발생할 수 있습니다.';
+          keyBox.append(keyHeader, keyInputRow, keyDesc);
+
+          let latestState = { enabled: true, streamingEnabled: false, hasApiKey: false, apiKeyMasked: '', running: false, elevated: false };
 
           const applyVisual = (st) => {
-            const on = st?.enabled !== false;
+            if (st && typeof st === 'object') latestState = { ...latestState, ...st };
+            const on = latestState.enabled !== false;
             toggle.setAttribute('aria-checked', on ? 'true' : 'false');
             toggle.style.background = on ? '#22c55e' : '#475569';
             knob.style.left = on ? '21px' : '3px';
@@ -2772,11 +2856,11 @@
               badge.textContent = isEn ? 'Off' : '꺼짐';
               badge.style.background = 'rgba(148,163,184,0.18)';
               badge.style.color = '#94a3b8';
-            } else if (st?.running && st?.elevated) {
+            } else if (latestState.running && latestState.elevated) {
               badge.textContent = isEn ? 'Running (Admin)' : '실행 중 (관리자)';
               badge.style.background = 'rgba(34,197,94,0.2)';
               badge.style.color = '#86efac';
-            } else if (st?.running) {
+            } else if (latestState.running) {
               badge.textContent = isEn ? 'Running' : '실행 중';
               badge.style.background = 'rgba(59,130,246,0.22)';
               badge.style.color = '#93c5fd';
@@ -2784,6 +2868,40 @@
               badge.textContent = isEn ? 'On (Standby)' : '켜짐 (대기)';
               badge.style.background = 'rgba(99,102,241,0.22)';
               badge.style.color = '#c7d2fe';
+            }
+
+            const streamOn = latestState.streamingEnabled === true;
+            const hasKey = latestState.hasApiKey === true;
+            streamToggle.setAttribute('aria-checked', streamOn ? 'true' : 'false');
+            streamToggle.style.background = streamOn ? '#22c55e' : '#475569';
+            streamKnob.style.left = streamOn ? '21px' : '3px';
+
+            if (!streamOn || !on) {
+              streamBadge.textContent = isEn ? 'Off' : '꺼짐';
+              streamBadge.style.background = 'rgba(148,163,184,0.18)';
+              streamBadge.style.color = '#94a3b8';
+            } else if (!hasKey) {
+              streamBadge.textContent = isEn ? 'API Key Needed' : 'API 키 필요';
+              streamBadge.style.background = 'rgba(245,158,11,0.22)';
+              streamBadge.style.color = '#fcd34d';
+            } else {
+              streamBadge.textContent = isEn ? 'Ready' : '준비됨';
+              streamBadge.style.background = 'rgba(34,197,94,0.2)';
+              streamBadge.style.color = '#86efac';
+            }
+
+            if (hasKey) {
+              keyStatus.textContent = isEn
+                ? `Saved (${latestState.apiKeyMasked || '****'})`
+                : `저장됨 (${latestState.apiKeyMasked || '****'})`;
+              keyStatus.style.color = '#86efac';
+              keyClearBtn.disabled = false;
+              keyClearBtn.style.opacity = '1';
+            } else {
+              keyStatus.textContent = isEn ? 'Not set' : '미설정';
+              keyStatus.style.color = '#94a3b8';
+              keyClearBtn.disabled = true;
+              keyClearBtn.style.opacity = '0.5';
             }
           };
 
@@ -2806,9 +2924,89 @@
             }
           });
 
-          card.append(left, toggle);
+          streamToggle.addEventListener('click', async ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (cuSettingBusy) return;
+            cuSettingBusy = true;
+            const prev = latestState.streamingEnabled === true;
+            const next = !prev;
+            streamToggle.disabled = true;
+            try {
+              const res = await ipc.invoke('ag-ko-computer-use-set-streaming', { streamingEnabled: next });
+              if (!res || res.ok === false) throw new Error('save failed');
+              applyVisual(res);
+            } catch {
+              applyVisual({ streamingEnabled: prev });
+              streamBadge.textContent = isEn ? 'Save failed' : '저장 실패';
+              streamBadge.style.background = 'rgba(239,68,68,0.22)';
+              streamBadge.style.color = '#fca5a5';
+            } finally {
+              streamToggle.disabled = false;
+              cuSettingBusy = false;
+            }
+          });
+
+          keyEyeBtn.addEventListener('click', ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const show = keyInput.type === 'password';
+            keyInput.type = show ? 'text' : 'password';
+            keyEyeBtn.textContent = show ? (isEn ? 'Hide' : '숨기기') : (isEn ? 'Show' : '보기');
+          });
+
+          keySaveBtn.addEventListener('click', async ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (cuSettingBusy) return;
+            const val = keyInput.value.trim();
+            if (!val) {
+              keyStatus.textContent = isEn ? 'Enter a key first' : '키를 먼저 입력해 주세요';
+              keyStatus.style.color = '#fcd34d';
+              return;
+            }
+            cuSettingBusy = true;
+            keySaveBtn.disabled = true;
+            try {
+              const res = await ipc.invoke('ag-ko-computer-use-set-streaming', { geminiApiKey: val });
+              if (!res || res.ok === false) throw new Error('save failed');
+              keyInput.value = '';
+              keyInput.type = 'password';
+              keyEyeBtn.textContent = isEn ? 'Show' : '보기';
+              applyVisual(res);
+            } catch {
+              keyStatus.textContent = isEn ? 'Save failed' : '저장 실패';
+              keyStatus.style.color = '#fca5a5';
+            } finally {
+              keySaveBtn.disabled = false;
+              cuSettingBusy = false;
+            }
+          });
+
+          keyClearBtn.addEventListener('click', async ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (cuSettingBusy) return;
+            cuSettingBusy = true;
+            keyClearBtn.disabled = true;
+            try {
+              const res = await ipc.invoke('ag-ko-computer-use-set-streaming', { clearApiKey: true });
+              if (!res || res.ok === false) throw new Error('delete failed');
+              keyInput.value = '';
+              applyVisual(res);
+            } catch {
+              keyStatus.textContent = isEn ? 'Delete failed' : '삭제 실패';
+              keyStatus.style.color = '#fca5a5';
+            } finally {
+              keyClearBtn.disabled = !latestState.hasApiKey;
+              keyClearBtn.style.opacity = latestState.hasApiKey ? '1' : '0.5';
+              cuSettingBusy = false;
+            }
+          });
+
+          card.append(mainRow, divider, streamRow, keyBox);
           host.insertBefore(card, host.firstChild);
-          ipc.invoke('ag-ko-computer-use-get-settings').then(applyVisual).catch(() => applyVisual({ enabled: true, running: false, elevated: false }));
+          ipc.invoke('ag-ko-computer-use-get-settings').then(applyVisual).catch(() => applyVisual({ enabled: true, streamingEnabled: false, hasApiKey: false, apiKeyMasked: '', running: false, elevated: false }));
         }
       } catch {}
     }

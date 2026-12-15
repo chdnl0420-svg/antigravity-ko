@@ -249,12 +249,17 @@ function apply() {
   addFile('computer_use_main.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_main.js')));
   addFile('computer_use_setup.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_setup.js')));
   addFile('computer_use_mcp.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_mcp.js')));
+  addFile('computer_use_stream.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_stream.js')));
   addFile('computer_use_worker.ps1', fs.readFileSync(path.join(HERE, 'src', 'computer_use_worker.ps1')));
   addFile('computer_use_launcher.cs', fs.readFileSync(path.join(HERE, 'src', 'computer_use_launcher.cs')));
   addFile('antigravity.ico', fs.readFileSync(path.join(HERE, 'assets', 'antigravity.ico')));
   const ruleSrcPath = path.join(HERE, 'rules', 'computer-use.md');
   if (fs.existsSync(ruleSrcPath)) {
     addFile('computer-use.md', fs.readFileSync(ruleSrcPath));
+  }
+  const streamSkillPath = path.join(HERE, 'skills', 'stream-cu', 'SKILL.md');
+  if (fs.existsSync(streamSkillPath)) {
+    addFile('stream-cu-SKILL.md', fs.readFileSync(streamSkillPath));
   }
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
@@ -287,6 +292,7 @@ function installBundledAssets() {
       srcDir: path.join(HERE, 'src'),
       assetsDir: path.join(HERE, 'assets'),
       rulesDir: path.join(HERE, 'rules'),
+      skillsDir: path.join(HERE, 'skills'),
       antigravityExe: path.join(APP_DIR, 'Antigravity.exe'),
     });
   } catch (e) {

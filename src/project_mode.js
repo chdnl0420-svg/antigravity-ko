@@ -2979,7 +2979,25 @@
     let cuSettingsModalKeyHandler = null;
     let cuSettingsModalPrevFocus = null;
     const CU_SETTINGS_EXCLUDE_SEL = '[data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid="conversation-list-sidebar"], #ag-ko-ct-group, #ag-ko-proj-pane, .ag-proj-modal-bg, [data-ag-cu-modal="1"]';
-    const CU_SETTINGS_HEADING_RE = /^(?:설정|환경설정|일반|계정|에이전트|에이전트\s*설정|모양|알림|알림\s*환경설정|고급\s*설정|브라우저|단축키|원격\s*제어|Settings|Preferences|General|Account|Accounts|Agent|Agent\s+Settings|Appearance|Notifications|Notification\s+Preferences|Advanced\s+Settings|Browser|Keyboard\s+Shortcuts|Remote\s+Control|MCP)$/i;
+    const CU_SETTINGS_HEADING_RE = /^(?:설정|환경설정|일반|애플리케이션|계정|에이전트|에이전트\s*설정|모양|음성\s*모드|볼륨|알림|알림\s*환경설정|고급\s*설정|브라우저|단축키|키보드\s*단축키|원격\s*제어|Settings|Preferences|General|Application|Account|Accounts|Agent|Agent\s+Settings|Appearance|Voice\s+Mode|Volume|Notifications|Notification\s+Preferences|Advanced\s+Settings|Browser|Keyboard\s+Shortcuts|Remote\s+Control|MCP)$/i;
+    const CU_SETTINGS_DISTINCT_SECTION_RE = /^(?:음성\s*모드|Voice\s+Mode|애플리케이션|Application|알림\s*환경설정|Notification\s+Preferences|에이전트\s*설정|Agent\s+Settings|고급\s*설정|Advanced\s+Settings|키보드\s*단축키|Keyboard\s+Shortcuts)$/i;
+    const CU_SETTINGS_CONTROL_SEL = '[role="switch"], input[type="checkbox"], [role="slider"], input[type="range"], select, [role="combobox"], [role="tablist"], [role="tab"]';
+
+    function isVisibleEl(el) {
+      if (!el || !el.isConnected) return false;
+      if (typeof el.getBoundingClientRect !== 'function') return true;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }
+
+    function hasVisibleConversationView(root) {
+      if (!root || !root.querySelectorAll) return false;
+      const views = root.querySelectorAll('[data-testid="conversation-view"]');
+      for (let i = 0; i < views.length; i++) {
+        if (isVisibleEl(views[i])) return true;
+      }
+      return false;
+    }
 
     function buildComputerUseSettingsCard(isEn) {
       const card = document.createElement('div');
@@ -3397,18 +3415,27 @@
 
     function injectComputerUseSidebarShortcut() {
       try {
-        if (document.querySelector('[data-ag-cu-sidebar-btn="1"]')) return;
-        const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]')
-          || document.querySelector('aside, nav');
-        if (!sidebar || sidebar.closest('[data-testid="conversation-view"]')) return;
-        const btns = sidebar.querySelectorAll('button, a, [role="button"]');
+        const existing = document.querySelector('[data-ag-cu-sidebar-btn="1"]');
+        if (existing && existing.isConnected) return;
+        // '⚙ 설정' 버튼은 [data-testid="conversation-list-sidebar"]의 형제 footer에 위치하므로
+        // 문서 좌측 사이드바 영역(rect.left < 320) 전체에서 탐색한다.
+        const allBtns = document.querySelectorAll('button, a, [role="button"]');
         let settingsBtn = null;
-        for (let i = 0; i < btns.length; i++) {
-          const b = btns[i];
-          if (!b || b.closest('#ag-ko-ct-group')) continue;
-          const t = String(b.textContent || '').replace(/\s+/g, ' ').trim();
-          const a = String(b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-          if (/^(?:⚙\s*)?(?:설정|환경설정|Settings|Preferences)$/i.test(t) || /^(?:설정|환경설정|Settings|Preferences)$/i.test(a)) {
+        for (let i = 0; i < allBtns.length; i++) {
+          const b = allBtns[i];
+          if (!b || !isVisibleEl(b)) continue;
+          if (b.closest && b.closest('[data-testid="conversation-view"], [role="dialog"], [aria-modal="true"], #ag-ko-ct-group, #ag-ko-proj-pane, .ag-proj-modal-bg')) continue;
+          const rect = typeof b.getBoundingClientRect === 'function' ? b.getBoundingClientRect() : null;
+          if (rect && rect.left > 320) continue;
+          const rawTxt = String(b.textContent || '').replace(/\s+/g, ' ').trim();
+          const cleanedTxt = stripShortcutTail(rawTxt).replace(/^[^\w가-힣]+/, '').trim();
+          const aria = stripShortcutTail(String(b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim());
+          const titleAttr = stripShortcutTail(String(b.getAttribute('title') || '').replace(/\s+/g, ' ').trim());
+          if (
+            /^(?:설정|환경설정|Settings|Preferences)$/i.test(cleanedTxt) ||
+            /^(?:설정|환경설정|Settings|Preferences)$/i.test(aria) ||
+            /^(?:설정|환경설정|Settings|Preferences)$/i.test(titleAttr)
+          ) {
             settingsBtn = b;
             break;
           }
@@ -3438,9 +3465,9 @@
         const containers = [];
         const seen = new Set();
         const addContainer = (el) => {
-          if (!el || seen.has(el)) return;
+          if (!el || seen.has(el) || !isVisibleEl(el)) return;
           if (el.closest && el.closest(CU_SETTINGS_EXCLUDE_SEL)) return;
-          if (el.querySelector && el.querySelector('[data-testid="conversation-view"]')) return;
+          if (hasVisibleConversationView(el)) return;
           seen.add(el);
           containers.push(el);
         };
@@ -3448,15 +3475,18 @@
         // 1) 설정 라우트(/settings, /preferences 등): <main>이 없는 div 레이아웃도 폴백 탐색
         if (isSettingsRoute) {
           const main = document.querySelector('main, [role="main"]');
-          if (main) {
+          if (main && isVisibleEl(main)) {
             addContainer(main);
           } else {
             const scrollPanes = document.querySelectorAll('[class*="overflow-y-auto"], section, [class*="max-w-"]');
             for (let i = 0; i < scrollPanes.length; i++) {
               const p = scrollPanes[i];
+              if (!isVisibleEl(p)) continue;
               if (p.closest && p.closest(CU_SETTINGS_EXCLUDE_SEL)) continue;
-              if (p.querySelector && p.querySelector('[data-testid="conversation-view"]')) continue;
-              if (p.querySelector('h1, h2, h3, [role="switch"], input[type="checkbox"]')) {
+              if (hasVisibleConversationView(p)) continue;
+              const r = typeof p.getBoundingClientRect === 'function' ? p.getBoundingClientRect() : null;
+              if (r && r.width < 280) continue;
+              if (p.querySelector('h1, h2, h3, ' + CU_SETTINGS_CONTROL_SEL)) {
                 addContainer(p);
                 break;
               }
@@ -3464,35 +3494,44 @@
           }
         }
 
-        // 2) 설정 모달([role="dialog"], [aria-modal="true"]): 첫 헤딩뿐 아니라 전체 탭 헤딩·스위치 확인
+        // 2) 설정 모달([role="dialog"], [aria-modal="true"]): h1~h4뿐 아니라 Tailwind <div>/<span>/<p> 섹션 제목과 슬라이더·스위치까지 검사
         const dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]');
         for (let i = 0; i < dialogs.length; i++) {
           const d = dialogs[i];
+          if (!isVisibleEl(d)) continue;
           if (d.closest && d.closest(CU_SETTINGS_EXCLUDE_SEL)) continue;
-          const headings = d.querySelectorAll('h1, h2, h3, [role="heading"]');
           let matchedHeading = false;
-          for (let j = 0; j < headings.length; j++) {
-            const ht = (headings[j]?.textContent || '').trim();
+          const nodes = d.querySelectorAll('h1, h2, h3, h4, [role="heading"], div, span, p');
+          for (let j = 0; j < nodes.length && j < 400; j++) {
+            const n = nodes[j];
+            if (!n || (n.children && n.children.length > 0)) continue;
+            const ht = String(n.textContent || '').trim();
+            if (!ht || ht.length > 32) continue;
             if (CU_SETTINGS_HEADING_RE.test(ht)) { matchedHeading = true; break; }
           }
-          if (matchedHeading || d.querySelector('[role="switch"]')) {
+          if (matchedHeading || d.querySelector('[role="switch"], [role="slider"], input[type="range"]')) {
             addContainer(d);
           }
         }
 
-        // 3) 비-다이얼로그 설정 패널(div 페이지/오버레이): 일반 대화 화면 및 다른 모달 내부는 엄격 제외
+        // 3) 비-다이얼로그 설정 패널(div 페이지/오버레이): Tailwind div 섹션 제목(음성 모드·애플리케이션 등) 리프 노드로 탐색
         if (containers.length === 0) {
-          const headings = document.querySelectorAll('h1, h2, h3');
-          for (let i = 0; i < headings.length; i++) {
-            const h = headings[i];
-            if (!h || (h.closest && h.closest(CU_SETTINGS_EXCLUDE_SEL + ', [role="dialog"], [aria-modal="true"]'))) continue;
-            const ht = (h.textContent || '').trim();
-            if (!CU_SETTINGS_HEADING_RE.test(ht)) continue;
-            const panel = h.closest('main, [role="main"], [class*="overflow-y-auto"], section') || h.parentElement;
-            if (!panel || (panel.closest && panel.closest(CU_SETTINGS_EXCLUDE_SEL + ', [role="dialog"], [aria-modal="true"]'))) continue;
-            if (panel.querySelector('[data-testid="conversation-view"]')) continue;
-            const hasSettingsControls = Boolean(panel.querySelector('[role="switch"], input[type="checkbox"], select, [role="tablist"], [role="tab"]'));
-            if (hasSettingsControls) {
+          const leaves = document.querySelectorAll('h1, h2, h3, h4, p, div, span');
+          for (let i = 0; i < leaves.length && i < 1200; i++) {
+            const el = leaves[i];
+            if (!el || (el.children && el.children.length > 0) || !isVisibleEl(el)) continue;
+            if (el.closest && el.closest(CU_SETTINGS_EXCLUDE_SEL + ', [role="dialog"], [aria-modal="true"]')) continue;
+            const ht = String(el.textContent || '').trim();
+            if (!ht || ht.length > 32) continue;
+            if (!CU_SETTINGS_DISTINCT_SECTION_RE.test(ht) && !CU_SETTINGS_HEADING_RE.test(ht)) continue;
+            const isDistinct = CU_SETTINGS_DISTINCT_SECTION_RE.test(ht);
+            const panel = el.closest('main, [role="main"], [class*="overflow-y-auto"], section') || el.parentElement;
+            if (!panel || !isVisibleEl(panel)) continue;
+            if (panel.closest && panel.closest(CU_SETTINGS_EXCLUDE_SEL + ', [role="dialog"], [aria-modal="true"]')) continue;
+            if (hasVisibleConversationView(panel)) continue;
+            const r = typeof panel.getBoundingClientRect === 'function' ? panel.getBoundingClientRect() : null;
+            if (r && r.width < 280) continue;
+            if (isDistinct || panel.querySelector(CU_SETTINGS_CONTROL_SEL)) {
               addContainer(panel);
               break;
             }
@@ -3502,11 +3541,19 @@
         for (let i = 0; i < containers.length; i++) {
           const root = containers[i];
           if (!root || root.querySelector('[data-ag-cu-setting="1"]')) continue;
-          // 설정 본문(스위치나 섹션 리스트가 있는 영역) 탐색
-          const firstSwitch = root.querySelector('[role="switch"], input[type="checkbox"]');
-          const host = (firstSwitch && (firstSwitch.closest('section, [class*="space-y-"], [class*="flex-col"]') || firstSwitch.parentElement?.parentElement))
-            || root.querySelector('[class*="overflow-y-auto"], section')
-            || root;
+          // 설정 본문(스위치·슬라이더·섹션 리스트가 있는 우측 스크롤 영역) 탐색
+          const firstCtrl = root.querySelector('[role="switch"], input[type="checkbox"], [role="slider"], input[type="range"]');
+          let host = (firstCtrl && (firstCtrl.closest('[class*="overflow-y-auto"], section, [class*="space-y-"]') || firstCtrl.parentElement?.parentElement))
+            || null;
+          if (!host) {
+            const scrolls = root.querySelectorAll('[class*="overflow-y-auto"], section');
+            for (let j = 0; j < scrolls.length; j++) {
+              const s = scrolls[j];
+              const sr = typeof s.getBoundingClientRect === 'function' ? s.getBoundingClientRect() : null;
+              if (!sr || sr.width >= 260) { host = s; break; }
+            }
+          }
+          host = host || root;
           if (!host || host.querySelector('[data-ag-cu-setting="1"]')) continue;
           if (host.closest && host.closest(CU_SETTINGS_EXCLUDE_SEL)) continue;
 
@@ -3844,6 +3891,7 @@
       // 주기적으로 현재 프로젝트의 자식 스레드(invoke_subagent) 자동 감지 & 상태 갱신
       setInterval(() => {
         if (document.visibilityState !== 'visible') return;
+        injectComputerUseSettingToggle();
         const remoteNow = isRemoteTabActive();
         if (remoteNow !== lastRemoteActive) {
           lastRemoteActive = remoteNow;

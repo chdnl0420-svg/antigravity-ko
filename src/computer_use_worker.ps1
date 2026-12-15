@@ -1555,11 +1555,14 @@ try {
             if ([double]::IsNaN($dx) -or [double]::IsInfinity($dx) -or [double]::IsNaN($dy) -or [double]::IsInfinity($dy)) {
               return @{ present = $true; ok = $false }
             }
-            $rx = [int][Math]::Round($dx)
-            $ry = [int][Math]::Round($dy)
-            if ($rx -lt $vsLeft -or $rx -ge $vsRight -or $ry -lt $vsTop -or $ry -ge $vsBottom) {
+            $rxd = [Math]::Round($dx)
+            $ryd = [Math]::Round($dy)
+            # [int] 캐스팅 전 double 상태에서 가상 화면 범위를 먼저 검사해 1e20 같은 오버플로우도 INVALID_COORDS로 처리한다.
+            if ($rxd -lt [double]$vsLeft -or $rxd -ge [double]$vsRight -or $ryd -lt [double]$vsTop -or $ryd -ge [double]$vsBottom) {
               return @{ present = $true; ok = $false }
             }
+            $rx = [int]$rxd
+            $ry = [int]$ryd
             return @{ present = $true; ok = $true; x = $rx; y = $ry }
           }
 

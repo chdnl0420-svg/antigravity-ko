@@ -328,6 +328,7 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
 
 function startSecureLoginBridge() {
   if (loginBridgeServer) return;
+  sweepStaleRelayResponses(true);
   loginBridgeToken = crypto.randomBytes(32).toString('hex');
   loginBridgeServer = http.createServer(async (req, res) => {
     const sendJson = (code, obj) => {
@@ -505,11 +506,29 @@ async function handleSecureLoginSubmit(payload) {
   }
 }
 
+function sweepStaleRelayResponses(removeAll = false) {
+  try {
+    const dir = secureVault.relayDir;
+    if (!dir || !fs.existsSync(dir)) return;
+    const activeIds = removeAll
+      ? new Set()
+      : new Set(secureVault.listPendingRequests().map(r => r.requestId));
+    for (const name of fs.readdirSync(dir)) {
+      const m = /^secure_login_response_([A-Za-z0-9_-]+)\.json$/.exec(name);
+      if (!m) continue;
+      if (removeAll || !activeIds.has(m[1])) {
+        try { fs.unlinkSync(path.join(dir, name)); } catch {}
+      }
+    }
+  } catch {}
+}
+
 function stopRelayWatcher() {
   if (relayPollTimer) {
     clearInterval(relayPollTimer);
     relayPollTimer = null;
   }
+  sweepStaleRelayResponses(false);
 }
 
 function ensureRelayWatcher() {
@@ -567,6 +586,7 @@ function ensureRelayWatcher() {
 function stopSecureLoginBridge() {
   stopRelayWatcher();
   try { secureVault.dispose(); } catch {}
+  sweepStaleRelayResponses(true);
   if (loginBridgeServer) {
     try { loginBridgeServer.close(); } catch {}
     loginBridgeServer = null;

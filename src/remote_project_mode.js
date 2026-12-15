@@ -5298,11 +5298,22 @@
       };
     }
 
+    function rctPathToFileUri(rawPath) {
+      const norm = String(rawPath || '').replace(/\\/g, '/');
+      const parts = norm.split('/').map((seg, idx) => {
+        if (!seg) return '';
+        if (idx === 0 && /^[A-Za-z]:$/.test(seg)) return seg;
+        return encodeURIComponent(seg);
+      });
+      const encoded = parts.join('/');
+      return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
+    }
+
     async function rctWriteRemoteRelayResponse(responseDir, requestId, envelopeObj) {
       const cleanDir = String(responseDir || '').replace(/\\/g, '/').replace(/\/+$/, '');
       if (!cleanDir) return { ok: false, error: 'MISSING_RESPONSE_DIR' };
       const filePath = `${cleanDir}/secure_login_response_${requestId}.json`;
-      const uri = filePath.startsWith('/') ? `file://${filePath}` : `file:///${filePath}`;
+      const uri = rctPathToFileUri(filePath);
       const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/WriteFile', {
         uri,
         content: rctUtf8ToB64(JSON.stringify(envelopeObj)),
@@ -5488,6 +5499,9 @@
     function rctShowSecLoginBanner(req, responseDir) {
       if (!req || !document.body) return;
       if (rctSecLoginActiveReq && rctSecLoginActiveReq.requestId === req.requestId && rctSecLoginBannerEl) return;
+      if (rctSecLoginActiveReq && rctSecLoginActiveReq.requestId !== req.requestId) {
+        rctCloseSecLoginModal();
+      }
       rctSecLoginActiveReq = req;
       rctHideSecLoginBanner();
 

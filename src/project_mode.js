@@ -1409,6 +1409,7 @@
         WORKER_UNAVAILABLE: isEn ? 'Computer Use worker is not running.' : '컴퓨터 사용 워커가 실행 중이 아닙니다.',
         INVALID_COORDS: isEn ? 'Invalid login input coordinates.' : '로그인 입력 좌표가 올바르지 않습니다.',
         MISSING_PASSWORD_COORDS: isEn ? 'Password field coordinates are missing.' : '비밀번호 입력란 좌표가 누락되었습니다.',
+        SUBMIT_FAILED: isEn ? 'Failed to submit secure login.' : '보안 로그인 요청 처리에 실패했습니다.',
       };
       if (code && map[code]) return map[code];
       return fallbackMsg || (isEn ? 'Failed to fill secure login.' : '보안 로그인 입력에 실패했습니다.');

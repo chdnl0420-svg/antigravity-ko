@@ -10,6 +10,7 @@ const { spawn } = require('node:child_process');
 const STATE_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'computer-use');
 const STATE_FILE = path.join(STATE_DIR, 'worker.json');
 const SETTINGS_FILE = path.join(STATE_DIR, 'settings.json');
+const LOGIN_BRIDGE_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'secure_login_bridge.json');
 const WORKER_SCRIPT = fs.existsSync(path.join(STATE_DIR, 'computer_use_worker.ps1'))
   ? path.join(STATE_DIR, 'computer_use_worker.ps1')
   : path.join(__dirname, 'computer_use_worker.ps1');
@@ -114,6 +115,63 @@ function httpRequestJson(port, method, reqPath, token, bodyObj, timeoutMs = 1500
     });
     req.on('error', reject);
     req.on('timeout', () => { req.destroy(); reject(new Error('워커 응답 시간 초과')); });
+    if (bodyBuf) req.write(bodyBuf);
+    req.end();
+  });
+}
+
+function readLoginBridgeState() {
+  try {
+    if (!fs.existsSync(LOGIN_BRIDGE_FILE)) return null;
+    const data = JSON.parse(fs.readFileSync(LOGIN_BRIDGE_FILE, 'utf8'));
+    if (data && data.port && data.token) return data;
+  } catch {}
+  return null;
+}
+
+function callLoginBridge(method, reqPath, bodyObj, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    const st = readLoginBridgeState();
+    if (!st) {
+      return resolve({
+        ok: false,
+        error: 'LOGIN_BRIDGE_UNAVAILABLE',
+        message: 'Antigravity 데스크톱 앱이 실행 중이 아니거나 보안 로그인 브릿지가 준비되지 않았습니다.',
+      });
+    }
+    const bodyBuf = bodyObj !== undefined ? Buffer.from(JSON.stringify(bodyObj), 'utf8') : null;
+    const headers = { Authorization: `Bearer ${st.token}` };
+    if (bodyBuf) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = bodyBuf.length;
+    }
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: st.port,
+      path: reqPath,
+      method,
+      headers,
+      timeout: timeoutMs,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          resolve({ ok: false, error: 'BRIDGE_PARSE_ERROR', message: '보안 로그인 브릿지 응답 파싱에 실패했습니다.' });
+        }
+      });
+    });
+    req.on('error', () => resolve({
+      ok: false,
+      error: 'LOGIN_BRIDGE_UNAVAILABLE',
+      message: 'Antigravity 데스크톱 앱 보안 로그인 브릿지에 연결할 수 없습니다.',
+    }));
+    req.on('timeout', () => {
+      try { req.destroy(); } catch {}
+      resolve({ ok: false, error: 'LOGIN_BRIDGE_TIMEOUT', message: '보안 로그인 응답 시간이 초과되었습니다.' });
+    });
     if (bodyBuf) req.write(bodyBuf);
     req.end();
   });
@@ -474,6 +532,49 @@ const TOOLS = [
       required: ['goal'],
     },
   },
+  {
+    name: 'computer_login_list',
+    description: 'List saved Windows DPAPI-encrypted secure logins (returns metadata only: id, label, domain, updatedAt; NEVER exposes plaintext credentials). Call this first when a login form appears to check if saved credentials can be reused automatically.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'computer_login_fill',
+    description: 'Automatically fill saved Windows DPAPI-encrypted username and password into the target desktop coordinates without clipboard or popup. Zero-knowledge: credentials are decrypted only inside the desktop app and typed directly via SendInput.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        vaultId: { type: 'string', description: 'Saved login id from computer_login_list.' },
+        usernameX: { type: 'number', description: 'Optional desktop X coordinate of the username input field.' },
+        usernameY: { type: 'number', description: 'Optional desktop Y coordinate of the username input field.' },
+        passwordX: { type: 'number', description: 'Optional desktop X coordinate of the password input field.' },
+        passwordY: { type: 'number', description: 'Optional desktop Y coordinate of the password input field.' },
+        submitX: { type: 'number', description: 'Optional desktop X coordinate of the login/submit button.' },
+        submitY: { type: 'number', description: 'Optional desktop Y coordinate of the login/submit button.' },
+        pressEnter: { type: 'boolean', description: 'Press Enter after typing password if submitX/submitY are omitted (default: true).' },
+      },
+      required: ['vaultId'],
+    },
+  },
+  {
+    name: 'computer_login_request',
+    description: 'Show an encrypted secure login request card in the desktop app chat window when no saved login exists. Waits for the user to enter credentials in the encrypted modal, then automatically types them into the target coordinates and optionally saves them with Windows DPAPI for future reuse.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        label: { type: 'string', description: 'Display name of the site or app requiring login (e.g. "GitHub", "사내 포털").' },
+        domain: { type: 'string', description: 'Optional domain or app identifier for future reuse matching.' },
+        usernameX: { type: 'number', description: 'Optional desktop X coordinate of the username input field.' },
+        usernameY: { type: 'number', description: 'Optional desktop Y coordinate of the username input field.' },
+        passwordX: { type: 'number', description: 'Optional desktop X coordinate of the password input field.' },
+        passwordY: { type: 'number', description: 'Optional desktop Y coordinate of the password input field.' },
+        submitX: { type: 'number', description: 'Optional desktop X coordinate of the login/submit button.' },
+        submitY: { type: 'number', description: 'Optional desktop Y coordinate of the login/submit button.' },
+        pressEnter: { type: 'boolean', description: 'Press Enter after typing password if submitX/submitY are omitted (default: true).' },
+        timeoutSeconds: { type: 'number', description: 'Seconds to wait for user input (10..300, default: 180).' },
+      },
+      required: ['label'],
+    },
+  },
 ];
 
 const ACTION_MAP = {
@@ -646,6 +747,70 @@ async function handleMcpRequest(msg) {
           },
         });
       }
+      return;
+    }
+
+    if (toolName === 'computer_login_list') {
+      const res = await callLoginBridge('GET', '/vault/list', undefined, 8000);
+      writeMcpMessage({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          isError: res && res.ok === false ? true : undefined,
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+        },
+      });
+      return;
+    }
+
+    if (toolName === 'computer_login_fill') {
+      if (!isComputerUseEnabled()) {
+        writeMcpMessage({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'DISABLED', message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.' }, null, 2) }],
+          },
+        });
+        return;
+      }
+      const res = await callLoginBridge('POST', '/vault/fill', args, 25000);
+      writeMcpMessage({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          isError: res && res.ok === false ? true : undefined,
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+        },
+      });
+      return;
+    }
+
+    if (toolName === 'computer_login_request') {
+      if (!isComputerUseEnabled()) {
+        writeMcpMessage({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'DISABLED', message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.' }, null, 2) }],
+          },
+        });
+        return;
+      }
+      const timeoutSec = typeof args.timeoutSeconds === 'number' && Number.isFinite(args.timeoutSeconds)
+        ? Math.min(300, Math.max(10, Math.round(args.timeoutSeconds)))
+        : 180;
+      const res = await callLoginBridge('POST', '/vault/request', { ...args, timeoutSeconds: timeoutSec }, (timeoutSec + 15) * 1000);
+      writeMcpMessage({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          isError: res && res.ok === false ? true : undefined,
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+        },
+      });
       return;
     }
 

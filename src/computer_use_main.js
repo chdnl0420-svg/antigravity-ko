@@ -1,7 +1,8 @@
 'use strict';
 
-const { app, ipcMain } = require('electron');
+const { app, ipcMain, BrowserWindow, safeStorage } = require('electron');
 const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,6 +17,7 @@ const {
   registerMcpInFile,
   setupComputerUse,
 } = require('./computer_use_setup');
+const { createSecureLoginVault } = require('./secure_login_vault');
 
 let maskApiKey;
 try {
@@ -33,6 +35,11 @@ const STATE_FILE = path.join(RUNTIME_DIR, 'worker.json');
 const SETTINGS_FILE = path.join(RUNTIME_DIR, 'settings.json');
 const WORKER_DST = path.join(RUNTIME_DIR, 'computer_use_worker.ps1');
 const MCP_DST = path.join(RUNTIME_DIR, 'computer_use_mcp.js');
+const BRIDGE_STATE_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'secure_login_bridge.json');
+
+const secureVault = createSecureLoginVault({ safeStorage });
+let loginBridgeServer = null;
+let loginBridgeToken = '';
 
 let workerChild = null;
 let startInFlight = false;
@@ -226,6 +233,205 @@ function stopBackgroundWorker() {
   }
 }
 
+function callWorkerFillSecret(payload) {
+  return new Promise((resolve) => {
+    const cfg = loadSettings();
+    if (!cfg.enabled) {
+      return resolve({ ok: false, error: 'DISABLED', message: '설정에서 컴퓨터 사용 기능이 꺼져 있습니다.' });
+    }
+    const st = readWorkerState();
+    if (!st || !st.port || !st.token) {
+      return resolve({ ok: false, error: 'WORKER_UNAVAILABLE', message: '컴퓨터 사용 백그라운드 워커가 실행 중이 아닙니다.' });
+    }
+    const bodyBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: st.port,
+      path: '/fill_secret',
+      method: 'POST',
+      headers: {
+        'X-AG-CU-Token': st.token,
+        'Content-Type': 'application/json',
+        'Content-Length': bodyBuf.length,
+      },
+      timeout: 15000,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(parsed && typeof parsed === 'object' ? parsed : { ok: false, error: 'INVALID_WORKER_RESPONSE' });
+        } catch {
+          resolve({ ok: false, error: 'INVALID_WORKER_RESPONSE', message: '워커 응답 파싱에 실패했습니다.' });
+        }
+      });
+    });
+    req.on('error', () => resolve({ ok: false, error: 'WORKER_UNAVAILABLE', message: '컴퓨터 사용 워커에 연결할 수 없습니다.' }));
+    req.on('timeout', () => { try { req.destroy(); } catch {} resolve({ ok: false, error: 'WORKER_TIMEOUT', message: '워커 입력 시간이 초과되었습니다.' }); });
+    req.write(bodyBuf);
+    req.end();
+  });
+}
+
+function broadcastToLocalWindows(channel, data) {
+  try {
+    if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win || win.isDestroyed()) continue;
+      const wc = win.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      try {
+        const u = new URL(wc.getURL());
+        if ((u.protocol === 'http:' || u.protocol === 'https:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) {
+          wc.send(channel, data);
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
+function isTimingSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new Error('BODY_TOO_LARGE'));
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function startSecureLoginBridge() {
+  if (loginBridgeServer) return;
+  loginBridgeToken = crypto.randomBytes(32).toString('hex');
+  loginBridgeServer = http.createServer(async (req, res) => {
+    const sendJson = (code, obj) => {
+      const buf = Buffer.from(JSON.stringify(obj), 'utf8');
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': buf.length });
+      res.end(buf);
+    };
+    try {
+      const auth = String(req.headers.authorization || '');
+      const expected = `Bearer ${loginBridgeToken}`;
+      if (!isTimingSafeEqual(auth, expected)) {
+        return sendJson(401, { ok: false, error: 'UNAUTHORIZED' });
+      }
+
+      if (req.method === 'GET' && req.url === '/vault/list') {
+        return sendJson(200, { ok: true, entries: secureVault.listMetadata() });
+      }
+
+      if (req.method === 'POST' && req.url === '/vault/fill') {
+        const body = await readJsonBody(req);
+        const vaultId = typeof body?.vaultId === 'string' ? body.vaultId.trim() : '';
+        if (!vaultId) return sendJson(400, { ok: false, error: 'MISSING_VAULT_ID', message: 'vaultId가 필요합니다.' });
+        let entry;
+        try {
+          entry = secureVault.getDecryptedEntry(vaultId);
+        } catch (err) {
+          return sendJson(500, { ok: false, error: err?.code || 'DECRYPT_FAILED', message: err?.message || '복호화에 실패했습니다.' });
+        }
+        if (!entry) return sendJson(404, { ok: false, error: 'VAULT_NOT_FOUND', message: '저장된 보안 로그인을 찾을 수 없습니다.' });
+        if (!await checkExistingWorkerAlive()) {
+          await startBackgroundWorker();
+        }
+        const fillRes = await callWorkerFillSecret({
+          username: entry.username,
+          password: entry.password,
+          usernameX: body.usernameX,
+          usernameY: body.usernameY,
+          passwordX: body.passwordX,
+          passwordY: body.passwordY,
+          submitX: body.submitX,
+          submitY: body.submitY,
+          pressEnter: body.pressEnter !== false,
+        });
+        entry.username = '';
+        entry.password = '';
+        return sendJson(200, {
+          ok: fillRes.ok === true,
+          vaultId,
+          filled: fillRes.ok === true,
+          error: fillRes.error,
+          message: fillRes.message,
+        });
+      }
+
+      if (req.method === 'POST' && req.url === '/vault/request') {
+        const body = await readJsonBody(req);
+        const timeoutSec = typeof body?.timeoutSeconds === 'number' && Number.isFinite(body.timeoutSeconds)
+          ? Math.min(300, Math.max(10, Math.round(body.timeoutSeconds)))
+          : 180;
+        const pending = secureVault.createPendingRequest({
+          label: body.label,
+          domain: body.domain,
+          usernameX: body.usernameX,
+          usernameY: body.usernameY,
+          passwordX: body.passwordX,
+          passwordY: body.passwordY,
+          submitX: body.submitX,
+          submitY: body.submitY,
+          pressEnter: body.pressEnter !== false,
+          timeoutMs: timeoutSec * 1000,
+        });
+        broadcastToLocalWindows('ag-ko-secure-login-request', pending.publicRequest);
+        const result = await pending.promise;
+        broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: pending.requestId });
+        return sendJson(200, result);
+      }
+
+      return sendJson(404, { ok: false, error: 'NOT_FOUND' });
+    } catch (err) {
+      return sendJson(400, { ok: false, error: err?.code || 'BAD_REQUEST', message: '요청 처리에 실패했습니다.' });
+    }
+  });
+
+  loginBridgeServer.listen(0, '127.0.0.1', () => {
+    try {
+      const addr = loginBridgeServer.address();
+      if (addr && typeof addr === 'object' && addr.port) {
+        atomicWriteJson(BRIDGE_STATE_FILE, {
+          port: addr.port,
+          token: loginBridgeToken,
+          pid: process.pid,
+        }, { mode: 0o600 });
+      }
+    } catch {}
+  });
+}
+
+function stopSecureLoginBridge() {
+  try { secureVault.dispose(); } catch {}
+  if (loginBridgeServer) {
+    try { loginBridgeServer.close(); } catch {}
+    loginBridgeServer = null;
+  }
+  try { if (fs.existsSync(BRIDGE_STATE_FILE)) fs.unlinkSync(BRIDGE_STATE_FILE); } catch {}
+}
+
 function isValidLocalSettingsSender(event) {
   const frame = event.senderFrame;
   if (!frame || frame.parent) return false;
@@ -289,6 +495,98 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       elevated: Boolean(st && st.elevated),
     };
   });
+
+  ipcMain.handle('ag-ko-secure-login-list', async (event) => {
+    if (!isValidLocalSettingsSender(event)) return { ok: false, entries: [], pending: [] };
+    return {
+      ok: true,
+      entries: secureVault.listMetadata(),
+      pending: secureVault.listPendingRequests(),
+    };
+  });
+
+  ipcMain.handle('ag-ko-secure-login-submit', async (event, payload) => {
+    if (!isValidLocalSettingsSender(event)) return { ok: false, error: 'UNAUTHORIZED' };
+    const reqId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
+    const pending = reqId ? secureVault.takePendingRequest(reqId) : null;
+    const label = (typeof payload?.label === 'string' && payload.label.trim())
+      ? payload.label.trim()
+      : (pending?.label || '로그인');
+    const domain = (typeof payload?.domain === 'string' && payload.domain.trim())
+      ? payload.domain.trim()
+      : (pending?.domain || '');
+    const username = typeof payload?.username === 'string' ? payload.username : '';
+    const password = typeof payload?.password === 'string' ? payload.password : '';
+    const saveForReuse = payload?.saveForReuse !== false;
+
+    if (!password) {
+      return { ok: false, error: 'EMPTY_PASSWORD', message: '비밀번호를 입력해 주세요.' };
+    }
+
+    let savedMeta = null;
+    if (saveForReuse) {
+      try {
+        savedMeta = secureVault.saveEntry({ label, domain, username, password });
+      } catch (err) {
+        const errRes = {
+          ok: false,
+          error: err?.code || 'ENCRYPTION_UNAVAILABLE',
+          message: err?.message || 'OS 암호화 저장에 실패했습니다.',
+        };
+        if (pending) {
+          try { pending.resolve(errRes); } catch {}
+          broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: reqId });
+        }
+        return errRes;
+      }
+    }
+
+    if (!await checkExistingWorkerAlive()) {
+      await startBackgroundWorker();
+    }
+    const fillSpec = pending?.fillSpec || { pressEnter: true };
+    const fillRes = await callWorkerFillSecret({
+      username,
+      password,
+      ...fillSpec,
+    });
+
+    const outcome = {
+      ok: fillRes.ok === true,
+      vaultId: savedMeta ? savedMeta.id : null,
+      saved: Boolean(savedMeta),
+      filled: fillRes.ok === true,
+      error: fillRes.error,
+      message: fillRes.message,
+    };
+
+    if (pending) {
+      try { pending.resolve(outcome); } catch {}
+      broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: reqId });
+    }
+
+    return {
+      ...outcome,
+      entries: secureVault.listMetadata(),
+    };
+  });
+
+  ipcMain.handle('ag-ko-secure-login-cancel', async (event, payload) => {
+    if (!isValidLocalSettingsSender(event)) return { ok: false };
+    const reqId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
+    if (reqId) {
+      secureVault.cancelPendingRequest(reqId);
+      broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: reqId });
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('ag-ko-secure-login-delete', async (event, payload) => {
+    if (!isValidLocalSettingsSender(event)) return { ok: false };
+    const vaultId = typeof payload?.vaultId === 'string' ? payload.vaultId.trim() : '';
+    const res = secureVault.deleteEntry(vaultId);
+    return { ok: true, deleted: res.deleted, entries: secureVault.listMetadata() };
+  });
 }
 
 function init() {
@@ -311,7 +609,13 @@ function init() {
   if (cfg.enabled) {
     void startBackgroundWorker();
   }
-  app.on('before-quit', stopBackgroundWorker);
+  try { startSecureLoginBridge(); } catch (e) {
+    console.warn('[ag-ko] secure login bridge failed:', e && e.message);
+  }
+  app.on('before-quit', () => {
+    stopSecureLoginBridge();
+    stopBackgroundWorker();
+  });
 }
 
 if (app && typeof app.isReady === 'function') {

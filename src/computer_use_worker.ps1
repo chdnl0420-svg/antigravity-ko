@@ -1505,6 +1505,82 @@ try {
         break
       }
 
+      if ($req.path -eq '/fill_secret' -and $req.method -eq 'POST') {
+        $hdrTok = $req.headers['x-ag-cu-token']
+        if ($hdrTok -ne $Token) {
+          Write-HttpJson $stream 401 @{ ok = $false; error = 'Unauthorized' }
+          continue
+        }
+        if ([AgComputerUseNative]::EmergencyStopped) {
+          Write-HttpJson $stream 200 @{
+            ok      = $false
+            error   = 'EMERGENCY_STOPPED'
+            message = 'Esc 긴급 중지 상태입니다. 재개(computer_resume) 후 다시 시도해 주세요.'
+          }
+          continue
+        }
+        # Zero-Knowledge: 요청 본문(username/password)은 절대 로그나 응답에 남기지 않고
+        # 클립보드를 거치지 않는 KEYEVENTF_UNICODE SendInput으로만 직접 입력한다.
+        $secretPayload = $null
+        $secUser = ''
+        $secPass = ''
+        try {
+          $secretPayload = $req.body | ConvertFrom-Json
+          if ($null -ne $secretPayload.username) { $secUser = [string]$secretPayload.username }
+          if ($null -ne $secretPayload.password) { $secPass = [string]$secretPayload.password }
+
+          if ($secUser.Length -gt 0) {
+            if ($null -ne $secretPayload.usernameX -and $null -ne $secretPayload.usernameY) {
+              [AgComputerUseNative]::MouseClick([int]$secretPayload.usernameX, [int]$secretPayload.usernameY, 'left', 1, 10)
+              Start-Sleep -Milliseconds 60
+              [void][AgComputerUseNative]::PressKeys('Ctrl+A')
+              Start-Sleep -Milliseconds 30
+            }
+            if ([AgComputerUseNative]::EmergencyStopped) {
+              Write-HttpJson $stream 200 @{ ok = $false; error = 'EMERGENCY_STOPPED'; message = 'Esc 긴급 중지로 입력을 중단했습니다.' }
+              continue
+            }
+            [AgComputerUseNative]::TypeText($secUser)
+            Start-Sleep -Milliseconds 50
+          }
+
+          if ($secPass.Length -gt 0) {
+            if ([AgComputerUseNative]::EmergencyStopped) {
+              Write-HttpJson $stream 200 @{ ok = $false; error = 'EMERGENCY_STOPPED'; message = 'Esc 긴급 중지로 입력을 중단했습니다.' }
+              continue
+            }
+            if ($null -ne $secretPayload.passwordX -and $null -ne $secretPayload.passwordY) {
+              [AgComputerUseNative]::MouseClick([int]$secretPayload.passwordX, [int]$secretPayload.passwordY, 'left', 1, 10)
+              Start-Sleep -Milliseconds 60
+              [void][AgComputerUseNative]::PressKeys('Ctrl+A')
+              Start-Sleep -Milliseconds 30
+            }
+            [AgComputerUseNative]::TypeText($secPass)
+            Start-Sleep -Milliseconds 50
+          }
+
+          if ([AgComputerUseNative]::EmergencyStopped) {
+            Write-HttpJson $stream 200 @{ ok = $false; error = 'EMERGENCY_STOPPED'; message = 'Esc 긴급 중지로 제출을 중단했습니다.' }
+            continue
+          }
+
+          if ($null -ne $secretPayload.submitX -and $null -ne $secretPayload.submitY) {
+            [AgComputerUseNative]::MouseClick([int]$secretPayload.submitX, [int]$secretPayload.submitY, 'left', 1, 10)
+          } elseif ($secretPayload.pressEnter -eq $true) {
+            [void][AgComputerUseNative]::PressKeys('Enter')
+          }
+
+          Write-HttpJson $stream 200 @{ ok = $true; filled = $true }
+        } catch {
+          Write-HttpJson $stream 400 @{ ok = $false; error = 'FILL_SECRET_FAILED'; message = '보안 로그인 자동 입력에 실패했습니다.' }
+        } finally {
+          $secUser = $null
+          $secPass = $null
+          $secretPayload = $null
+        }
+        continue
+      }
+
       if ($req.path -eq '/action' -and $req.method -eq 'POST') {
         $hdrTok = $req.headers['x-ag-cu-token']
         if ($hdrTok -ne $Token) {

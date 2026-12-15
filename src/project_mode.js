@@ -2929,13 +2929,18 @@
             ev.stopPropagation();
             if (cuSettingBusy) return;
             cuSettingBusy = true;
-            const next = streamToggle.getAttribute('aria-checked') !== 'true';
+            const prev = latestState.streamingEnabled === true;
+            const next = !prev;
             streamToggle.disabled = true;
             try {
               const res = await ipc.invoke('ag-ko-computer-use-set-streaming', { streamingEnabled: next });
-              applyVisual(res || { streamingEnabled: next });
+              if (!res || res.ok === false) throw new Error('save failed');
+              applyVisual(res);
             } catch {
-              applyVisual({ streamingEnabled: next });
+              applyVisual({ streamingEnabled: prev });
+              streamBadge.textContent = isEn ? 'Save failed' : '저장 실패';
+              streamBadge.style.background = 'rgba(239,68,68,0.22)';
+              streamBadge.style.color = '#fca5a5';
             } finally {
               streamToggle.disabled = false;
               cuSettingBusy = false;
@@ -2964,10 +2969,11 @@
             keySaveBtn.disabled = true;
             try {
               const res = await ipc.invoke('ag-ko-computer-use-set-streaming', { geminiApiKey: val });
+              if (!res || res.ok === false) throw new Error('save failed');
               keyInput.value = '';
               keyInput.type = 'password';
               keyEyeBtn.textContent = isEn ? 'Show' : '보기';
-              applyVisual(res || { hasApiKey: true });
+              applyVisual(res);
             } catch {
               keyStatus.textContent = isEn ? 'Save failed' : '저장 실패';
               keyStatus.style.color = '#fca5a5';
@@ -2985,12 +2991,15 @@
             keyClearBtn.disabled = true;
             try {
               const res = await ipc.invoke('ag-ko-computer-use-set-streaming', { clearApiKey: true });
+              if (!res || res.ok === false) throw new Error('delete failed');
               keyInput.value = '';
-              applyVisual(res || { hasApiKey: false, apiKeyMasked: '' });
+              applyVisual(res);
             } catch {
               keyStatus.textContent = isEn ? 'Delete failed' : '삭제 실패';
               keyStatus.style.color = '#fca5a5';
             } finally {
+              keyClearBtn.disabled = !latestState.hasApiKey;
+              keyClearBtn.style.opacity = latestState.hasApiKey ? '1' : '0.5';
               cuSettingBusy = false;
             }
           });

@@ -133,6 +133,21 @@ const STREAM_TOOL_DECLARATIONS = [
   },
 ];
 
+const ALLOWED_TOOLS = new Set([
+  'click',
+  'mouse_move',
+  'drag',
+  'scroll',
+  'type_text',
+  'press_key',
+  'focus_window',
+  'list_windows',
+  'wait',
+  'finish_task',
+]);
+
+const ALLOWED_MOUSE_BUTTONS = new Set(['left', 'right', 'middle']);
+
 function maskApiKey(key) {
   const s = typeof key === 'string' ? key.trim() : '';
   if (!s) return '';
@@ -140,7 +155,7 @@ function maskApiKey(key) {
   return `${s.slice(0, 4)}...${s.slice(-4)}`;
 }
 
-function redactSecrets(input, secret) {
+function redactSecretString(input, secret) {
   let out = typeof input === 'string'
     ? input
     : (input instanceof Error ? (input.message || String(input)) : String(input ?? ''));
@@ -157,8 +172,151 @@ function redactSecrets(input, secret) {
   return out;
 }
 
-function sanitizeSecret(text, secret) {
-  return redactSecrets(text, secret);
+// 문자열뿐 아니라 객체/배열 내부(actionLog, type_text.text 등)까지 재귀적으로 시크릿을 마스킹한다.
+function redactSecrets(input, secret, seen = new WeakSet()) {
+  if (input === null || input === undefined) return input;
+  if (typeof input === 'string' || input instanceof Error) {
+    return redactSecretString(input, secret);
+  }
+  if (typeof input !== 'object') return input;
+  if (seen.has(input)) return '[Circular]';
+  seen.add(input);
+  if (Array.isArray(input)) {
+    return input.map(item => redactSecrets(item, secret, seen));
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(input)) {
+    out[k] = redactSecrets(v, secret, seen);
+  }
+  return out;
+}
+
+function resolveScreenBounds(statusRes) {
+  const vs = statusRes?.virtualScreen;
+  const left = typeof vs?.left === 'number' && Number.isFinite(vs.left) ? vs.left : 0;
+  const top = typeof vs?.top === 'number' && Number.isFinite(vs.top) ? vs.top : 0;
+  const width = typeof vs?.width === 'number' && Number.isFinite(vs.width) && vs.width > 0 ? vs.width : 1920;
+  const height = typeof vs?.height === 'number' && Number.isFinite(vs.height) && vs.height > 0 ? vs.height : 1080;
+  return { left, top, right: left + width, bottom: top + height, width, height };
+}
+
+function isValidCoord(x, y, bounds) {
+  return typeof x === 'number' && Number.isFinite(x)
+    && typeof y === 'number' && Number.isFinite(y)
+    && x >= bounds.left && x <= bounds.right
+    && y >= bounds.top && y <= bounds.bottom;
+}
+
+function validateToolCall(name, rawArgs, bounds) {
+  if (typeof name !== 'string' || !ALLOWED_TOOLS.has(name)) {
+    return { ok: false, error: 'TOOL_NOT_ALLOWED', message: `허용되지 않은 도구 호출입니다: ${String(name)}` };
+  }
+  const args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) ? rawArgs : {};
+
+  switch (name) {
+    case 'click': {
+      if (!isValidCoord(args.x, args.y, bounds)) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'click 좌표(x, y)가 유효한 화면 범위를 벗어났습니다.' };
+      }
+      const button = args.button === undefined ? 'left' : String(args.button);
+      if (!ALLOWED_MOUSE_BUTTONS.has(button)) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: `허용되지 않은 마우스 버튼입니다: ${button}` };
+      }
+      const clicks = args.clicks === undefined ? 1 : Number(args.clicks);
+      if (!Number.isInteger(clicks) || clicks < 1 || clicks > 3) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'click 횟수(clicks)는 1..3 정수여야 합니다.' };
+      }
+      return { ok: true, args: { x: Math.round(args.x), y: Math.round(args.y), button, clicks } };
+    }
+    case 'mouse_move': {
+      if (!isValidCoord(args.x, args.y, bounds)) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'mouse_move 좌표(x, y)가 유효한 화면 범위를 벗어났습니다.' };
+      }
+      return { ok: true, args: { x: Math.round(args.x), y: Math.round(args.y) } };
+    }
+    case 'drag': {
+      if (!isValidCoord(args.fromX, args.fromY, bounds) || !isValidCoord(args.toX, args.toY, bounds)) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'drag 시작/종료 좌표가 유효한 화면 범위를 벗어났습니다.' };
+      }
+      const out = {
+        fromX: Math.round(args.fromX),
+        fromY: Math.round(args.fromY),
+        toX: Math.round(args.toX),
+        toY: Math.round(args.toY),
+      };
+      if (args.durationMs !== undefined) {
+        const dur = Number(args.durationMs);
+        if (!Number.isFinite(dur) || dur < 50 || dur > 5000) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'drag durationMs는 50..5000 범위여야 합니다.' };
+        }
+        out.durationMs = Math.round(dur);
+      }
+      return { ok: true, args: out };
+    }
+    case 'scroll': {
+      const deltaY = Number(args.deltaY);
+      if (!Number.isFinite(deltaY) || Math.abs(deltaY) > 2400) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'scroll deltaY는 -2400..2400 범위의 유한 숫자여야 합니다.' };
+      }
+      const out = { deltaY: Math.round(deltaY) };
+      if (args.x !== undefined || args.y !== undefined) {
+        if (!isValidCoord(args.x, args.y, bounds)) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'scroll 좌표(x, y)가 유효한 화면 범위를 벗어났습니다.' };
+        }
+        out.x = Math.round(args.x);
+        out.y = Math.round(args.y);
+      }
+      return { ok: true, args: out };
+    }
+    case 'type_text': {
+      if (typeof args.text !== 'string' || args.text.length === 0 || args.text.length > 2000) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'type_text의 text는 1..2000자 문자열이어야 합니다.' };
+      }
+      return { ok: true, args: { text: args.text } };
+    }
+    case 'press_key': {
+      if (typeof args.keys !== 'string' || !args.keys.trim() || args.keys.length > 64) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'press_key의 keys는 1..64자 문자열이어야 합니다.' };
+      }
+      return { ok: true, args: { keys: args.keys.trim() } };
+    }
+    case 'focus_window': {
+      const out = {};
+      if (args.hwnd !== undefined) {
+        const hwnd = Number(args.hwnd);
+        if (!Number.isInteger(hwnd) || hwnd <= 0) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'focus_window의 hwnd는 양의 정수여야 합니다.' };
+        }
+        out.hwnd = hwnd;
+      }
+      if (args.titleContains !== undefined) {
+        if (typeof args.titleContains !== 'string' || !args.titleContains.trim() || args.titleContains.length > 200) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'focus_window의 titleContains는 1..200자 문자열이어야 합니다.' };
+        }
+        out.titleContains = args.titleContains.trim();
+      }
+      if (out.hwnd === undefined && out.titleContains === undefined) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'focus_window는 hwnd 또는 titleContains 중 하나가 필요합니다.' };
+      }
+      return { ok: true, args: out };
+    }
+    case 'list_windows':
+      return { ok: true, args: {} };
+    case 'wait': {
+      const ms = Number(args.ms);
+      if (!Number.isFinite(ms) || ms < 0 || ms > 5000) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'wait ms는 0..5000 범위여야 합니다.' };
+      }
+      return { ok: true, args: { ms: Math.round(ms) } };
+    }
+    case 'finish_task': {
+      const status = typeof args.status === 'string' && args.status.trim() ? args.status.trim() : 'completed';
+      const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim() : '작업을 완료했습니다.';
+      return { ok: true, args: { status, summary } };
+    }
+    default:
+      return { ok: false, error: 'TOOL_NOT_ALLOWED', message: `허용되지 않은 도구 호출입니다: ${name}` };
+  }
 }
 
 function getStreamingGateStatus(settings) {
@@ -228,7 +386,8 @@ function connectLiveModel({ apiKey, model, systemInstruction, connectTimeoutMs =
       return;
     }
     const cleanModel = model.startsWith('models/') ? model : `models/${model}`;
-    const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
+    // URL 쿼리(?key=...) 대신 x-goog-api-key 헤더로 인증해 URL/에러/로그에 API 키 원문이 절대 남지 않게 한다.
+    const url = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
     let settled = false;
     let ws;
 
@@ -240,7 +399,7 @@ function connectLiveModel({ apiKey, model, systemInstruction, connectTimeoutMs =
     }, connectTimeoutMs);
 
     try {
-      ws = new WebSocketImpl(url);
+      ws = new WebSocketImpl(url, { headers: { 'x-goog-api-key': apiKey } });
     } catch (err) {
       clearTimeout(timer);
       reject(new Error(redactSecrets(err?.message || String(err), apiKey)));
@@ -334,11 +493,32 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
   const maxActions = Math.min(120, Math.max(1, Number(options.maxActions) || 40));
   const maxWidth = typeof options.maxWidth === 'number' && Number.isFinite(options.maxWidth) ? options.maxWidth : 960;
   const quality = typeof options.quality === 'number' && Number.isFinite(options.quality) ? options.quality : 60;
+  const startedAt = Date.now();
+  const deadlineMs = startedAt + maxSeconds * 1000;
 
   const shotParams = { format: 'jpeg', maxWidth, quality };
   if (typeof options.monitor === 'number' && Number.isFinite(options.monitor)) shotParams.monitor = options.monitor;
   if (typeof options.hwnd === 'number' && Number.isFinite(options.hwnd)) shotParams.hwnd = options.hwnd;
   if (typeof options.windowTitle === 'string' && options.windowTitle.trim()) shotParams.windowTitle = options.windowTitle.trim();
+
+  const inFlightPromises = new Set();
+  const trackInFlight = (promise) => {
+    const p = Promise.resolve(promise);
+    inFlightPromises.add(p);
+    p.then(
+      () => { inFlightPromises.delete(p); },
+      () => { inFlightPromises.delete(p); }
+    );
+    return p;
+  };
+
+  const settleInFlight = async (capMs = 2500) => {
+    if (inFlightPromises.size === 0) return;
+    await Promise.race([
+      Promise.allSettled([...inFlightPromises]),
+      new Promise(r => setTimeout(r, capMs)),
+    ]);
+  };
 
   const cleanupSession = async () => {
     try {
@@ -350,11 +530,12 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
     } catch {}
   };
 
-  // 1) 워커 상태 및 초기 프레임 확보
+  // 1) 워커 상태 확인
   const statusRes = await callWorker('status', {});
   if (!statusRes || statusRes.ok === false) {
     return {
       ok: false,
+      completed: false,
       error: statusRes?.error || 'WORKER_UNAVAILABLE',
       message: statusRes?.message || '컴퓨터 사용 워커에 연결할 수 없습니다.',
     };
@@ -362,25 +543,39 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
   if (statusRes.emergencyStopped) {
     return {
       ok: false,
+      completed: false,
       error: 'EMERGENCY_STOPPED',
       message: 'Esc 긴급 중지 상태입니다. 재개(computer_resume) 후 다시 시도해 주세요.',
     };
   }
 
-  const firstShot = await callWorker('screenshot', shotParams);
-  if (!firstShot || firstShot.ok === false || !firstShot.path) {
-    await cleanupSession();
-    return {
-      ok: false,
-      error: firstShot?.error || 'SCREENSHOT_FAILED',
-      message: firstShot?.message || '초기 화면 캡처에 실패했습니다.',
-    };
-  }
+  const screenBounds = resolveScreenBounds(statusRes);
 
+  // 초기 캡처부터 전체 세션 종료까지 try/finally로 감싸 예외 시에도 end_session 정리를 보장한다.
   try {
+    if (Date.now() >= deadlineMs) {
+      return {
+        ok: false,
+        completed: false,
+        error: 'TIMEOUT',
+        status: 'timeout',
+        summary: `제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`,
+      };
+    }
+
+    const firstShot = await trackInFlight(callWorker('screenshot', shotParams));
+    if (!firstShot || firstShot.ok === false || !firstShot.path) {
+      return {
+        ok: false,
+        completed: false,
+        error: firstShot?.error || 'SCREENSHOT_FAILED',
+        message: firstShot?.message || '초기 화면 캡처에 실패했습니다.',
+      };
+    }
+
     const systemInstruction = buildSystemInstruction(statusRes, firstShot, trimmedGoal);
 
-    // 2) Gemini Live API WebSocket 연결 (설정 모델 우선 + 지원 모델 폴백)
+    // 2) Gemini Live API WebSocket 연결 (설정 모델 우선 + 지원 모델 폴백, 공통 deadlineMs 예산 준수)
     const candidates = [];
     if (typeof settings.streamingModel === 'string' && settings.streamingModel.trim()) {
       candidates.push(settings.streamingModel.trim());
@@ -392,8 +587,24 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
     let conn = null;
     const connectErrors = [];
     for (const candidate of candidates) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 0) {
+        return {
+          ok: false,
+          completed: false,
+          error: 'TIMEOUT',
+          status: 'timeout',
+          summary: `제한 시간(${maxSeconds}초) 내에 Gemini Live API에 연결하지 못했습니다.`,
+        };
+      }
       try {
-        conn = await connectLiveModel({ apiKey, model: candidate, systemInstruction, WebSocketImpl });
+        conn = await connectLiveModel({
+          apiKey,
+          model: candidate,
+          systemInstruction,
+          connectTimeoutMs: Math.min(12000, Math.max(1000, remainingMs)),
+          WebSocketImpl,
+        });
         break;
       } catch (err) {
         connectErrors.push(redactSecrets(err?.message || String(err), apiKey));
@@ -403,6 +614,7 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
     if (!conn) {
       return {
         ok: false,
+        completed: false,
         error: 'LIVE_API_CONNECT_FAILED',
         message: redactSecrets(`Gemini Live API 연결에 실패했습니다. API Key 유효성과 네트워크를 확인해 주세요. (${connectErrors[0] || 'unknown error'})`, apiKey),
         triedModels: candidates,
@@ -410,7 +622,6 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
     }
 
     const { ws, model } = conn;
-    const startedAt = Date.now();
     const actionLog = [];
     let frameCount = 0;
     let lastShot = firstShot;
@@ -457,13 +668,14 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
       if (stopped || frameInFlight || ws.readyState !== 1) return;
       frameInFlight = true;
       try {
-        const shot = await callWorker('screenshot', shotParams);
+        const shot = await trackInFlight(callWorker('screenshot', shotParams));
         if (stopped) return;
         if (shot && shot.ok !== false && shot.path) {
           sendShotFrame(shot);
         } else if (shot && shot.error === 'EMERGENCY_STOPPED') {
           finishNow({
             ok: false,
+            completed: false,
             error: 'EMERGENCY_STOPPED',
             status: 'emergency_stopped',
             summary: 'Esc 긴급 중지가 감지되어 스트리밍 세션을 즉시 중단했습니다.',
@@ -487,35 +699,62 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
       if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
       try { ws.close(); } catch {}
       const rawSummary = result.summary || modelTextNotes.slice(-3).join(' ').trim() || '스트리밍 세션이 종료되었습니다.';
-      resolveDone({
-        ok: result.ok !== false,
-        status: result.status || (result.ok === false ? 'error' : 'completed'),
-        error: result.error ? redactSecrets(result.error, apiKey) : undefined,
-        summary: redactSecrets(rawSummary, apiKey),
+      const payload = {
+        ok: result.ok === true,
+        completed: result.completed === true,
+        status: result.status || (result.ok === true ? 'completed' : 'error'),
+        error: result.error || undefined,
+        summary: rawSummary,
         model,
         elapsedMs: Date.now() - startedAt,
         framesSent: frameCount,
         actionsExecuted: actionLog.length,
         actions: actionLog.slice(-20),
         lastScreenshot: lastShot ? { path: lastShot.path, width: lastShot.imageWidth || lastShot.width, height: lastShot.imageHeight || lastShot.height } : null,
-      });
+      };
+      resolveDone(redactSecrets(payload, apiKey));
     };
 
     const executeToolCall = async (fc) => {
       const id = fc.id || `call_${Date.now()}`;
       const name = fc.name;
-      const args = (fc.args && typeof fc.args === 'object') ? fc.args : {};
+      const validation = validateToolCall(name, fc.args, screenBounds);
+      if (!validation.ok) {
+        actionLog.push(redactSecrets({
+          t: Date.now() - startedAt,
+          action: String(name || 'unknown'),
+          args: fc.args,
+          ok: false,
+          error: validation.error,
+        }, apiKey));
+        sendJson({
+          toolResponse: {
+            functionResponses: [
+              {
+                id,
+                name: String(name || 'unknown'),
+                response: { output: { ok: false, error: validation.error, message: validation.message } },
+              },
+            ],
+          },
+        });
+        return;
+      }
+
+      const safeArgs = validation.args;
 
       if (name === 'finish_task') {
-        const st = String(args.status || 'completed');
-        const summary = String(args.summary || '작업을 완료했습니다.');
+        const st = safeArgs.status;
+        const summary = safeArgs.summary;
+        const isSuccess = st === 'completed';
         sendJson({
           toolResponse: {
             functionResponses: [{ id, name, response: { output: { ok: true } } }],
           },
         });
         finishNow({
-          ok: st !== 'blocked' && st !== 'error',
+          ok: isSuccess,
+          completed: isSuccess,
           status: st,
           summary,
         });
@@ -525,6 +764,7 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
       if (actionLog.length >= maxActions) {
         finishNow({
           ok: false,
+          completed: false,
           error: 'MAX_ACTIONS_REACHED',
           status: 'max_actions',
           summary: `최대 액션 수(${maxActions}회)에 도달해 스트리밍 세션을 종료했습니다.`,
@@ -534,24 +774,26 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
       let res;
       if (name === 'wait') {
-        const ms = Math.min(3000, Math.max(50, Number(args.ms) || 300));
+        const ms = safeArgs.ms;
         await new Promise(r => setTimeout(r, ms));
         res = { ok: true, waitedMs: ms };
       } else {
-        res = await callWorker(name, args);
+        res = await trackInFlight(callWorker(name, safeArgs));
       }
 
-      actionLog.push({
+      // 실행 인수와 분리해 actionLog에는 재귀 마스킹된 사본만 저장한다.
+      actionLog.push(redactSecrets({
         t: Date.now() - startedAt,
         action: name,
-        args,
+        args: safeArgs,
         ok: res?.ok !== false,
-        error: res?.error ? redactSecrets(res.error, apiKey) : undefined,
-      });
+        error: res?.error,
+      }, apiKey));
 
       if (res && res.error === 'EMERGENCY_STOPPED') {
         finishNow({
           ok: false,
+          completed: false,
           error: 'EMERGENCY_STOPPED',
           status: 'emergency_stopped',
           summary: 'Esc 긴급 중지가 감지되어 스트리밍 세션을 즉시 중단했습니다.',
@@ -567,7 +809,7 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
             {
               id,
               name,
-              response: { output: res || { ok: true } },
+              response: { output: redactSecrets(res || { ok: true }, apiKey) },
             },
           ],
         },
@@ -594,6 +836,7 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
       if (msg.error) {
         finishNow({
           ok: false,
+          completed: false,
           error: 'LIVE_API_ERROR',
           status: 'error',
           summary: redactSecrets(msg.error.message || JSON.stringify(msg.error), apiKey),
@@ -620,6 +863,7 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
             } catch (err) {
               finishNow({
                 ok: false,
+                completed: false,
                 error: 'TOOL_EXEC_ERROR',
                 status: 'error',
                 summary: redactSecrets(err?.message || String(err), apiKey),
@@ -634,6 +878,7 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
     ws.addEventListener('error', (ev) => {
       finishNow({
         ok: false,
+        completed: false,
         error: 'WEBSOCKET_ERROR',
         status: 'error',
         summary: redactSecrets(`WebSocket 오류: ${ev?.message || 'disconnected'}`, apiKey),
@@ -642,10 +887,13 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
     ws.addEventListener('close', (ev) => {
       if (!stopped) {
+        // finish_task 호출 없이 연결이 끊긴 비정상 종료는 actionLog가 있어도 실패(completed: false)로 반환한다.
         finishNow({
-          ok: actionLog.length > 0,
-          status: 'closed',
-          summary: modelTextNotes.slice(-2).join(' ').trim() || `스트리밍 연결이 종료되었습니다 (code=${ev.code}).`,
+          ok: false,
+          completed: false,
+          error: 'WEBSOCKET_CLOSED_UNEXPECTEDLY',
+          status: 'disconnected',
+          summary: modelTextNotes.slice(-2).join(' ').trim() || `스트리밍 연결이 작업 완료 전 종료되었습니다 (code=${ev.code}).`,
         });
       }
     });
@@ -670,18 +918,21 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
     const intervalMs = Math.max(333, Math.round(1000 / fps));
     frameTimer = setInterval(() => { void captureAndSendFrame(); }, intervalMs);
+    const remainingBudgetMs = Math.max(10, deadlineMs - Date.now());
     deadlineTimer = setTimeout(() => {
       finishNow({
         ok: false,
+        completed: false,
         error: 'TIMEOUT',
         status: 'timeout',
         summary: `제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`,
       });
-    }, maxSeconds * 1000);
+    }, remainingBudgetMs);
 
     return await donePromise;
   } finally {
-    // 세션 종료(완료·오류·긴급중지·타임아웃 포함) 시 항상 오버레이·커서를 원상 복구한다.
+    // 진행 중인 워커 요청이 정착(최대 2.5초)된 뒤 end_session으로 오버레이·커서를 안전하게 정리한다.
+    await settleInFlight(2500);
     await cleanupSession();
   }
 }
@@ -689,8 +940,10 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 module.exports = {
   DEFAULT_STREAMING_MODELS,
   STREAM_TOOL_DECLARATIONS,
+  ALLOWED_TOOLS,
   maskApiKey,
   redactSecrets,
+  validateToolCall,
   getStreamingGateStatus,
   runStreamingComputerUse,
 };

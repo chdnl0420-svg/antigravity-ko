@@ -1529,9 +1529,64 @@ try {
           if ($null -ne $secretPayload.username) { $secUser = [string]$secretPayload.username }
           if ($null -ne $secretPayload.password) { $secPass = [string]$secretPayload.password }
 
+          # 입력 시작 전 모든 좌표 쌍·타입·가상 화면 범위를 엄격 검증한다.
+          $smBounds = [AgComputerUseNative]::GetVirtualScreenAndMouse()
+          $vsLeft = [int]$smBounds[0]
+          $vsTop = [int]$smBounds[1]
+          $vsRight = $vsLeft + [int]$smBounds[2]
+          $vsBottom = $vsTop + [int]$smBounds[3]
+
+          $parseCoordPair = {
+            param($rawX, $rawY)
+            $hasX = ($null -ne $rawX)
+            $hasY = ($null -ne $rawY)
+            if (-not $hasX -and -not $hasY) { return @{ present = $false; ok = $true } }
+            if ($hasX -ne $hasY) { return @{ present = $true; ok = $false } }
+            if (($rawX -is [bool]) -or ($rawY -is [bool]) -or ($rawX -is [string]) -or ($rawY -is [string])) {
+              return @{ present = $true; ok = $false }
+            }
+            $dx = 0.0; $dy = 0.0
+            try {
+              $dx = [double]$rawX
+              $dy = [double]$rawY
+            } catch {
+              return @{ present = $true; ok = $false }
+            }
+            if ([double]::IsNaN($dx) -or [double]::IsInfinity($dx) -or [double]::IsNaN($dy) -or [double]::IsInfinity($dy)) {
+              return @{ present = $true; ok = $false }
+            }
+            $rx = [int][Math]::Round($dx)
+            $ry = [int][Math]::Round($dy)
+            if ($rx -lt $vsLeft -or $rx -ge $vsRight -or $ry -lt $vsTop -or $ry -ge $vsBottom) {
+              return @{ present = $true; ok = $false }
+            }
+            return @{ present = $true; ok = $true; x = $rx; y = $ry }
+          }
+
+          $uCoord = & $parseCoordPair $secretPayload.usernameX $secretPayload.usernameY
+          $pCoord = & $parseCoordPair $secretPayload.passwordX $secretPayload.passwordY
+          $sCoord = & $parseCoordPair $secretPayload.submitX $secretPayload.submitY
+          if ((-not $uCoord.ok) -or (-not $pCoord.ok) -or (-not $sCoord.ok)) {
+            Write-HttpJson $stream 400 @{
+              ok      = $false
+              error   = 'INVALID_COORDS'
+              message = '로그인 입력 좌표가 올바르지 않거나 화면 범위를 벗어났습니다.'
+            }
+            continue
+          }
+          # 아이디 칸 좌표만 지정되고 비밀번호 칸 좌표가 누락되면 아이디 칸에 비밀번호 평문이 입력될 위험이 있으므로 즉시 거부한다.
+          if ($uCoord.present -and $secPass.Length -gt 0 -and (-not $pCoord.present)) {
+            Write-HttpJson $stream 400 @{
+              ok      = $false
+              error   = 'MISSING_PASSWORD_COORDS'
+              message = '비밀번호 입력란 좌표(passwordX, passwordY)가 누락되어 보안 입력을 중단했습니다.'
+            }
+            continue
+          }
+
           if ($secUser.Length -gt 0) {
-            if ($null -ne $secretPayload.usernameX -and $null -ne $secretPayload.usernameY) {
-              [AgComputerUseNative]::MouseClick([int]$secretPayload.usernameX, [int]$secretPayload.usernameY, 'left', 1, 10)
+            if ($uCoord.present) {
+              [AgComputerUseNative]::MouseClick($uCoord.x, $uCoord.y, 'left', 1, 10)
               Start-Sleep -Milliseconds 60
               [void][AgComputerUseNative]::PressKeys('Ctrl+A')
               Start-Sleep -Milliseconds 30
@@ -1549,8 +1604,8 @@ try {
               Write-HttpJson $stream 200 @{ ok = $false; error = 'EMERGENCY_STOPPED'; message = 'Esc 긴급 중지로 입력을 중단했습니다.' }
               continue
             }
-            if ($null -ne $secretPayload.passwordX -and $null -ne $secretPayload.passwordY) {
-              [AgComputerUseNative]::MouseClick([int]$secretPayload.passwordX, [int]$secretPayload.passwordY, 'left', 1, 10)
+            if ($pCoord.present) {
+              [AgComputerUseNative]::MouseClick($pCoord.x, $pCoord.y, 'left', 1, 10)
               Start-Sleep -Milliseconds 60
               [void][AgComputerUseNative]::PressKeys('Ctrl+A')
               Start-Sleep -Milliseconds 30
@@ -1564,8 +1619,8 @@ try {
             continue
           }
 
-          if ($null -ne $secretPayload.submitX -and $null -ne $secretPayload.submitY) {
-            [AgComputerUseNative]::MouseClick([int]$secretPayload.submitX, [int]$secretPayload.submitY, 'left', 1, 10)
+          if ($sCoord.present) {
+            [AgComputerUseNative]::MouseClick($sCoord.x, $sCoord.y, 'left', 1, 10)
           } elseif ($secretPayload.pressEnter -eq $true) {
             [void][AgComputerUseNative]::PressKeys('Enter')
           }

@@ -1397,8 +1397,28 @@
     let secureLoginBannerEl = null;
     let secureLoginModalEl = null;
     let activeSecureLoginReq = null;
+    let activeModalWipeFn = null;
+
+    function localizeSecureLoginError(code, isEn, fallbackMsg) {
+      const map = {
+        REQUEST_EXPIRED: isEn ? 'Login request expired or no longer active.' : '보안 로그인 요청이 만료되었거나 종료되었습니다.',
+        EMPTY_PASSWORD: isEn ? 'Please enter a password.' : '비밀번호를 입력해 주세요.',
+        ENCRYPTION_UNAVAILABLE: isEn ? 'OS encryption (Windows DPAPI) is unavailable.' : 'OS 암호화(Windows DPAPI)를 사용할 수 없습니다.',
+        VAULT_READ_ERROR: isEn ? 'Failed to read encrypted login store.' : '보안 로그인 저장소를 읽지 못했습니다.',
+        EMERGENCY_STOPPED: isEn ? 'Paused by Esc emergency stop.' : 'Esc 긴급 중지 상태입니다.',
+        WORKER_UNAVAILABLE: isEn ? 'Computer Use worker is not running.' : '컴퓨터 사용 워커가 실행 중이 아닙니다.',
+        INVALID_COORDS: isEn ? 'Invalid login input coordinates.' : '로그인 입력 좌표가 올바르지 않습니다.',
+        MISSING_PASSWORD_COORDS: isEn ? 'Password field coordinates are missing.' : '비밀번호 입력란 좌표가 누락되었습니다.',
+      };
+      if (code && map[code]) return map[code];
+      return fallbackMsg || (isEn ? 'Failed to fill secure login.' : '보안 로그인 입력에 실패했습니다.');
+    }
 
     function closeSecureLoginModal() {
+      if (typeof activeModalWipeFn === 'function') {
+        try { activeModalWipeFn(); } catch {}
+        activeModalWipeFn = null;
+      }
       if (secureLoginModalEl) {
         secureLoginModalEl.remove();
         secureLoginModalEl = null;
@@ -1514,8 +1534,11 @@
         userInput.value = '';
         passInput.value = '';
       };
+      activeModalWipeFn = wipeInputs;
+      let submitting = false;
 
       cancelBtn.addEventListener('click', () => {
+        if (submitting) return;
         wipeInputs();
         closeSecureLoginModal();
         if (req.requestId) {
@@ -1526,19 +1549,21 @@
       });
 
       const doSubmit = async () => {
+        if (submitting) return;
         const u = userInput.value;
         const p = passInput.value;
         if (!p) {
-          errEl.textContent = isEn ? 'Please enter a password.' : '비밀번호를 입력해 주세요.';
+          errEl.textContent = localizeSecureLoginError('EMPTY_PASSWORD', isEn);
           errEl.style.display = 'block';
           return;
         }
+        submitting = true;
         errEl.style.display = 'none';
         submitBtn.disabled = true;
         cancelBtn.disabled = true;
         submitBtn.textContent = isEn ? 'Filling...' : '입력 중...';
         try {
-          const res = await ipc.invoke('ag-ko-secure-login-submit', {
+          const invokePromise = ipc.invoke('ag-ko-secure-login-submit', {
             requestId: req.requestId,
             label: req.label,
             domain: req.domain,
@@ -1546,13 +1571,15 @@
             password: p,
             saveForReuse: saveChk.checked,
           });
+          // IPC 전달 직후 DOM 입력란에서 평문을 즉시 소거한다.
           wipeInputs();
+          const res = await invokePromise;
           if (res && res.ok) {
             closeSecureLoginModal();
             activeSecureLoginReq = null;
             hideSecureLoginBanner();
           } else {
-            errEl.textContent = res?.message || (isEn ? 'Failed to fill credentials.' : '보안 로그인 입력에 실패했습니다.');
+            errEl.textContent = localizeSecureLoginError(res?.error, isEn, res?.message);
             errEl.style.display = 'block';
             submitBtn.disabled = false;
             cancelBtn.disabled = false;
@@ -1560,11 +1587,13 @@
           }
         } catch {
           wipeInputs();
-          errEl.textContent = isEn ? 'Failed to submit secure login.' : '보안 로그인 요청 처리에 실패했습니다.';
+          errEl.textContent = localizeSecureLoginError('SUBMIT_FAILED', isEn);
           errEl.style.display = 'block';
           submitBtn.disabled = false;
           cancelBtn.disabled = false;
           submitBtn.textContent = isEn ? 'Fill & Login' : '로그인 입력';
+        } finally {
+          submitting = false;
         }
       };
 

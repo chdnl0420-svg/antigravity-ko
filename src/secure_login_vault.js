@@ -28,8 +28,57 @@ function normalizeDomain(val) {
   return normalizeText(val, 200).toLowerCase();
 }
 
-function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = null, ttlMs = DEFAULT_PENDING_TTL_MS } = {}) {
+function decryptRelayEnvelope(envelope, privateKeyPem, expectedRequestId) {
+  if (!envelope || typeof envelope !== 'object') {
+    throw makeError('INVALID_ENVELOPE', '암호화 봉투 형식이 올바르지 않습니다.');
+  }
+  if (!privateKeyPem || typeof privateKeyPem !== 'string') {
+    throw makeError('MISSING_PRIVATE_KEY', '복호화 개인키가 없습니다.');
+  }
+  if (expectedRequestId && envelope.requestId !== expectedRequestId) {
+    throw makeError('REQUEST_ID_MISMATCH', '요청 ID가 일치하지 않습니다.');
+  }
+  const encKeyBuf = Buffer.from(String(envelope.encKeyB64 || ''), 'base64');
+  const ivBuf = Buffer.from(String(envelope.ivB64 || ''), 'base64');
+  const ctWithTagBuf = Buffer.from(String(envelope.ciphertextB64 || ''), 'base64');
+  if (encKeyBuf.length === 0 || ivBuf.length !== 12 || ctWithTagBuf.length < 17) {
+    throw makeError('INVALID_ENVELOPE', '암호화 봉투 길이가 유효하지 않습니다.');
+  }
+  const aesKey = crypto.privateDecrypt(
+    {
+      key: privateKeyPem,
+      padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+      oaepHash: 'sha256',
+    },
+    encKeyBuf
+  );
+  if (aesKey.length !== 32) {
+    throw makeError('INVALID_AES_KEY', '복호화된 세션 키 길이가 올바르지 않습니다.');
+  }
+  const authTag = ctWithTagBuf.subarray(ctWithTagBuf.length - 16);
+  const ciphertext = ctWithTagBuf.subarray(0, ctWithTagBuf.length - 16);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', aesKey, ivBuf);
+  decipher.setAuthTag(authTag);
+  const plainBuf = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  const parsed = JSON.parse(plainBuf.toString('utf8'));
+  if (!parsed || typeof parsed !== 'object') {
+    throw makeError('INVALID_PAYLOAD', '복호화된 페이로드 형식이 올바르지 않습니다.');
+  }
+  if (expectedRequestId && parsed.requestId !== expectedRequestId) {
+    throw makeError('REQUEST_ID_MISMATCH', '복호화된 페이로드의 requestId가 일치하지 않습니다.');
+  }
+  return parsed;
+}
+
+function createSecureLoginVault({
+  filePath = DEFAULT_VAULT_FILE,
+  safeStorage = null,
+  ttlMs = DEFAULT_PENDING_TTL_MS,
+  relayDir = null,
+} = {}) {
   const pendingRequests = new Map();
+  const effectiveRelayDir = relayDir || path.dirname(filePath);
+  const pendingRelayFile = path.join(effectiveRelayDir, 'secure_login_pending.json');
 
   function assertEncryptionAvailable() {
     if (
@@ -47,18 +96,52 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
   }
 
   function readStore() {
+    let raw;
     try {
-      if (!fs.existsSync(filePath)) return { version: 1, entries: [] };
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      raw = fs.readFileSync(filePath, 'utf8');
+    } catch (err) {
+      // ENOENT(최초 생성 전)만 빈 저장소로 취급한다. 권한/IO 오류 시 기존 데이터를 덮어쓰지 않도록 즉시 예외를 던진다.
+      if (err && err.code === 'ENOENT') {
+        return { version: 1, entries: [] };
+      }
+      throw makeError('VAULT_READ_ERROR', `보안 로그인 저장소를 읽지 못했습니다: ${err?.message || err}`);
+    }
+    try {
+      const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.entries)) {
         return { version: 1, entries: parsed.entries };
       }
     } catch {}
-    return { version: 1, entries: [] };
+    throw makeError('VAULT_READ_ERROR', '보안 로그인 저장소 JSON이 손상되어 기존 데이터 보호를 위해 쓰기를 중단했습니다.');
   }
 
   function writeStore(store) {
     atomicWriteJson(filePath, { version: 1, entries: store.entries }, { mode: 0o600 });
+  }
+
+  function syncPendingRelayFile() {
+    try {
+      if (pendingRequests.size === 0) {
+        if (fs.existsSync(pendingRelayFile)) fs.unlinkSync(pendingRelayFile);
+        return;
+      }
+      const requests = [];
+      for (const item of pendingRequests.values()) {
+        requests.push({
+          requestId: item.requestId,
+          label: item.label,
+          domain: item.domain,
+          publicKeySpkiB64: item.publicKeySpkiB64,
+          createdAt: item.createdAt,
+          expiresAt: item.expiresAt,
+        });
+      }
+      atomicWriteJson(pendingRelayFile, {
+        version: 1,
+        responseDir: effectiveRelayDir.replace(/\\/g, '/'),
+        requests,
+      }, { mode: 0o600 });
+    } catch {}
   }
 
   function toMeta(entry) {
@@ -71,8 +154,12 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
   }
 
   function listMetadata() {
-    const store = readStore();
-    return store.entries.map(toMeta);
+    try {
+      const store = readStore();
+      return store.entries.map(toMeta);
+    } catch {
+      return [];
+    }
   }
 
   function saveEntry({ id, label, domain, username, password } = {}) {
@@ -153,10 +240,12 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
 
   function purgeExpiredPending() {
     const now = Date.now();
+    let changed = false;
     for (const [reqId, item] of pendingRequests.entries()) {
       if (item.expiresAt <= now) {
         if (item.timer) clearTimeout(item.timer);
         pendingRequests.delete(reqId);
+        changed = true;
         try {
           item.resolve({
             ok: false,
@@ -166,6 +255,7 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
         } catch {}
       }
     }
+    if (changed) syncPendingRelayFile();
   }
 
   function createPendingRequest(spec = {}) {
@@ -179,6 +269,14 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
     const effectiveTtl = Math.min(MAX_PENDING_TTL_MS, Math.max(20, requestedMs));
     const createdAt = Date.now();
     const expiresAt = createdAt + effectiveTtl;
+
+    // 원격(PC 원격/모바일) 종단간 암호화 릴레이용 임시 2048-bit RSA-OAEP 키쌍 (개인키는 메모리에만 보관)
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'der' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const publicKeySpkiB64 = Buffer.from(publicKey).toString('base64');
 
     let resolveFn;
     const promise = new Promise(resolve => { resolveFn = resolve; });
@@ -197,6 +295,7 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
       const cur = pendingRequests.get(requestId);
       if (!cur) return;
       pendingRequests.delete(requestId);
+      syncPendingRelayFile();
       try {
         cur.resolve({
           ok: false,
@@ -211,12 +310,15 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
       label: cleanLabel,
       domain: cleanDomain,
       fillSpec,
+      publicKeySpkiB64,
+      privateKeyPem: privateKey,
       createdAt,
       expiresAt,
       resolve: resolveFn,
       timer,
     };
     pendingRequests.set(requestId, record);
+    syncPendingRelayFile();
 
     return {
       requestId,
@@ -246,12 +348,18 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
     return out;
   }
 
+  function peekPendingRequest(requestId) {
+    purgeExpiredPending();
+    return pendingRequests.get(requestId) || null;
+  }
+
   function takePendingRequest(requestId) {
     purgeExpiredPending();
     const item = pendingRequests.get(requestId);
     if (!item) return null;
     if (item.timer) clearTimeout(item.timer);
     pendingRequests.delete(requestId);
+    syncPendingRelayFile();
     return item;
   }
 
@@ -280,16 +388,20 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
         });
       } catch {}
     }
+    syncPendingRelayFile();
   }
 
   return {
     filePath,
+    relayDir: effectiveRelayDir,
+    pendingRelayFile,
     listMetadata,
     saveEntry,
     getDecryptedEntry,
     deleteEntry,
     createPendingRequest,
     listPendingRequests,
+    peekPendingRequest,
     takePendingRequest,
     cancelPendingRequest,
     dispose,
@@ -299,5 +411,6 @@ function createSecureLoginVault({ filePath = DEFAULT_VAULT_FILE, safeStorage = n
 module.exports = {
   DEFAULT_VAULT_FILE,
   DEFAULT_PENDING_TTL_MS,
+  decryptRelayEnvelope,
   createSecureLoginVault,
 };

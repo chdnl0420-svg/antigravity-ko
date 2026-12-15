@@ -17,7 +17,7 @@ const {
   registerMcpInFile,
   setupComputerUse,
 } = require('./computer_use_setup');
-const { createSecureLoginVault } = require('./secure_login_vault');
+const { createSecureLoginVault, decryptRelayEnvelope } = require('./secure_login_vault');
 
 let maskApiKey;
 try {
@@ -40,6 +40,8 @@ const BRIDGE_STATE_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'sec
 const secureVault = createSecureLoginVault({ safeStorage });
 let loginBridgeServer = null;
 let loginBridgeToken = '';
+let relayPollTimer = null;
+let relayPollInFlight = false;
 
 let workerChild = null;
 let startInFlight = false;
@@ -397,9 +399,11 @@ function startSecureLoginBridge() {
           pressEnter: body.pressEnter !== false,
           timeoutMs: timeoutSec * 1000,
         });
+        ensureRelayWatcher();
         broadcastToLocalWindows('ag-ko-secure-login-request', pending.publicRequest);
         const result = await pending.promise;
         broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: pending.requestId });
+        if (secureVault.listPendingRequests().length === 0) stopRelayWatcher();
         return sendJson(200, result);
       }
 
@@ -423,7 +427,145 @@ function startSecureLoginBridge() {
   });
 }
 
+async function handleSecureLoginSubmit(payload) {
+  const reqId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
+  const username = typeof payload?.username === 'string' ? payload.username : '';
+  const password = typeof payload?.password === 'string' ? payload.password : '';
+  const saveForReuse = payload?.saveForReuse !== false;
+
+  // 기본 입력 검증은 pending 요청을 소비(takePendingRequest)하기 전에 수행한다.
+  if (!reqId) {
+    return { ok: false, error: 'REQUEST_EXPIRED', message: '유효한 보안 로그인 요청 ID가 없습니다.' };
+  }
+  if (!password) {
+    return { ok: false, error: 'EMPTY_PASSWORD', message: '비밀번호를 입력해 주세요.' };
+  }
+
+  const pending = secureVault.takePendingRequest(reqId);
+  if (!pending) {
+    return { ok: false, error: 'REQUEST_EXPIRED', message: '보안 로그인 요청이 만료되었거나 존재하지 않습니다.' };
+  }
+
+  let outcome = { ok: false, error: 'SUBMIT_FAILED', message: '보안 로그인 처리 중 오류가 발생했습니다.' };
+  try {
+    const label = (typeof payload?.label === 'string' && payload.label.trim())
+      ? payload.label.trim()
+      : (pending.label || '로그인');
+    const domain = (typeof payload?.domain === 'string' && payload.domain.trim())
+      ? payload.domain.trim()
+      : (pending.domain || '');
+
+    let savedMeta = null;
+    if (saveForReuse) {
+      try {
+        savedMeta = secureVault.saveEntry({ label, domain, username, password });
+      } catch (err) {
+        outcome = {
+          ok: false,
+          error: err?.code || 'ENCRYPTION_UNAVAILABLE',
+          message: err?.message || 'OS 암호화 저장에 실패했습니다.',
+        };
+        return outcome;
+      }
+    }
+
+    if (!await checkExistingWorkerAlive()) {
+      await startBackgroundWorker();
+    }
+    const fillRes = await callWorkerFillSecret({
+      username,
+      password,
+      ...pending.fillSpec,
+    });
+
+    outcome = {
+      ok: fillRes.ok === true,
+      vaultId: savedMeta ? savedMeta.id : null,
+      saved: Boolean(savedMeta),
+      filled: fillRes.ok === true,
+      error: fillRes.error,
+      message: fillRes.message,
+    };
+
+    return {
+      ...outcome,
+      entries: secureVault.listMetadata(),
+    };
+  } catch (err) {
+    outcome = {
+      ok: false,
+      error: err?.code || 'SUBMIT_FAILED',
+      message: '보안 로그인 처리에 실패했습니다.',
+    };
+    return outcome;
+  } finally {
+    try { pending.resolve(outcome); } catch {}
+    broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: reqId });
+    if (secureVault.listPendingRequests().length === 0) stopRelayWatcher();
+  }
+}
+
+function stopRelayWatcher() {
+  if (relayPollTimer) {
+    clearInterval(relayPollTimer);
+    relayPollTimer = null;
+  }
+}
+
+function ensureRelayWatcher() {
+  if (relayPollTimer) return;
+  relayPollTimer = setInterval(async () => {
+    if (relayPollInFlight) return;
+    const list = secureVault.listPendingRequests();
+    if (list.length === 0) {
+      stopRelayWatcher();
+      return;
+    }
+    relayPollInFlight = true;
+    try {
+      for (const req of list) {
+        const respPath = path.join(secureVault.relayDir, `secure_login_response_${req.requestId}.json`);
+        if (!fs.existsSync(respPath)) continue;
+        let raw = '';
+        try {
+          raw = fs.readFileSync(respPath, 'utf8');
+        } finally {
+          // 발견 즉시 응답 파일을 삭제해 암호문 잔존 시간을 최소화한다.
+          try { fs.unlinkSync(respPath); } catch {}
+        }
+        let envelope = null;
+        try { envelope = JSON.parse(raw); } catch { continue; }
+        if (!envelope || typeof envelope !== 'object') continue;
+        if (envelope.cancelled === true) {
+          secureVault.cancelPendingRequest(req.requestId);
+          broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: req.requestId });
+          continue;
+        }
+        const peeked = secureVault.peekPendingRequest(req.requestId);
+        if (!peeked || !peeked.privateKeyPem) continue;
+        let decrypted;
+        try {
+          decrypted = decryptRelayEnvelope(envelope, peeked.privateKeyPem, req.requestId);
+        } catch {
+          continue;
+        }
+        await handleSecureLoginSubmit({
+          requestId: req.requestId,
+          label: peeked.label,
+          domain: peeked.domain,
+          username: decrypted.username,
+          password: decrypted.password,
+          saveForReuse: decrypted.saveForReuse !== false,
+        });
+      }
+    } catch {} finally {
+      relayPollInFlight = false;
+    }
+  }, 400);
+}
+
 function stopSecureLoginBridge() {
+  stopRelayWatcher();
   try { secureVault.dispose(); } catch {}
   if (loginBridgeServer) {
     try { loginBridgeServer.close(); } catch {}
@@ -507,68 +649,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
 
   ipcMain.handle('ag-ko-secure-login-submit', async (event, payload) => {
     if (!isValidLocalSettingsSender(event)) return { ok: false, error: 'UNAUTHORIZED' };
-    const reqId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
-    const pending = reqId ? secureVault.takePendingRequest(reqId) : null;
-    const label = (typeof payload?.label === 'string' && payload.label.trim())
-      ? payload.label.trim()
-      : (pending?.label || '로그인');
-    const domain = (typeof payload?.domain === 'string' && payload.domain.trim())
-      ? payload.domain.trim()
-      : (pending?.domain || '');
-    const username = typeof payload?.username === 'string' ? payload.username : '';
-    const password = typeof payload?.password === 'string' ? payload.password : '';
-    const saveForReuse = payload?.saveForReuse !== false;
-
-    if (!password) {
-      return { ok: false, error: 'EMPTY_PASSWORD', message: '비밀번호를 입력해 주세요.' };
-    }
-
-    let savedMeta = null;
-    if (saveForReuse) {
-      try {
-        savedMeta = secureVault.saveEntry({ label, domain, username, password });
-      } catch (err) {
-        const errRes = {
-          ok: false,
-          error: err?.code || 'ENCRYPTION_UNAVAILABLE',
-          message: err?.message || 'OS 암호화 저장에 실패했습니다.',
-        };
-        if (pending) {
-          try { pending.resolve(errRes); } catch {}
-          broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: reqId });
-        }
-        return errRes;
-      }
-    }
-
-    if (!await checkExistingWorkerAlive()) {
-      await startBackgroundWorker();
-    }
-    const fillSpec = pending?.fillSpec || { pressEnter: true };
-    const fillRes = await callWorkerFillSecret({
-      username,
-      password,
-      ...fillSpec,
-    });
-
-    const outcome = {
-      ok: fillRes.ok === true,
-      vaultId: savedMeta ? savedMeta.id : null,
-      saved: Boolean(savedMeta),
-      filled: fillRes.ok === true,
-      error: fillRes.error,
-      message: fillRes.message,
-    };
-
-    if (pending) {
-      try { pending.resolve(outcome); } catch {}
-      broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: reqId });
-    }
-
-    return {
-      ...outcome,
-      entries: secureVault.listMetadata(),
-    };
+    return handleSecureLoginSubmit(payload);
   });
 
   ipcMain.handle('ag-ko-secure-login-cancel', async (event, payload) => {

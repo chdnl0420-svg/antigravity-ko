@@ -16,8 +16,8 @@
     let modalBackdrop = null;
     let frame = 0;
 
-    const NATIVE_UPDATE_SPECIFIC_RE = /^(?:Update\s+Available|Update\s+Anyway|Restart\s+to\s+Update|Install\s+Update|업데이트\s*사용\s*가능|업데이트\s*설치|업데이트\s*(?:및|&)\s*패치|다시\s*시작하여\s*업데이트|그래도\s*업데이트)$/i;
-    const NATIVE_UPDATE_GENERIC_RE = /^(?:Update|업데이트)$/i;
+    const NATIVE_UPDATE_SPECIFIC_RE = /^(?:Update\s+Available|Update\s+Anyway|Restart\s+to\s+Update|Install\s+Update|업데이트\s*사용\s*가능|업데이트\s*설치|업데이트\s*(?:및|&)\s*패치|다시\s*시작하여\s*업데이트|그래도\s*업데이트)(?:\s*(?:→|->|↗|›|»))?$/i;
+    const NATIVE_UPDATE_GENERIC_RE = /^(?:Update|업데이트)(?:\s*(?:→|->|↗|›|»))?$/i;
     const NATIVE_EXCLUDE_SEL = '[data-ag-ko-patch-update], [role="dialog"], [aria-modal="true"], [data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid*="plugin"], [data-testid*="extension"], [data-testid*="settings"]';
 
     function injectStyles() {
@@ -180,6 +180,11 @@
       if (cands.some(c => NATIVE_UPDATE_GENERIC_RE.test(c))) {
         if (btn.closest && btn.closest('form')) return false;
         if (btn.closest && btn.closest('header, aside, nav, [role="navigation"], [data-testid="conversation-list-sidebar"], [role="status"], [role="alert"], [data-testid*="update"], [data-main-content-header="true"], [data-testid="title-menu-bar"]')) {
+          return true;
+        }
+        // Antigravity 상단 바가 시맨틱 <header>가 아닌 일반 <div>인 경우 화면 최상단(top <= 64px) 비-모달 영역을 허용한다.
+        const rect = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+        if (rect && rect.height > 0 && rect.top >= -2 && rect.top <= 64) {
           return true;
         }
         return false;

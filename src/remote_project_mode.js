@@ -5248,6 +5248,314 @@
       });
     }
 
+    // ==== PC 원격 보안 로그인 종단간 암호화 릴레이 (RSA-OAEP SHA-256 + AES-256-GCM, Trusted Types 준수) ====
+    let rctRemoteHomeDir = '';
+    let rctSecLoginPollInFlight = false;
+    let rctSecLoginBannerEl = null;
+    let rctSecLoginModalEl = null;
+    let rctSecLoginActiveReq = null;
+    let rctSecLoginWipeFn = null;
+    const rctSecLoginDismissed = new Set();
+
+    function rctB64ToBytes(b64) {
+      const bin = atob(String(b64 || ''));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function rctBytesToB64(bytes) {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    function rctB64ToUtf8(b64) {
+      return new TextDecoder().decode(rctB64ToBytes(b64));
+    }
+
+    async function rctEncryptRelayEnvelope(req, payloadObj) {
+      const spkiBytes = rctB64ToBytes(req.publicKeySpkiB64);
+      const rsaKey = await crypto.subtle.importKey(
+        'spki',
+        spkiBytes.buffer,
+        { name: 'RSA-OAEP', hash: 'SHA-256' },
+        false,
+        ['encrypt']
+      );
+      const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plainBytes = new TextEncoder().encode(JSON.stringify(payloadObj));
+      const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plainBytes);
+      const rawAesKey = await crypto.subtle.exportKey('raw', aesKey);
+      const encKeyBuf = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsaKey, rawAesKey);
+      return {
+        version: 1,
+        requestId: req.requestId,
+        encKeyB64: rctBytesToB64(new Uint8Array(encKeyBuf)),
+        ivB64: rctBytesToB64(iv),
+        ciphertextB64: rctBytesToB64(new Uint8Array(ctBuf)),
+      };
+    }
+
+    async function rctWriteRemoteRelayResponse(responseDir, requestId, envelopeObj) {
+      const cleanDir = String(responseDir || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      if (!cleanDir) return { ok: false, error: 'MISSING_RESPONSE_DIR' };
+      const filePath = `${cleanDir}/secure_login_response_${requestId}.json`;
+      const uri = filePath.startsWith('/') ? `file://${filePath}` : `file:///${filePath}`;
+      const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/WriteFile', {
+        uri,
+        content: rctUtf8ToB64(JSON.stringify(envelopeObj)),
+        overwrite: true,
+      }).catch(() => null);
+      if (!res) return { ok: false, error: 'WRITE_FILE_FAILED' };
+      return { ok: true };
+    }
+
+    async function rctDiscoverRemoteHomeDir() {
+      if (rctRemoteHomeDir) return rctRemoteHomeDir;
+      try {
+        const wsRes = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/GetWorkspaceInfos', {}).catch(() => null);
+        const infos = wsRes?.workspaceInfos || wsRes?.response?.workspaceInfos || [];
+        for (const info of infos) {
+          const uri = decodeURIComponent(String(info?.workspaceUri || ''));
+          const mWin = /([A-Za-z]:\/Users\/[^/]+)/i.exec(uri.replace(/\\/g, '/'));
+          if (mWin) { rctRemoteHomeDir = mWin[1]; return rctRemoteHomeDir; }
+          const mUnix = /(\/(?:Users|home)\/[^/]+)/.exec(uri);
+          if (mUnix) { rctRemoteHomeDir = mUnix[1]; return rctRemoteHomeDir; }
+        }
+      } catch {}
+      return '';
+    }
+
+    function rctCloseSecLoginModal() {
+      if (typeof rctSecLoginWipeFn === 'function') {
+        try { rctSecLoginWipeFn(); } catch {}
+        rctSecLoginWipeFn = null;
+      }
+      if (rctSecLoginModalEl) {
+        rctSecLoginModalEl.remove();
+        rctSecLoginModalEl = null;
+      }
+    }
+
+    function rctHideSecLoginBanner() {
+      if (rctSecLoginBannerEl) {
+        rctSecLoginBannerEl.remove();
+        rctSecLoginBannerEl = null;
+      }
+    }
+
+    function rctOpenSecLoginModal(req, responseDir) {
+      if (!req || !document.body) return;
+      rctCloseSecLoginModal();
+      const backdrop = document.createElement('div');
+      backdrop.setAttribute('data-ag-ko-skip', '1');
+      backdrop.style.cssText = 'position:fixed;inset:0;z-index:100010;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.72);backdrop-filter:blur(4px);padding:16px;box-sizing:border-box;';
+
+      const dialog = document.createElement('div');
+      dialog.style.cssText = 'width:100%;max-width:410px;border-radius:14px;border:1px solid rgba(129,140,248,0.45);background:#0f172a;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.55);padding:18px 20px;display:flex;flex-direction:column;gap:12px;box-sizing:border-box;';
+
+      const hTitle = document.createElement('div');
+      hTitle.style.cssText = 'font-size:15px;font-weight:700;color:#f8fafc;';
+      hTitle.textContent = `🔒 ${req.label || '로그인'} 원격 보안 로그인`;
+
+      const notice = document.createElement('div');
+      notice.style.cssText = 'font-size:11.5px;line-height:1.45;color:#93c5fd;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.28);border-radius:8px;padding:8px 10px;';
+      notice.textContent = '종단간 암호화(RSA-OAEP + AES-256-GCM)로 전송되며 평문은 채팅이나 네트워크에 남지 않습니다.';
+
+      const userInput = document.createElement('input');
+      userInput.type = 'text';
+      userInput.autocomplete = 'off';
+      userInput.placeholder = '아이디 / 이메일 입력';
+      userInput.style.cssText = 'height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;outline:none;box-sizing:border-box;';
+
+      const passRow = document.createElement('div');
+      passRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const passInput = document.createElement('input');
+      passInput.type = 'password';
+      passInput.autocomplete = 'off';
+      passInput.placeholder = '비밀번호 입력';
+      passInput.style.cssText = 'flex:1;height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;outline:none;box-sizing:border-box;';
+      const eyeBtn = document.createElement('button');
+      eyeBtn.type = 'button';
+      eyeBtn.textContent = '보기';
+      eyeBtn.style.cssText = 'height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.8);color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;';
+      eyeBtn.addEventListener('click', () => {
+        const show = passInput.type === 'password';
+        passInput.type = show ? 'text' : 'password';
+        eyeBtn.textContent = show ? '숨기기' : '보기';
+      });
+      passRow.append(passInput, eyeBtn);
+
+      const saveRow = document.createElement('label');
+      saveRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;cursor:pointer;user-select:none;';
+      const saveChk = document.createElement('input');
+      saveChk.type = 'checkbox';
+      saveChk.checked = true;
+      const saveTxt = document.createElement('span');
+      saveTxt.textContent = '이후 같은 로그인에 자동 재사용 (Windows DPAPI 암호화 저장)';
+      saveRow.append(saveChk, saveTxt);
+
+      const errEl = document.createElement('div');
+      errEl.style.cssText = 'display:none;font-size:11.5px;color:#fca5a5;';
+
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = '취소';
+      cancelBtn.style.cssText = 'height:34px;padding:0 14px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.75);color:#cbd5e1;font-size:12.5px;font-weight:600;cursor:pointer;';
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.textContent = '암호화 전송 & 로그인';
+      submitBtn.style.cssText = 'height:34px;padding:0 16px;border-radius:8px;border:1px solid rgba(99,102,241,0.7);background:#4f46e5;color:#ffffff;font-size:12.5px;font-weight:600;cursor:pointer;';
+
+      const wipeInputs = () => { userInput.value = ''; passInput.value = ''; };
+      rctSecLoginWipeFn = wipeInputs;
+      let submitting = false;
+
+      cancelBtn.addEventListener('click', () => {
+        if (submitting) return;
+        wipeInputs();
+        rctSecLoginDismissed.add(req.requestId);
+        rctCloseSecLoginModal();
+        rctHideSecLoginBanner();
+        rctSecLoginActiveReq = null;
+        void rctWriteRemoteRelayResponse(responseDir, req.requestId, { version: 1, requestId: req.requestId, cancelled: true });
+      });
+
+      const doSubmit = async () => {
+        if (submitting) return;
+        const u = userInput.value;
+        const p = passInput.value;
+        if (!p) {
+          errEl.textContent = '비밀번호를 입력해 주세요.';
+          errEl.style.display = 'block';
+          return;
+        }
+        submitting = true;
+        errEl.style.display = 'none';
+        submitBtn.disabled = true;
+        cancelBtn.disabled = true;
+        submitBtn.textContent = '암호화 전송 중...';
+        try {
+          const envelope = await rctEncryptRelayEnvelope(req, {
+            requestId: req.requestId,
+            username: u,
+            password: p,
+            saveForReuse: saveChk.checked,
+          });
+          wipeInputs();
+          const writeRes = await rctWriteRemoteRelayResponse(responseDir, req.requestId, envelope);
+          if (writeRes && writeRes.ok) {
+            rctSecLoginDismissed.add(req.requestId);
+            rctCloseSecLoginModal();
+            rctHideSecLoginBanner();
+            rctSecLoginActiveReq = null;
+          } else {
+            errEl.textContent = '원격 PC로 암호화 응답 전송에 실패했습니다.';
+            errEl.style.display = 'block';
+            submitBtn.disabled = false;
+            cancelBtn.disabled = false;
+            submitBtn.textContent = '암호화 전송 & 로그인';
+          }
+        } catch {
+          wipeInputs();
+          errEl.textContent = '종단간 암호화 처리에 실패했습니다.';
+          errEl.style.display = 'block';
+          submitBtn.disabled = false;
+          cancelBtn.disabled = false;
+          submitBtn.textContent = '암호화 전송 & 로그인';
+        } finally {
+          submitting = false;
+        }
+      };
+
+      submitBtn.addEventListener('click', () => { void doSubmit(); });
+      passInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); void doSubmit(); }
+      });
+
+      btnRow.append(cancelBtn, submitBtn);
+      dialog.append(hTitle, notice, userInput, passRow, saveRow, errEl, btnRow);
+      backdrop.appendChild(dialog);
+      document.body.appendChild(backdrop);
+      rctSecLoginModalEl = backdrop;
+      setTimeout(() => { try { userInput.focus(); } catch {} }, 30);
+    }
+
+    function rctShowSecLoginBanner(req, responseDir) {
+      if (!req || !document.body) return;
+      if (rctSecLoginActiveReq && rctSecLoginActiveReq.requestId === req.requestId && rctSecLoginBannerEl) return;
+      rctSecLoginActiveReq = req;
+      rctHideSecLoginBanner();
+
+      const wrap = document.createElement('div');
+      wrap.setAttribute('data-ag-ko-skip', '1');
+      wrap.style.cssText = 'position:fixed;bottom:92px;left:50%;transform:translateX(-50%);z-index:99990;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid rgba(129,140,248,0.55);background:rgba(15,23,42,0.96);color:#f8fafc;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(8px);max-width:520px;box-sizing:border-box;';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.textContent = `🔒 [${req.label || '로그인'}] 보안 로그인 입력`;
+      openBtn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid rgba(99,102,241,0.65);background:#4f46e5;color:#ffffff;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
+      openBtn.addEventListener('click', () => rctOpenSecLoginModal(req, responseDir));
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.textContent = '취소';
+      dismissBtn.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.75);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;';
+      dismissBtn.addEventListener('click', () => {
+        rctSecLoginDismissed.add(req.requestId);
+        rctHideSecLoginBanner();
+        rctSecLoginActiveReq = null;
+        void rctWriteRemoteRelayResponse(responseDir, req.requestId, { version: 1, requestId: req.requestId, cancelled: true });
+      });
+
+      wrap.append(openBtn, dismissBtn);
+      document.body.appendChild(wrap);
+      rctSecLoginBannerEl = wrap;
+    }
+
+    async function rctPollRemoteSecureLogin() {
+      if (window !== window.top || rctSecLoginPollInFlight) return;
+      if (!rctProxySpy.url || !rctProxySpy.uuid) return;
+      rctSecLoginPollInFlight = true;
+      try {
+        const homeDir = await rctDiscoverRemoteHomeDir();
+        const cands = [];
+        if (homeDir) cands.push(`${homeDir}/.gemini/antigravity/secure_login_pending.json`);
+        cands.push('~/.gemini/antigravity/secure_login_pending.json');
+        let parsed = null;
+        for (const p of cands) {
+          const res = await rctCallProxyRpc('/exa.language_server_pb.LanguageServerService/ReadFile', {
+            path: p,
+            userInitiated: true,
+            maxContentBytes: 65536,
+          }).catch(() => null);
+          const root = res && (res.response || res);
+          const b64 = String(root?.content || '').trim();
+          if (b64) {
+            try { parsed = JSON.parse(rctB64ToUtf8(b64)); break; } catch {}
+          }
+        }
+        const now = Date.now();
+        const list = Array.isArray(parsed?.requests)
+          ? parsed.requests.filter(r => r && r.requestId && r.publicKeySpkiB64 && (!r.expiresAt || r.expiresAt > now) && !rctSecLoginDismissed.has(r.requestId))
+          : [];
+        if (list.length > 0) {
+          const respDir = parsed.responseDir || (homeDir ? `${homeDir}/.gemini/antigravity` : '');
+          rctShowSecLoginBanner(list[0], respDir);
+        } else if (rctSecLoginActiveReq) {
+          rctSecLoginActiveReq = null;
+          rctCloseSecLoginModal();
+          rctHideSecLoginBanner();
+        }
+      } catch {} finally {
+        rctSecLoginPollInFlight = false;
+      }
+    }
+
     installPassiveThreadSniffer();
     const start = () => {
       if (!document.documentElement || !document.body) { setTimeout(start, 30); return; }
@@ -5265,6 +5573,13 @@
           if (activeProjectId && RCT_UUID_EXACT_RE.test(activeProjectId)) syncRemoteThreadsForActive(false);
         }
       }, 1500);
+      if (window === window.top) {
+        setInterval(() => {
+          if (document.visibilityState === 'visible') {
+            void rctPollRemoteSecureLogin();
+          }
+        }, 2500);
+      }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();

@@ -11,3 +11,8 @@
   - 일반 컴퓨터사용 작업에서는 **절대 `computer_stream_run`을 자동 호출하지 않는다.**
   - **오직 사용자가 `/stream-cu <목표>`로 명시적으로 호출했을 때만** `computer_stream_status`로 옵션 ON 및 Gemini API Key 설정 여부를 먼저 확인한 뒤 `computer_stream_run`을 실행한다.
   - 미설정(`DISABLED` / `STREAMING_DISABLED` / `API_KEY_NOT_CONFIGURED`)이면 `설정 > 컴퓨터 사용` 안내 후 즉시 중단한다.
+- **보안 로그인 자동 입력 (`computer_login_list` / `computer_login_fill` / `computer_login_request`)**:
+  - 조작 도중 아이디·비밀번호 입력이 필요한 로그인 화면을 만나면 **절대 채팅창에 평문 비밀번호를 입력해 달라고 요청하지 않는다.**
+  - 먼저 `computer_login_list`로 저장된 보안 로그인 목록(Windows DPAPI 암호화 저장소)을 조회한다.
+  - 일치하는 항목(`vaultId`)이 있으면 `computer_login_fill`에 입력란 좌표(`usernameX/Y`, `passwordX/Y`, `submitX/Y` 또는 `pressEnter`)를 전달해 팝업 없이 즉시 자동 로그인한다.
+  - 저장된 항목이 없으면 `computer_login_request`를 호출해 데스크톱 앱 채팅창에 **`🔒 [사이트/앱명] 보안 로그인 입력`** 카드를 띄워 사용자가 암호화 모달로 안전하게 입력·재사용 저장하도록 안내한다.

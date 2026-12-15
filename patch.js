@@ -250,6 +250,7 @@ function apply() {
   addFile('computer_use_setup.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_setup.js')));
   addFile('computer_use_mcp.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_mcp.js')));
   addFile('computer_use_stream.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_stream.js')));
+  addFile('secure_login_vault.js', fs.readFileSync(path.join(HERE, 'src', 'secure_login_vault.js')));
   addFile('computer_use_worker.ps1', fs.readFileSync(path.join(HERE, 'src', 'computer_use_worker.ps1')));
   addFile('computer_use_launcher.cs', fs.readFileSync(path.join(HERE, 'src', 'computer_use_launcher.cs')));
   addFile('antigravity.ico', fs.readFileSync(path.join(HERE, 'assets', 'antigravity.ico')));

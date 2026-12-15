@@ -1393,6 +1393,279 @@
       });
     } catch {}
 
+    // ==== 보안 로그인 요청 카드 + 암호화 입력 모달 (Zero-Knowledge, Trusted Types 준수) ====
+    let secureLoginBannerEl = null;
+    let secureLoginModalEl = null;
+    let activeSecureLoginReq = null;
+    let activeModalWipeFn = null;
+
+    function localizeSecureLoginError(code, isEn, fallbackMsg) {
+      const map = {
+        REQUEST_EXPIRED: isEn ? 'Login request expired or no longer active.' : '보안 로그인 요청이 만료되었거나 종료되었습니다.',
+        EMPTY_PASSWORD: isEn ? 'Please enter a password.' : '비밀번호를 입력해 주세요.',
+        ENCRYPTION_UNAVAILABLE: isEn ? 'OS encryption (Windows DPAPI) is unavailable.' : 'OS 암호화(Windows DPAPI)를 사용할 수 없습니다.',
+        VAULT_READ_ERROR: isEn ? 'Failed to read encrypted login store.' : '보안 로그인 저장소를 읽지 못했습니다.',
+        EMERGENCY_STOPPED: isEn ? 'Paused by Esc emergency stop.' : 'Esc 긴급 중지 상태입니다.',
+        WORKER_UNAVAILABLE: isEn ? 'Computer Use worker is not running.' : '컴퓨터 사용 워커가 실행 중이 아닙니다.',
+        INVALID_COORDS: isEn ? 'Invalid login input coordinates.' : '로그인 입력 좌표가 올바르지 않습니다.',
+        MISSING_PASSWORD_COORDS: isEn ? 'Password field coordinates are missing.' : '비밀번호 입력란 좌표가 누락되었습니다.',
+        SUBMIT_FAILED: isEn ? 'Failed to submit secure login.' : '보안 로그인 요청 처리에 실패했습니다.',
+      };
+      if (code && map[code]) return map[code];
+      return fallbackMsg || (isEn ? 'Failed to fill secure login.' : '보안 로그인 입력에 실패했습니다.');
+    }
+
+    function closeSecureLoginModal() {
+      if (typeof activeModalWipeFn === 'function') {
+        try { activeModalWipeFn(); } catch {}
+        activeModalWipeFn = null;
+      }
+      if (secureLoginModalEl) {
+        secureLoginModalEl.remove();
+        secureLoginModalEl = null;
+      }
+      try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility')); } catch {}
+    }
+
+    function hideSecureLoginBanner() {
+      if (secureLoginBannerEl) {
+        secureLoginBannerEl.remove();
+        secureLoginBannerEl = null;
+      }
+    }
+
+    function openSecureLoginModal(req) {
+      if (!req || !document.body) return;
+      closeSecureLoginModal();
+      const isEn = detectAppLang() === 'en';
+
+      const backdrop = document.createElement('div');
+      backdrop.setAttribute('data-ag-ko-modal-open', '1');
+      backdrop.setAttribute('data-ag-ko-skip', '1');
+      backdrop.style.cssText = 'position:fixed;inset:0;z-index:100010;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.68);backdrop-filter:blur(4px);padding:16px;box-sizing:border-box;';
+
+      const dialog = document.createElement('div');
+      dialog.style.cssText = 'width:100%;max-width:410px;border-radius:14px;border:1px solid rgba(129,140,248,0.42);background:#0f172a;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.55);padding:18px 20px;display:flex;flex-direction:column;gap:12px;box-sizing:border-box;';
+
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+      const hTitle = document.createElement('div');
+      hTitle.style.cssText = 'font-size:15px;font-weight:700;color:#f8fafc;';
+      hTitle.textContent = isEn
+        ? `🔒 ${req.label || 'Login'} — Secure Login`
+        : `🔒 ${req.label || '로그인'} 보안 로그인`;
+      hdr.appendChild(hTitle);
+      if (req.domain) {
+        const hSub = document.createElement('div');
+        hSub.style.cssText = 'font-size:11.5px;color:#94a3b8;';
+        hSub.textContent = req.domain;
+        hdr.appendChild(hSub);
+      }
+
+      const notice = document.createElement('div');
+      notice.style.cssText = 'font-size:11.5px;line-height:1.45;color:#93c5fd;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.28);border-radius:8px;padding:8px 10px;';
+      notice.textContent = isEn
+        ? 'Your ID and password are never written to chat history or clipboard. Typed directly and encrypted with Windows DPAPI.'
+        : '입력한 아이디·비밀번호는 채팅 기록이나 클립보드에 남지 않으며, 직접 입력되고 Windows DPAPI로 암호화됩니다.';
+
+      const userWrap = document.createElement('div');
+      userWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+      const userLbl = document.createElement('label');
+      userLbl.style.cssText = 'font-size:12px;font-weight:600;color:#cbd5e1;';
+      userLbl.textContent = isEn ? 'Username / Email' : '아이디 / 이메일';
+      const userInput = document.createElement('input');
+      userInput.type = 'text';
+      userInput.autocomplete = 'off';
+      userInput.spellcheck = false;
+      userInput.placeholder = isEn ? 'Enter username or email' : '아이디 또는 이메일 입력';
+      userInput.style.cssText = 'height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;outline:none;box-sizing:border-box;';
+      userWrap.append(userLbl, userInput);
+
+      const passWrap = document.createElement('div');
+      passWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+      const passLbl = document.createElement('label');
+      passLbl.style.cssText = 'font-size:12px;font-weight:600;color:#cbd5e1;';
+      passLbl.textContent = isEn ? 'Password' : '비밀번호';
+      const passRow = document.createElement('div');
+      passRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const passInput = document.createElement('input');
+      passInput.type = 'password';
+      passInput.autocomplete = 'off';
+      passInput.spellcheck = false;
+      passInput.placeholder = isEn ? 'Enter password' : '비밀번호 입력';
+      passInput.style.cssText = 'flex:1;height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;outline:none;box-sizing:border-box;';
+      const eyeBtn = document.createElement('button');
+      eyeBtn.type = 'button';
+      eyeBtn.textContent = isEn ? 'Show' : '보기';
+      eyeBtn.style.cssText = 'height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.8);color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;';
+      eyeBtn.addEventListener('click', () => {
+        const show = passInput.type === 'password';
+        passInput.type = show ? 'text' : 'password';
+        eyeBtn.textContent = show ? (isEn ? 'Hide' : '숨기기') : (isEn ? 'Show' : '보기');
+      });
+      passRow.append(passInput, eyeBtn);
+      passWrap.append(passLbl, passRow);
+
+      const saveRow = document.createElement('label');
+      saveRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;cursor:pointer;user-select:none;';
+      const saveChk = document.createElement('input');
+      saveChk.type = 'checkbox';
+      saveChk.checked = true;
+      const saveTxt = document.createElement('span');
+      saveTxt.textContent = isEn
+        ? 'Reuse automatically for future logins (Windows DPAPI encrypted)'
+        : '이후 같은 로그인에 자동 재사용 (Windows DPAPI 암호화 저장)';
+      saveRow.append(saveChk, saveTxt);
+
+      const errEl = document.createElement('div');
+      errEl.style.cssText = 'display:none;font-size:11.5px;color:#fca5a5;';
+
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:2px;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = isEn ? 'Cancel' : '취소';
+      cancelBtn.style.cssText = 'height:34px;padding:0 14px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.75);color:#cbd5e1;font-size:12.5px;font-weight:600;cursor:pointer;';
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.textContent = isEn ? 'Fill & Login' : '로그인 입력';
+      submitBtn.style.cssText = 'height:34px;padding:0 16px;border-radius:8px;border:1px solid rgba(99,102,241,0.7);background:#4f46e5;color:#ffffff;font-size:12.5px;font-weight:600;cursor:pointer;';
+
+      const wipeInputs = () => {
+        userInput.value = '';
+        passInput.value = '';
+      };
+      activeModalWipeFn = wipeInputs;
+      let submitting = false;
+
+      cancelBtn.addEventListener('click', () => {
+        if (submitting) return;
+        wipeInputs();
+        closeSecureLoginModal();
+        if (req.requestId) {
+          ipc.invoke('ag-ko-secure-login-cancel', { requestId: req.requestId }).catch(() => {});
+        }
+        activeSecureLoginReq = null;
+        hideSecureLoginBanner();
+      });
+
+      const doSubmit = async () => {
+        if (submitting) return;
+        const u = userInput.value;
+        const p = passInput.value;
+        if (!p) {
+          errEl.textContent = localizeSecureLoginError('EMPTY_PASSWORD', isEn);
+          errEl.style.display = 'block';
+          return;
+        }
+        submitting = true;
+        errEl.style.display = 'none';
+        submitBtn.disabled = true;
+        cancelBtn.disabled = true;
+        submitBtn.textContent = isEn ? 'Filling...' : '입력 중...';
+        try {
+          const invokePromise = ipc.invoke('ag-ko-secure-login-submit', {
+            requestId: req.requestId,
+            label: req.label,
+            domain: req.domain,
+            username: u,
+            password: p,
+            saveForReuse: saveChk.checked,
+          });
+          // IPC 전달 직후 DOM 입력란에서 평문을 즉시 소거한다.
+          wipeInputs();
+          const res = await invokePromise;
+          if (res && res.ok) {
+            closeSecureLoginModal();
+            activeSecureLoginReq = null;
+            hideSecureLoginBanner();
+          } else {
+            errEl.textContent = localizeSecureLoginError(res?.error, isEn, res?.message);
+            errEl.style.display = 'block';
+            submitBtn.disabled = false;
+            cancelBtn.disabled = false;
+            submitBtn.textContent = isEn ? 'Fill & Login' : '로그인 입력';
+          }
+        } catch {
+          wipeInputs();
+          errEl.textContent = localizeSecureLoginError('SUBMIT_FAILED', isEn);
+          errEl.style.display = 'block';
+          submitBtn.disabled = false;
+          cancelBtn.disabled = false;
+          submitBtn.textContent = isEn ? 'Fill & Login' : '로그인 입력';
+        } finally {
+          submitting = false;
+        }
+      };
+
+      submitBtn.addEventListener('click', () => { void doSubmit(); });
+      passInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); void doSubmit(); }
+      });
+
+      btnRow.append(cancelBtn, submitBtn);
+      dialog.append(hdr, notice, userWrap, passWrap, saveRow, errEl, btnRow);
+      backdrop.appendChild(dialog);
+      document.body.appendChild(backdrop);
+      secureLoginModalEl = backdrop;
+      try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility')); } catch {}
+      setTimeout(() => { try { userInput.focus(); } catch {} }, 30);
+    }
+
+    function showSecureLoginBanner(req) {
+      if (!req || !document.body) return;
+      activeSecureLoginReq = req;
+      hideSecureLoginBanner();
+      const isEn = detectAppLang() === 'en';
+
+      const wrap = document.createElement('div');
+      wrap.setAttribute('data-ag-ko-skip', '1');
+      wrap.setAttribute('data-ag-secure-login-card', '1');
+      wrap.style.cssText = 'position:fixed;bottom:92px;left:50%;transform:translateX(-50%);z-index:99990;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid rgba(129,140,248,0.55);background:rgba(15,23,42,0.96);color:#f8fafc;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(8px);max-width:520px;box-sizing:border-box;';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid rgba(99,102,241,0.65);background:#4f46e5;color:#ffffff;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
+      openBtn.textContent = isEn
+        ? `🔒 [${req.label || 'Login'}] Secure Login Input`
+        : `🔒 [${req.label || '로그인'}] 보안 로그인 입력`;
+      openBtn.addEventListener('click', () => openSecureLoginModal(req));
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.textContent = isEn ? 'Cancel' : '취소';
+      dismissBtn.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.75);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;';
+      dismissBtn.addEventListener('click', () => {
+        if (req.requestId) {
+          ipc.invoke('ag-ko-secure-login-cancel', { requestId: req.requestId }).catch(() => {});
+        }
+        activeSecureLoginReq = null;
+        hideSecureLoginBanner();
+      });
+
+      wrap.append(openBtn, dismissBtn);
+      document.body.appendChild(wrap);
+      secureLoginBannerEl = wrap;
+    }
+
+    try {
+      ipc.on('ag-ko-secure-login-request', (_ev, req) => {
+        if (req && req.requestId) showSecureLoginBanner(req);
+      });
+      ipc.on('ag-ko-secure-login-resolved', (_ev, data) => {
+        if (!data || !activeSecureLoginReq || data.requestId === activeSecureLoginReq.requestId) {
+          activeSecureLoginReq = null;
+          closeSecureLoginModal();
+          hideSecureLoginBanner();
+        }
+      });
+      ipc.invoke('ag-ko-secure-login-list').then((res) => {
+        if (res && Array.isArray(res.pending) && res.pending.length > 0) {
+          showSecureLoginBanner(res.pending[0]);
+        }
+      }).catch(() => {});
+    } catch {}
+
     let liveTickerEl = null;
     let lastLiveTickerSig = '';
     function renderLiveTicker() {
@@ -3004,9 +3277,76 @@
             }
           });
 
-          card.append(mainRow, divider, streamRow, keyBox);
+          // 4) 저장된 보안 로그인 목록 섹션
+          const vaultDivider = document.createElement('div');
+          vaultDivider.style.cssText = 'height:1px;background:rgba(148,163,184,0.18);width:100%;';
+
+          const vaultBox = document.createElement('div');
+          vaultBox.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+          const vaultHdr = document.createElement('div');
+          vaultHdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:#cbd5e1;';
+          const vaultTitle = document.createElement('span');
+          vaultTitle.textContent = isEn ? 'Saved Secure Logins' : '저장된 보안 로그인';
+          const vaultCnt = document.createElement('span');
+          vaultCnt.style.cssText = 'font-size:11px;font-weight:500;color:#94a3b8;';
+          vaultCnt.textContent = '0';
+          vaultHdr.append(vaultTitle, vaultCnt);
+
+          const vaultListEl = document.createElement('div');
+          vaultListEl.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
+
+          const renderVaultList = (entries) => {
+            const list = Array.isArray(entries) ? entries : [];
+            vaultCnt.textContent = String(list.length);
+            while (vaultListEl.firstChild) vaultListEl.removeChild(vaultListEl.firstChild);
+            if (list.length === 0) {
+              const empty = document.createElement('div');
+              empty.style.cssText = 'font-size:11px;color:#94a3b8;';
+              empty.textContent = isEn
+                ? 'No saved secure logins yet (encrypted with Windows DPAPI).'
+                : '저장된 보안 로그인이 없습니다. (Windows DPAPI 암호화 저장)';
+              vaultListEl.appendChild(empty);
+              return;
+            }
+            for (const item of list) {
+              const row = document.createElement('div');
+              row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:7px;background:rgba(15,23,42,0.45);border:1px solid rgba(148,163,184,0.18);';
+              const info = document.createElement('div');
+              info.style.cssText = 'display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;';
+              const lbl = document.createElement('div');
+              lbl.style.cssText = 'font-size:12px;font-weight:600;color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+              lbl.textContent = `🔒 ${item.label || item.id}`;
+              info.appendChild(lbl);
+              if (item.domain) {
+                const dom = document.createElement('div');
+                dom.style.cssText = 'font-size:10.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+                dom.textContent = item.domain;
+                info.appendChild(dom);
+              }
+              const delBtn = mkKeyBtn(isEn ? 'Delete' : '삭제', false);
+              delBtn.style.height = '26px';
+              delBtn.addEventListener('click', async (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                delBtn.disabled = true;
+                try {
+                  const res = await ipc.invoke('ag-ko-secure-login-delete', { vaultId: item.id });
+                  if (res && Array.isArray(res.entries)) renderVaultList(res.entries);
+                } finally {
+                  delBtn.disabled = false;
+                }
+              });
+              row.append(info, delBtn);
+              vaultListEl.appendChild(row);
+            }
+          };
+
+          vaultBox.append(vaultHdr, vaultListEl);
+
+          card.append(mainRow, divider, streamRow, keyBox, vaultDivider, vaultBox);
           host.insertBefore(card, host.firstChild);
           ipc.invoke('ag-ko-computer-use-get-settings').then(applyVisual).catch(() => applyVisual({ enabled: true, streamingEnabled: false, hasApiKey: false, apiKeyMasked: '', running: false, elevated: false }));
+          ipc.invoke('ag-ko-secure-login-list').then(res => renderVaultList(res?.entries)).catch(() => renderVaultList([]));
         }
       } catch {}
     }

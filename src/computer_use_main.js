@@ -391,6 +391,7 @@ function startSecureLoginBridge() {
         const pending = secureVault.createPendingRequest({
           label: body.label,
           domain: body.domain,
+          mode: 'desktop',
           usernameX: body.usernameX,
           usernameY: body.usernameY,
           passwordX: body.passwordX,
@@ -398,6 +399,48 @@ function startSecureLoginBridge() {
           submitX: body.submitX,
           submitY: body.submitY,
           pressEnter: body.pressEnter !== false,
+          timeoutMs: timeoutSec * 1000,
+        });
+        ensureRelayWatcher();
+        broadcastToLocalWindows('ag-ko-secure-login-request', pending.publicRequest);
+        const result = await pending.promise;
+        broadcastToLocalWindows('ag-ko-secure-login-resolved', { requestId: pending.requestId });
+        if (secureVault.listPendingRequests().length === 0) stopRelayWatcher();
+        return sendJson(200, result);
+      }
+
+      // AntigravityChromeExt 로컬 Node MCP 브릿지 전용 (127.0.0.1 + Bearer 토큰 인증 통과 시에만 허용, 로그 0건)
+      if (req.method === 'POST' && req.url === '/vault/chrome_resolve') {
+        const body = await readJsonBody(req);
+        const vaultId = typeof body?.vaultId === 'string' ? body.vaultId.trim() : '';
+        if (!vaultId) return sendJson(400, { ok: false, error: 'MISSING_VAULT_ID', message: 'vaultId가 필요합니다.' });
+        let entry;
+        try {
+          entry = secureVault.getDecryptedEntry(vaultId);
+        } catch (err) {
+          return sendJson(500, { ok: false, error: err?.code || 'DECRYPT_FAILED', message: err?.message || '복호화에 실패했습니다.' });
+        }
+        if (!entry) return sendJson(404, { ok: false, error: 'VAULT_NOT_FOUND', message: '저장된 보안 로그인을 찾을 수 없습니다.' });
+        const payloadOut = {
+          ok: true,
+          vaultId: entry.id,
+          username: entry.username,
+          password: entry.password,
+        };
+        entry.username = '';
+        entry.password = '';
+        return sendJson(200, payloadOut);
+      }
+
+      if (req.method === 'POST' && req.url === '/vault/chrome_request') {
+        const body = await readJsonBody(req);
+        const timeoutSec = typeof body?.timeoutSeconds === 'number' && Number.isFinite(body.timeoutSeconds)
+          ? Math.min(300, Math.max(10, Math.round(body.timeoutSeconds)))
+          : 180;
+        const pending = secureVault.createPendingRequest({
+          label: body.label,
+          domain: body.domain,
+          mode: 'chrome',
           timeoutMs: timeoutSec * 1000,
         });
         ensureRelayWatcher();
@@ -468,6 +511,26 @@ async function handleSecureLoginSubmit(payload) {
         };
         return outcome;
       }
+    }
+
+    if (pending.mode === 'chrome') {
+      // 크롬 확장 브릿지(CDP)가 실제 DOM 입력을 수행하므로 pending.resolve()에만 자격 증명을 전달하고,
+      // 렌더러 IPC 반환값에는 실제 입력 완료 전임을 명확히 구분(filled: false, relayed: true)하며 원문은 비노출한다.
+      outcome = {
+        ok: true,
+        vaultId: savedMeta ? savedMeta.id : null,
+        saved: Boolean(savedMeta),
+        username,
+        password,
+      };
+      return {
+        ok: true,
+        vaultId: savedMeta ? savedMeta.id : null,
+        saved: Boolean(savedMeta),
+        filled: false,
+        relayed: true,
+        entries: secureVault.listMetadata(),
+      };
     }
 
     if (!await checkExistingWorkerAlive()) {

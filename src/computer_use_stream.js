@@ -147,6 +147,7 @@ const ALLOWED_TOOLS = new Set([
 ]);
 
 const ALLOWED_MOUSE_BUTTONS = new Set(['left', 'right', 'middle']);
+const ALLOWED_FINISH_STATUSES = new Set(['completed', 'blocked', 'error']);
 
 function maskApiKey(key) {
   const s = typeof key === 'string' ? key.trim() : '';
@@ -186,25 +187,37 @@ function redactSecrets(input, secret, seen = new WeakSet()) {
   }
   const out = {};
   for (const [k, v] of Object.entries(input)) {
-    out[k] = redactSecrets(v, secret, seen);
+    const safeKey = redactSecretString(k, secret);
+    out[safeKey] = redactSecrets(v, secret, seen);
   }
   return out;
 }
 
+function isStrictFiniteNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isStrictInteger(v) {
+  return typeof v === 'number' && Number.isInteger(v);
+}
+
 function resolveScreenBounds(statusRes) {
   const vs = statusRes?.virtualScreen;
-  const left = typeof vs?.left === 'number' && Number.isFinite(vs.left) ? vs.left : 0;
-  const top = typeof vs?.top === 'number' && Number.isFinite(vs.top) ? vs.top : 0;
-  const width = typeof vs?.width === 'number' && Number.isFinite(vs.width) && vs.width > 0 ? vs.width : 1920;
-  const height = typeof vs?.height === 'number' && Number.isFinite(vs.height) && vs.height > 0 ? vs.height : 1080;
+  const left = isStrictFiniteNumber(vs?.left) ? vs.left : 0;
+  const top = isStrictFiniteNumber(vs?.top) ? vs.top : 0;
+  const width = isStrictFiniteNumber(vs?.width) && vs.width > 0 ? vs.width : 1920;
+  const height = isStrictFiniteNumber(vs?.height) && vs.height > 0 ? vs.height : 1080;
   return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
-function isValidCoord(x, y, bounds) {
-  return typeof x === 'number' && Number.isFinite(x)
-    && typeof y === 'number' && Number.isFinite(y)
-    && x >= bounds.left && x <= bounds.right
-    && y >= bounds.top && y <= bounds.bottom;
+function resolveCoord(x, y, bounds) {
+  if (!isStrictFiniteNumber(x) || !isStrictFiniteNumber(y)) return null;
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  // 반올림된 정수 좌표가 배타적 상한 [left, left + width), [top, top + height) 안에 있어야 한다.
+  if (rx < bounds.left || rx >= bounds.left + bounds.width) return null;
+  if (ry < bounds.top || ry >= bounds.top + bounds.height) return null;
+  return { x: rx, y: ry };
 }
 
 function validateToolCall(name, rawArgs, bounds) {
@@ -215,56 +228,60 @@ function validateToolCall(name, rawArgs, bounds) {
 
   switch (name) {
     case 'click': {
-      if (!isValidCoord(args.x, args.y, bounds)) {
+      const pt = resolveCoord(args.x, args.y, bounds);
+      if (!pt) {
         return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'click 좌표(x, y)가 유효한 화면 범위를 벗어났습니다.' };
       }
-      const button = args.button === undefined ? 'left' : String(args.button);
-      if (!ALLOWED_MOUSE_BUTTONS.has(button)) {
-        return { ok: false, error: 'INVALID_TOOL_ARGS', message: `허용되지 않은 마우스 버튼입니다: ${button}` };
+      let button = 'left';
+      if (args.button !== undefined) {
+        if (typeof args.button !== 'string' || !ALLOWED_MOUSE_BUTTONS.has(args.button)) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: `허용되지 않은 마우스 버튼입니다: ${String(args.button)}` };
+        }
+        button = args.button;
       }
-      const clicks = args.clicks === undefined ? 1 : Number(args.clicks);
-      if (!Number.isInteger(clicks) || clicks < 1 || clicks > 3) {
-        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'click 횟수(clicks)는 1..3 정수여야 합니다.' };
+      let clicks = 1;
+      if (args.clicks !== undefined) {
+        if (!isStrictInteger(args.clicks) || args.clicks < 1 || args.clicks > 3) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'click 횟수(clicks)는 1..3 정수여야 합니다.' };
+        }
+        clicks = args.clicks;
       }
-      return { ok: true, args: { x: Math.round(args.x), y: Math.round(args.y), button, clicks } };
+      return { ok: true, args: { x: pt.x, y: pt.y, button, clicks } };
     }
     case 'mouse_move': {
-      if (!isValidCoord(args.x, args.y, bounds)) {
+      const pt = resolveCoord(args.x, args.y, bounds);
+      if (!pt) {
         return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'mouse_move 좌표(x, y)가 유효한 화면 범위를 벗어났습니다.' };
       }
-      return { ok: true, args: { x: Math.round(args.x), y: Math.round(args.y) } };
+      return { ok: true, args: { x: pt.x, y: pt.y } };
     }
     case 'drag': {
-      if (!isValidCoord(args.fromX, args.fromY, bounds) || !isValidCoord(args.toX, args.toY, bounds)) {
+      const from = resolveCoord(args.fromX, args.fromY, bounds);
+      const to = resolveCoord(args.toX, args.toY, bounds);
+      if (!from || !to) {
         return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'drag 시작/종료 좌표가 유효한 화면 범위를 벗어났습니다.' };
       }
-      const out = {
-        fromX: Math.round(args.fromX),
-        fromY: Math.round(args.fromY),
-        toX: Math.round(args.toX),
-        toY: Math.round(args.toY),
-      };
+      const out = { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
       if (args.durationMs !== undefined) {
-        const dur = Number(args.durationMs);
-        if (!Number.isFinite(dur) || dur < 50 || dur > 5000) {
-          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'drag durationMs는 50..5000 범위여야 합니다.' };
+        if (!isStrictFiniteNumber(args.durationMs) || args.durationMs < 50 || args.durationMs > 5000) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'drag durationMs는 50..5000 범위의 숫자여야 합니다.' };
         }
-        out.durationMs = Math.round(dur);
+        out.durationMs = Math.round(args.durationMs);
       }
       return { ok: true, args: out };
     }
     case 'scroll': {
-      const deltaY = Number(args.deltaY);
-      if (!Number.isFinite(deltaY) || Math.abs(deltaY) > 2400) {
+      if (!isStrictFiniteNumber(args.deltaY) || Math.abs(args.deltaY) > 2400) {
         return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'scroll deltaY는 -2400..2400 범위의 유한 숫자여야 합니다.' };
       }
-      const out = { deltaY: Math.round(deltaY) };
+      const out = { deltaY: Math.round(args.deltaY) };
       if (args.x !== undefined || args.y !== undefined) {
-        if (!isValidCoord(args.x, args.y, bounds)) {
+        const pt = resolveCoord(args.x, args.y, bounds);
+        if (!pt) {
           return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'scroll 좌표(x, y)가 유효한 화면 범위를 벗어났습니다.' };
         }
-        out.x = Math.round(args.x);
-        out.y = Math.round(args.y);
+        out.x = pt.x;
+        out.y = pt.y;
       }
       return { ok: true, args: out };
     }
@@ -283,11 +300,10 @@ function validateToolCall(name, rawArgs, bounds) {
     case 'focus_window': {
       const out = {};
       if (args.hwnd !== undefined) {
-        const hwnd = Number(args.hwnd);
-        if (!Number.isInteger(hwnd) || hwnd <= 0) {
+        if (!isStrictInteger(args.hwnd) || args.hwnd <= 0) {
           return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'focus_window의 hwnd는 양의 정수여야 합니다.' };
         }
-        out.hwnd = hwnd;
+        out.hwnd = args.hwnd;
       }
       if (args.titleContains !== undefined) {
         if (typeof args.titleContains !== 'string' || !args.titleContains.trim() || args.titleContains.length > 200) {
@@ -303,15 +319,26 @@ function validateToolCall(name, rawArgs, bounds) {
     case 'list_windows':
       return { ok: true, args: {} };
     case 'wait': {
-      const ms = Number(args.ms);
-      if (!Number.isFinite(ms) || ms < 0 || ms > 5000) {
-        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'wait ms는 0..5000 범위여야 합니다.' };
+      if (!isStrictFiniteNumber(args.ms) || args.ms < 0 || args.ms > 5000) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'wait ms는 0..5000 범위의 숫자여야 합니다.' };
       }
-      return { ok: true, args: { ms: Math.round(ms) } };
+      return { ok: true, args: { ms: Math.round(args.ms) } };
     }
     case 'finish_task': {
-      const status = typeof args.status === 'string' && args.status.trim() ? args.status.trim() : 'completed';
-      const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim() : '작업을 완료했습니다.';
+      let status = 'completed';
+      if (args.status !== undefined) {
+        if (typeof args.status !== 'string' || !ALLOWED_FINISH_STATUSES.has(args.status.trim())) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'finish_task status는 completed/blocked/error 중 하나여야 합니다.' };
+        }
+        status = args.status.trim();
+      }
+      let summary = '작업을 완료했습니다.';
+      if (args.summary !== undefined) {
+        if (typeof args.summary !== 'string') {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'finish_task summary는 문자열이어야 합니다.' };
+        }
+        if (args.summary.trim()) summary = args.summary.trim();
+      }
       return { ok: true, args: { status, summary } };
     }
     default:
@@ -386,7 +413,8 @@ function connectLiveModel({ apiKey, model, systemInstruction, connectTimeoutMs =
       return;
     }
     const cleanModel = model.startsWith('models/') ? model : `models/${model}`;
-    // URL 쿼리(?key=...) 대신 x-goog-api-key 헤더로 인증해 URL/에러/로그에 API 키 원문이 절대 남지 않게 한다.
+    // Node.js 22+ undici WebSocketInit 확장({ headers }) 계약으로 x-goog-api-key 헤더 인증을 강제한다.
+    // URL 쿼리(?key=...) 폴백은 시크릿 노출 위험이 있으므로 절대 허용하지 않고, 미지원 런타임은 즉시 거부한다.
     const url = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
     let settled = false;
     let ws;
@@ -402,7 +430,14 @@ function connectLiveModel({ apiKey, model, systemInstruction, connectTimeoutMs =
       ws = new WebSocketImpl(url, { headers: { 'x-goog-api-key': apiKey } });
     } catch (err) {
       clearTimeout(timer);
-      reject(new Error(redactSecrets(err?.message || String(err), apiKey)));
+      const isHeaderUnsupported = err instanceof SyntaxError || err instanceof TypeError;
+      const outErr = new Error(
+        isHeaderUnsupported
+          ? '현재 런타임 WebSocket이 x-goog-api-key 헤더 옵션을 지원하지 않습니다. (Node 22+ / Electron Node 22+ 필요)'
+          : redactSecrets(err?.message || String(err), apiKey)
+      );
+      if (isHeaderUnsupported) outErr.code = 'WEBSOCKET_HEADERS_UNSUPPORTED';
+      reject(outErr);
       return;
     }
 
@@ -530,8 +565,46 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
     } catch {}
   };
 
-  // 1) 워커 상태 확인
-  const statusRes = await callWorker('status', {});
+  const callWorkerWithinDeadline = async (action, params) => {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) {
+      const err = new Error(`제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`);
+      err.code = 'TIMEOUT';
+      throw err;
+    }
+    let timer = null;
+    try {
+      return await Promise.race([
+        trackInFlight(callWorker(action, params)),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const err = new Error(`제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`);
+            err.code = 'TIMEOUT';
+            reject(err);
+          }, remainingMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  // 1) 워커 상태 확인 (공통 deadlineMs 예산 적용)
+  let statusRes;
+  try {
+    statusRes = await callWorkerWithinDeadline('status', {});
+  } catch (err) {
+    if (err && err.code === 'TIMEOUT') {
+      return {
+        ok: false,
+        completed: false,
+        error: 'TIMEOUT',
+        status: 'timeout',
+        summary: err.message,
+      };
+    }
+    throw err;
+  }
   if (!statusRes || statusRes.ok === false) {
     return {
       ok: false,
@@ -553,17 +626,21 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
   // 초기 캡처부터 전체 세션 종료까지 try/finally로 감싸 예외 시에도 end_session 정리를 보장한다.
   try {
-    if (Date.now() >= deadlineMs) {
-      return {
-        ok: false,
-        completed: false,
-        error: 'TIMEOUT',
-        status: 'timeout',
-        summary: `제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`,
-      };
+    let firstShot;
+    try {
+      firstShot = await callWorkerWithinDeadline('screenshot', shotParams);
+    } catch (err) {
+      if (err && err.code === 'TIMEOUT') {
+        return {
+          ok: false,
+          completed: false,
+          error: 'TIMEOUT',
+          status: 'timeout',
+          summary: err.message,
+        };
+      }
+      throw err;
     }
-
-    const firstShot = await trackInFlight(callWorker('screenshot', shotParams));
     if (!firstShot || firstShot.ok === false || !firstShot.path) {
       return {
         ok: false,
@@ -602,11 +679,19 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
           apiKey,
           model: candidate,
           systemInstruction,
-          connectTimeoutMs: Math.min(12000, Math.max(1000, remainingMs)),
+          connectTimeoutMs: Math.min(12000, remainingMs),
           WebSocketImpl,
         });
         break;
       } catch (err) {
+        if (err && err.code === 'WEBSOCKET_HEADERS_UNSUPPORTED') {
+          return {
+            ok: false,
+            completed: false,
+            error: 'WEBSOCKET_HEADERS_UNSUPPORTED',
+            message: err.message,
+          };
+        }
         connectErrors.push(redactSecrets(err?.message || String(err), apiKey));
       }
     }
@@ -931,8 +1016,8 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
     return await donePromise;
   } finally {
-    // 진행 중인 워커 요청이 정착(최대 2.5초)된 뒤 end_session으로 오버레이·커서를 안전하게 정리한다.
-    await settleInFlight(2500);
+    // 최대 단일 액션(drag/wait <= 5000ms) 포함 진행 중 워커 요청이 정착(최대 6초)된 뒤 end_session으로 정리한다.
+    await settleInFlight(6000);
     await cleanupSession();
   }
 }

@@ -2975,39 +2975,16 @@
     }
 
     let cuSettingBusy = false;
-    function injectComputerUseSettingToggle() {
-      try {
-        const isSettingsRoute = /\/settings(?:\/|$|\?)/i.test(location.pathname || '');
-        const containers = [];
-        if (isSettingsRoute) {
-          const main = document.querySelector('main, [role="main"]');
-          if (main) containers.push(main);
-        }
-        const dialogs = document.querySelectorAll('[role="dialog"]');
-        for (let i = 0; i < dialogs.length; i++) {
-          const d = dialogs[i];
-          if (d.closest('#ag-ko-ct-group, #ag-ko-proj-pane, .ag-proj-modal-bg')) continue;
-          const h = d.querySelector('h1, h2, h3');
-          const ht = (h?.textContent || '').trim();
-          if (/^(?:설정|환경설정|Settings|Preferences)$/i.test(ht) || d.querySelector('[role="switch"]')) {
-            containers.push(d);
-          }
-        }
-        for (let i = 0; i < containers.length; i++) {
-          const root = containers[i];
-          if (!root || root.querySelector('[data-ag-cu-setting="1"]')) continue;
-          // 설정 본문(스위치나 섹션 리스트가 있는 영역) 탐색
-          const firstSwitch = root.querySelector('[role="switch"], input[type="checkbox"]');
-          const host = (firstSwitch && (firstSwitch.closest('section, [class*="space-y-"], [class*="flex-col"]') || firstSwitch.parentElement?.parentElement))
-            || root.querySelector('[class*="overflow-y-auto"], section')
-            || root;
-          if (!host || host.querySelector('[data-ag-cu-setting="1"]')) continue;
+    let cuSettingsModalEl = null;
+    let cuSettingsModalKeyHandler = null;
+    const CU_SETTINGS_EXCLUDE_SEL = '[data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid="conversation-list-sidebar"], #ag-ko-ct-group, #ag-ko-proj-pane, .ag-proj-modal-bg, [data-ag-cu-modal="1"]';
+    const CU_SETTINGS_HEADING_RE = /^(?:설정|환경설정|일반|계정|에이전트|에이전트\s*설정|모양|알림|알림\s*환경설정|고급\s*설정|브라우저|단축키|원격\s*제어|Settings|Preferences|General|Account|Accounts|Agent|Agent\s+Settings|Appearance|Notifications|Notification\s+Preferences|Advanced\s+Settings|Browser|Keyboard\s+Shortcuts|Remote\s+Control|MCP)$/i;
 
-          const isEn = detectAppLang() === 'en';
-          const card = document.createElement('div');
-          card.setAttribute('data-ag-cu-setting', '1');
-          card.setAttribute('data-ag-ko-skip', '1');
-          card.style.cssText = 'display:flex;flex-direction:column;gap:12px;padding:12px 14px;margin:8px 0 12px;border-radius:10px;border:1px solid rgba(129,140,248,0.28);background:rgba(99,102,241,0.08);box-sizing:border-box;';
+    function buildComputerUseSettingsCard(isEn) {
+      const card = document.createElement('div');
+      card.setAttribute('data-ag-cu-setting', '1');
+      card.setAttribute('data-ag-ko-skip', '1');
+      card.style.cssText = 'display:flex;flex-direction:column;gap:12px;padding:12px 14px;margin:8px 0 12px;border-radius:10px;border:1px solid rgba(129,140,248,0.28);background:rgba(99,102,241,0.08);box-sizing:border-box;';
 
           const makeSwitch = (checked) => {
             const btn = document.createElement('button');
@@ -3344,9 +3321,188 @@
           vaultBox.append(vaultHdr, vaultListEl);
 
           card.append(mainRow, divider, streamRow, keyBox, vaultDivider, vaultBox);
-          host.insertBefore(card, host.firstChild);
           ipc.invoke('ag-ko-computer-use-get-settings').then(applyVisual).catch(() => applyVisual({ enabled: true, streamingEnabled: false, hasApiKey: false, apiKeyMasked: '', running: false, elevated: false }));
           ipc.invoke('ag-ko-secure-login-list').then(res => renderVaultList(res?.entries)).catch(() => renderVaultList([]));
+          return card;
+    }
+
+    function closeComputerUseSettingsModal() {
+      if (cuSettingsModalKeyHandler) {
+        try { document.removeEventListener('keydown', cuSettingsModalKeyHandler); } catch {}
+        cuSettingsModalKeyHandler = null;
+      }
+      if (cuSettingsModalEl) {
+        cuSettingsModalEl.remove();
+        cuSettingsModalEl = null;
+      }
+      try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility')); } catch {}
+    }
+
+    function openComputerUseSettingsModal() {
+      if (!document.body) return;
+      closeComputerUseSettingsModal();
+      const isEn = detectAppLang() === 'en';
+
+      const backdrop = document.createElement('div');
+      backdrop.setAttribute('data-ag-ko-modal-open', '1');
+      backdrop.setAttribute('data-ag-cu-modal', '1');
+      backdrop.setAttribute('data-ag-ko-skip', '1');
+      backdrop.style.cssText = 'position:fixed;inset:0;z-index:100005;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.68);backdrop-filter:blur(4px);padding:16px;box-sizing:border-box;';
+
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.style.cssText = 'width:100%;max-width:520px;max-height:85vh;overflow-y:auto;border-radius:14px;border:1px solid rgba(129,140,248,0.42);background:#0f172a;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.55);padding:16px 18px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;';
+
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;';
+      const title = document.createElement('div');
+      title.style.cssText = 'font-size:14.5px;font-weight:700;color:#f8fafc;';
+      title.textContent = isEn ? 'Computer Use Settings' : '컴퓨터 사용 설정';
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.setAttribute('aria-label', isEn ? 'Close' : '닫기');
+      closeBtn.textContent = '✕';
+      closeBtn.style.cssText = 'width:28px;height:28px;border-radius:7px;border:1px solid rgba(148,163,184,0.28);background:rgba(30,41,59,0.75);color:#cbd5e1;font-size:13px;cursor:pointer;';
+      closeBtn.addEventListener('click', closeComputerUseSettingsModal);
+      hdr.append(title, closeBtn);
+
+      backdrop.addEventListener('click', ev => {
+        if (ev && ev.target === backdrop) closeComputerUseSettingsModal();
+      });
+
+      cuSettingsModalKeyHandler = ev => {
+        if (ev && ev.key === 'Escape' && cuSettingsModalEl === backdrop) {
+          closeComputerUseSettingsModal();
+        }
+      };
+      document.addEventListener('keydown', cuSettingsModalKeyHandler);
+
+      const card = buildComputerUseSettingsCard(isEn);
+      dialog.append(hdr, card);
+      backdrop.appendChild(dialog);
+      document.body.appendChild(backdrop);
+      cuSettingsModalEl = backdrop;
+      try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility')); } catch {}
+    }
+
+    function injectComputerUseSidebarShortcut() {
+      try {
+        if (document.querySelector('[data-ag-cu-sidebar-btn="1"]')) return;
+        const sidebar = document.querySelector('[data-testid="conversation-list-sidebar"]')
+          || document.querySelector('aside, nav');
+        if (!sidebar || sidebar.closest('[data-testid="conversation-view"]')) return;
+        const btns = sidebar.querySelectorAll('button, a, [role="button"]');
+        let settingsBtn = null;
+        for (let i = 0; i < btns.length; i++) {
+          const b = btns[i];
+          if (!b || b.closest('#ag-ko-ct-group')) continue;
+          const t = String(b.textContent || '').replace(/\s+/g, ' ').trim();
+          const a = String(b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          if (/^(?:⚙\s*)?(?:설정|환경설정|Settings|Preferences)$/i.test(t) || /^(?:설정|환경설정|Settings|Preferences)$/i.test(a)) {
+            settingsBtn = b;
+            break;
+          }
+        }
+        if (!settingsBtn || !settingsBtn.parentElement) return;
+        const isEn = detectAppLang() === 'en';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-ag-cu-sidebar-btn', '1');
+        btn.setAttribute('data-ag-ko-skip', '1');
+        btn.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;margin:2px 0 4px;border-radius:8px;border:1px solid rgba(129,140,248,0.28);background:rgba(99,102,241,0.1);color:#e2e8f0;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-align:left;box-sizing:border-box;';
+        btn.textContent = isEn ? '🖥 Computer Use' : '🖥 컴퓨터 사용';
+        btn.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openComputerUseSettingsModal();
+        });
+        settingsBtn.parentElement.insertBefore(btn, settingsBtn);
+      } catch {}
+    }
+
+    function injectComputerUseSettingToggle() {
+      try {
+        injectComputerUseSidebarShortcut();
+        const isSettingsRoute = /\/(?:settings|preferences)(?:\/|$|\?)/i.test(location.pathname || '')
+          || /[?&](?:tab|view|modal)=settings/i.test(location.search || '');
+        const containers = [];
+        const seen = new Set();
+        const addContainer = (el) => {
+          if (!el || seen.has(el)) return;
+          if (el.closest && el.closest(CU_SETTINGS_EXCLUDE_SEL)) return;
+          if (el.querySelector && el.querySelector('[data-testid="conversation-view"]')) return;
+          seen.add(el);
+          containers.push(el);
+        };
+
+        // 1) 설정 라우트(/settings, /preferences 등): <main>이 없는 div 레이아웃도 폴백 탐색
+        if (isSettingsRoute) {
+          const main = document.querySelector('main, [role="main"]');
+          if (main) {
+            addContainer(main);
+          } else {
+            const scrollPanes = document.querySelectorAll('[class*="overflow-y-auto"], section, [class*="max-w-"]');
+            for (let i = 0; i < scrollPanes.length; i++) {
+              const p = scrollPanes[i];
+              if (p.closest && p.closest(CU_SETTINGS_EXCLUDE_SEL)) continue;
+              if (p.querySelector && p.querySelector('[data-testid="conversation-view"]')) continue;
+              if (p.querySelector('h1, h2, h3, [role="switch"], input[type="checkbox"]')) {
+                addContainer(p);
+                break;
+              }
+            }
+          }
+        }
+
+        // 2) 설정 모달([role="dialog"], [aria-modal="true"]): 첫 헤딩뿐 아니라 전체 탭 헤딩·스위치 확인
+        const dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]');
+        for (let i = 0; i < dialogs.length; i++) {
+          const d = dialogs[i];
+          if (d.closest && d.closest(CU_SETTINGS_EXCLUDE_SEL)) continue;
+          const headings = d.querySelectorAll('h1, h2, h3, [role="heading"]');
+          let matchedHeading = false;
+          for (let j = 0; j < headings.length; j++) {
+            const ht = (headings[j]?.textContent || '').trim();
+            if (CU_SETTINGS_HEADING_RE.test(ht)) { matchedHeading = true; break; }
+          }
+          if (matchedHeading || d.querySelector('[role="switch"]')) {
+            addContainer(d);
+          }
+        }
+
+        // 3) 비-다이얼로그 설정 패널(div 페이지/오버레이): 일반 대화 화면(conversation-view)은 엄격 제외
+        if (containers.length === 0) {
+          const headings = document.querySelectorAll('h1, h2, h3');
+          for (let i = 0; i < headings.length; i++) {
+            const h = headings[i];
+            if (!h || (h.closest && h.closest(CU_SETTINGS_EXCLUDE_SEL))) continue;
+            const ht = (h.textContent || '').trim();
+            if (!CU_SETTINGS_HEADING_RE.test(ht)) continue;
+            const panel = h.closest('main, [role="main"], [class*="overflow-y-auto"], section') || h.parentElement;
+            if (!panel || (panel.closest && panel.closest(CU_SETTINGS_EXCLUDE_SEL))) continue;
+            if (panel.querySelector('[data-testid="conversation-view"]')) continue;
+            const hasSettingsControls = Boolean(panel.querySelector('[role="switch"], input[type="checkbox"], select, [role="tablist"], [role="tab"]'));
+            if (hasSettingsControls) {
+              addContainer(panel);
+              break;
+            }
+          }
+        }
+
+        for (let i = 0; i < containers.length; i++) {
+          const root = containers[i];
+          if (!root || root.querySelector('[data-ag-cu-setting="1"]')) continue;
+          // 설정 본문(스위치나 섹션 리스트가 있는 영역) 탐색
+          const firstSwitch = root.querySelector('[role="switch"], input[type="checkbox"]');
+          const host = (firstSwitch && (firstSwitch.closest('section, [class*="space-y-"], [class*="flex-col"]') || firstSwitch.parentElement?.parentElement))
+            || root.querySelector('[class*="overflow-y-auto"], section')
+            || root;
+          if (!host || host.querySelector('[data-ag-cu-setting="1"]')) continue;
+          if (host.closest && host.closest(CU_SETTINGS_EXCLUDE_SEL)) continue;
+
+          const card = buildComputerUseSettingsCard(detectAppLang() === 'en');
+          host.insertBefore(card, host.firstChild);
         }
       } catch {}
     }

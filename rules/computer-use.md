@@ -11,8 +11,13 @@
   - 일반 컴퓨터사용 작업에서는 **절대 `computer_stream_run`을 자동 호출하지 않는다.**
   - **오직 사용자가 `/stream-cu <목표>`로 명시적으로 호출했을 때만** `computer_stream_status`로 옵션 ON 및 Gemini API Key 설정 여부를 먼저 확인한 뒤 `computer_stream_run`을 실행한다.
   - 미설정(`DISABLED` / `STREAMING_DISABLED` / `API_KEY_NOT_CONFIGURED`)이면 `설정 > 컴퓨터 사용` 안내 후 즉시 중단한다.
-- **보안 로그인 자동 입력 (`computer_login_list` / `computer_login_fill` / `computer_login_request`)**:
-  - 조작 도중 아이디·비밀번호 입력이 필요한 로그인 화면을 만나면 **절대 채팅창에 평문 비밀번호를 입력해 달라고 요청하지 않는다.**
-  - 먼저 `computer_login_list`로 저장된 보안 로그인 목록(Windows DPAPI 암호화 저장소)을 조회한다.
-  - 일치하는 항목(`vaultId`)이 있으면 `computer_login_fill`에 입력란 좌표(`usernameX/Y`, `passwordX/Y`, `submitX/Y` 또는 `pressEnter`)를 전달해 팝업 없이 즉시 자동 로그인한다.
-  - 저장된 항목이 없으면 `computer_login_request`를 호출해 데스크톱 앱 채팅창에 **`🔒 [사이트/앱명] 보안 로그인 입력`** 카드를 띄워 사용자가 암호화 모달로 안전하게 입력·재사용 저장하도록 안내한다.
+- **보안 로그인 자동 입력 (`computer_login_*` / `chrome_login_*`) 필수 사용**:
+  - 조작 도중 **로그인이 필요하거나 아이디·비밀번호 입력 화면**을 만나면 **절대 채팅창에 평문 비밀번호를 입력해 달라고 요구하거나 사용자에게 "직접 로그인해 주세요"라고 떠넘기지 않는다.** (`computer_type_text`, `chrome_fill` 등 평문 입력 도구로 비밀번호 입력 금지)
+  - **데스크톱 앱 / 컴퓨터사용 (`antigravity-computer-use`)**:
+    1. 먼저 `computer_login_list`로 Windows DPAPI 암호화 저장소 목록을 조회한다.
+    2. 일치하는 항목(`vaultId`)이 있으면 `computer_login_fill`에 입력란 좌표(`usernameX/Y`, `passwordX/Y`, `submitX/Y` 또는 `pressEnter`)를 전달해 팝업 없이 즉시 자동 로그인한다.
+    3. 저장된 항목이 없으면 **반드시 `computer_login_request`**를 호출해 PC 로컬·PC 원격·모바일 채팅창에 **`🔒 [사이트/앱명] 보안 로그인 입력`** 카드를 띄워 사용자가 암호화 모달로 안전하게 입력·재사용 저장하도록 한다.
+  - **크롬 확장 (`antigravity-chrome`)**:
+    1. 먼저 `chrome_login_list`로 저장된 보안 로그인 목록을 조회한다.
+    2. 일치하는 항목이 있으면 `chrome_login_fill`로 즉시 자동 로그인하고, 없으면 **반드시 `chrome_login_request`**로 암호화 입력 모달을 요청한다.
+  - **예외**: 2단계 인증(2FA/OTP·SMS 인증번호), CAPTCHA/봇 검증, OAuth 본인인증 팝업·결제만 사용자 개입을 요청한다.

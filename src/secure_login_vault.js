@@ -309,6 +309,7 @@ function createSecureLoginVault({
       requestId,
       label: cleanLabel,
       domain: cleanDomain,
+      mode: spec.mode === 'chrome' ? 'chrome' : 'desktop',
       fillSpec,
       publicKeySpkiB64,
       privateKeyPem: privateKey,

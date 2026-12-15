@@ -126,6 +126,9 @@ public static class AgComputerUseNative
     private static extern short VkKeyScanW(char ch);
 
     [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
+
+    [DllImport("user32.dll")]
     private static extern bool SetSystemCursor(IntPtr hcur, uint id);
 
     [DllImport("user32.dll")]
@@ -160,6 +163,7 @@ public static class AgComputerUseNative
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
+    private const uint MAPVK_VK_TO_VSC = 0;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT { public int X; public int Y; }
@@ -203,7 +207,7 @@ public static class AgComputerUseNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
+    public struct KEYBDINPUT
     {
         public ushort wVk;
         public ushort wScan;
@@ -756,17 +760,42 @@ public static class AgComputerUseNative
         if (deltaX != 0) SendMouseFlag(MOUSEEVENTF_HWHEEL, unchecked((uint)deltaX));
     }
 
+    private static bool IsExtendedVirtualKey(ushort vk)
+    {
+        return vk == 0x21 || vk == 0x22 || vk == 0x23 || vk == 0x24
+            || vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28
+            || vk == 0x2C || vk == 0x2D || vk == 0x2E
+            || vk == 0x5B || vk == 0x5C
+            || vk == 0x6F
+            || vk == 0xA3 || vk == 0xA5;
+    }
+
+    // Windows Chrome은 SendInput의 하드웨어 스캔코드(wScan)와 확장 키 플래그(KEYEVENTF_EXTENDEDKEY)를
+    // 보고 KeyboardEvent.code를 생성한다. wScan=0이면 code=""가 되어 2048 같은 웹앱이 방향키/WASD를 무시한다.
+    public static KEYBDINPUT BuildKeyInput(ushort vk, bool keyUp)
+    {
+        KEYBDINPUT ki = new KEYBDINPUT();
+        ki.wVk = vk;
+        uint scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xFF;
+        // 한국어 103/106 키보드 레이아웃에서는 VK_RCONTROL(0xA3)/VK_RMENU(0xA5)의 MapVirtualKeyW 결과가 0일 수 있어
+        // 기본 Control(0x11)/Menu(0x12) 스캔코드 + KEYEVENTF_EXTENDEDKEY 조합으로 보완한다.
+        if (scan == 0 && vk == 0xA3) scan = MapVirtualKeyW(0x11, MAPVK_VK_TO_VSC) & 0xFF;
+        else if (scan == 0 && vk == 0xA5) scan = MapVirtualKeyW(0x12, MAPVK_VK_TO_VSC) & 0xFF;
+        ki.wScan = (ushort)scan;
+        uint flags = keyUp ? KEYEVENTF_KEYUP : 0;
+        if (IsExtendedVirtualKey(vk))
+        {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        ki.dwFlags = flags;
+        return ki;
+    }
+
     private static void SendVk(ushort vk, bool keyUp)
     {
         INPUT[] inp = new INPUT[1];
         inp[0].type = INPUT_KEYBOARD;
-        inp[0].U.ki.wVk = vk;
-        uint flags = keyUp ? KEYEVENTF_KEYUP : 0;
-        if (vk == 0x21 || vk == 0x22 || vk == 0x23 || vk == 0x24 || vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C)
-        {
-            flags |= KEYEVENTF_EXTENDEDKEY;
-        }
-        inp[0].U.ki.dwFlags = flags;
+        inp[0].U.ki = BuildKeyInput(vk, keyUp);
         SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
     }
 
@@ -810,9 +839,12 @@ public static class AgComputerUseNative
         switch (k)
         {
             case "ctrl": case "control": return 0x11;
+            case "rctrl": case "rcontrol": return 0xA3;
             case "alt": case "menu": return 0x12;
+            case "ralt": case "rmenu": return 0xA5;
             case "shift": return 0x10;
             case "win": case "meta": case "cmd": case "lwin": return 0x5B;
+            case "rwin": return 0x5C;
             case "enter": case "return": return 0x0D;
             case "tab": return 0x09;
             case "esc": case "escape": return 0x1B;

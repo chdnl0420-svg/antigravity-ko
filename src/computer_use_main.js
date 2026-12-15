@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {
   atomicWriteJson,
+  normalizeSettings,
   ensureLauncherExe,
   ensureDefaultSettings,
   syncRuntimeFiles: syncRuntimeFilesCore,
@@ -15,6 +16,17 @@ const {
   registerMcpInFile,
   setupComputerUse,
 } = require('./computer_use_setup');
+
+let maskApiKey;
+try {
+  ({ maskApiKey } = require('./computer_use_stream'));
+} catch {
+  maskApiKey = (k) => {
+    const s = typeof k === 'string' ? k.trim() : '';
+    if (!s) return '';
+    return s.length <= 8 ? '****' : `${s.slice(0, 4)}...${s.slice(-4)}`;
+  };
+}
 
 const RUNTIME_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'computer-use');
 const STATE_FILE = path.join(RUNTIME_DIR, 'worker.json');
@@ -29,16 +41,29 @@ function loadSettings() {
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-      if (parsed && typeof parsed.enabled === 'boolean') return { enabled: parsed.enabled };
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return normalizeSettings(parsed);
+      }
     }
   } catch {}
-  return { enabled: true }; // 기본 ON
+  return normalizeSettings({});
 }
 
-function saveSettings(next) {
-  const obj = { enabled: next?.enabled !== false };
-  atomicWriteJson(SETTINGS_FILE, obj);
-  return obj;
+function saveSettings(patch) {
+  const prev = loadSettings();
+  const merged = normalizeSettings({ ...prev, ...(patch && typeof patch === 'object' ? patch : {}) });
+  atomicWriteJson(SETTINGS_FILE, merged, { mode: 0o600 });
+  return merged;
+}
+
+function toPublicSettings(cfg) {
+  const norm = normalizeSettings(cfg);
+  return {
+    enabled: norm.enabled,
+    streamingEnabled: norm.streamingEnabled,
+    hasApiKey: norm.geminiApiKey.length > 0,
+    apiKeyMasked: maskApiKey(norm.geminiApiKey),
+  };
 }
 
 function syncRuntimeFiles() {
@@ -212,12 +237,14 @@ function isValidLocalSettingsSender(event) {
 
 if (ipcMain && typeof ipcMain.handle === 'function') {
   ipcMain.handle('ag-ko-computer-use-get-settings', async (event) => {
-    if (!isValidLocalSettingsSender(event)) return { enabled: true, running: false, elevated: false };
+    if (!isValidLocalSettingsSender(event)) {
+      return { enabled: true, streamingEnabled: false, hasApiKey: false, apiKeyMasked: '', running: false, elevated: false };
+    }
     const cfg = loadSettings();
     const running = await checkExistingWorkerAlive();
     const st = running ? readWorkerState() : null;
     return {
-      enabled: cfg.enabled,
+      ...toPublicSettings(cfg),
       running,
       elevated: Boolean(st && st.elevated),
     };
@@ -235,7 +262,29 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     const st = running ? readWorkerState() : null;
     return {
       ok: true,
-      enabled: cfg.enabled,
+      ...toPublicSettings(cfg),
+      running,
+      elevated: Boolean(st && st.elevated),
+    };
+  });
+
+  ipcMain.handle('ag-ko-computer-use-set-streaming', async (event, payload) => {
+    if (!isValidLocalSettingsSender(event)) return { ok: false };
+    const patch = {};
+    if (payload && typeof payload.streamingEnabled === 'boolean') {
+      patch.streamingEnabled = payload.streamingEnabled;
+    }
+    if (payload && payload.clearApiKey === true) {
+      patch.geminiApiKey = '';
+    } else if (payload && typeof payload.geminiApiKey === 'string') {
+      patch.geminiApiKey = payload.geminiApiKey.trim();
+    }
+    const cfg = saveSettings(patch);
+    const running = await checkExistingWorkerAlive();
+    const st = running ? readWorkerState() : null;
+    return {
+      ok: true,
+      ...toPublicSettings(cfg),
       running,
       elevated: Boolean(st && st.elevated),
     };
@@ -250,7 +299,9 @@ function init() {
       srcDir: __dirname,
       assetsDir: path.join(__dirname, '..', 'assets'),
       rulesDir: path.join(__dirname, '..', 'rules'),
+      skillsDir: path.join(__dirname, '..', 'skills'),
       fallbackRuleFile: path.join(__dirname, 'computer-use.md'),
+      fallbackSkillFile: path.join(__dirname, 'stream-cu-SKILL.md'),
       antigravityExe: process.execPath,
     });
   } catch (e) {

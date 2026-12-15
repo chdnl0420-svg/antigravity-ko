@@ -13,32 +13,50 @@ const SETTINGS_FILE = path.join(STATE_DIR, 'settings.json');
 const WORKER_SCRIPT = fs.existsSync(path.join(STATE_DIR, 'computer_use_worker.ps1'))
   ? path.join(STATE_DIR, 'computer_use_worker.ps1')
   : path.join(__dirname, 'computer_use_worker.ps1');
+const STREAM_MODULE_PATH = fs.existsSync(path.join(STATE_DIR, 'computer_use_stream.js'))
+  ? path.join(STATE_DIR, 'computer_use_stream.js')
+  : path.join(__dirname, 'computer_use_stream.js');
+
+let streamEngine = null;
+try {
+  streamEngine = require(STREAM_MODULE_PATH);
+} catch {
+  try { streamEngine = require('./computer_use_stream'); } catch {}
+}
 
 const CACHE_TTL_MS = 30 * 1000;
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 const READ_ONLY_ACTIONS = new Set(['status', 'screenshot', 'list_windows']);
 const UNREACHED_CONNECT_CODES = new Set(['ECONNREFUSED', 'ENOENT', 'EADDRNOTAVAIL']);
-let cachedEnabledMtime = -1;
-let cachedEnabledVal = true;
+let cachedSettingsMtime = -1;
+let cachedSettingsVal = { enabled: true, streamingEnabled: false, geminiApiKey: '' };
 let cachedWorker = null; // { state: object, expiresAt: number }
 
-function isComputerUseEnabled() {
+function readSettings() {
   try {
     const st = fs.statSync(SETTINGS_FILE);
-    if (st.mtimeMs === cachedEnabledMtime) {
-      return cachedEnabledVal;
+    if (st.mtimeMs === cachedSettingsMtime) {
+      return cachedSettingsVal;
     }
-    let val = true;
     const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    if (parsed && typeof parsed.enabled === 'boolean') val = parsed.enabled;
-    cachedEnabledMtime = st.mtimeMs;
-    cachedEnabledVal = val;
+    const val = {
+      enabled: parsed && typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      streamingEnabled: parsed?.streamingEnabled === true,
+      geminiApiKey: typeof parsed?.geminiApiKey === 'string' ? parsed.geminiApiKey.trim() : '',
+      streamingModel: typeof parsed?.streamingModel === 'string' ? parsed.streamingModel.trim() : '',
+    };
+    cachedSettingsMtime = st.mtimeMs;
+    cachedSettingsVal = val;
     return val;
   } catch {
-    cachedEnabledMtime = -1;
-    cachedEnabledVal = true;
-    return true; // 기본 ON
+    cachedSettingsMtime = -1;
+    cachedSettingsVal = { enabled: true, streamingEnabled: false, geminiApiKey: '', streamingModel: '' };
+    return cachedSettingsVal;
   }
+}
+
+function isComputerUseEnabled() {
+  return readSettings().enabled !== false;
 }
 
 function invalidateWorkerCache() {
@@ -432,6 +450,30 @@ const TOOLS = [
       required: ['steps'],
     },
   },
+  {
+    name: 'computer_stream_status',
+    description: 'Check whether Gemini Live API streaming computer use is enabled and configured (returns enabled, streamingEnabled, hasApiKey, apiKeyMasked, ready). Never exposes the raw API key.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'computer_stream_run',
+    description: 'Run a real-time Gemini Live API streaming computer-use session. NEVER call this tool automatically during normal computer-use tasks — 절대 자동 호출 금지, 오직 사용자가 `/stream-cu`로 명시 호출했을 때만 실행하세요. Requires enabled=true, streamingEnabled=true, and geminiApiKey configured in settings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: 'Clear goal for the streaming computer-use agent to accomplish.' },
+        fps: { type: 'number', description: 'Target screen streaming FPS (0.5..3, default: 1.5).' },
+        maxSeconds: { type: 'number', description: 'Maximum session duration in seconds (5..180, default: 60).' },
+        maxActions: { type: 'number', description: 'Maximum desktop actions to execute (1..120, default: 40).' },
+        monitor: { type: 'number', description: 'Optional monitor index to stream.' },
+        windowTitle: { type: 'string', description: 'Optional window title substring to crop and stream.' },
+        maxWidth: { type: 'number', description: 'Optional JPEG resize width cap in px (default: 960).' },
+        quality: { type: 'number', description: 'Optional JPEG quality 30..100 (default: 60).' },
+        inlineImage: { type: 'boolean', description: 'Return inline last screenshot image in MCP response (default: true).' },
+      },
+      required: ['goal'],
+    },
+  },
 ];
 
 const ACTION_MAP = {
@@ -490,6 +532,123 @@ async function handleMcpRequest(msg) {
   }
   if (method === 'tools/call') {
     const toolName = params?.name;
+    const args = (params && params.arguments && typeof params.arguments === 'object') ? params.arguments : {};
+
+    if (toolName === 'computer_stream_status') {
+      const settings = readSettings();
+      const gate = streamEngine
+        ? streamEngine.getStreamingGateStatus(settings)
+        : {
+            ok: false,
+            ready: false,
+            enabled: settings.enabled,
+            streamingEnabled: settings.streamingEnabled,
+            hasApiKey: Boolean(settings.geminiApiKey),
+            apiKeyMasked: '',
+            error: 'STREAM_ENGINE_MISSING',
+            message: 'computer_use_stream.js 모듈을 찾을 수 없습니다.',
+          };
+      const payload = {
+        ok: true,
+        enabled: gate.enabled,
+        streamingEnabled: gate.streamingEnabled,
+        hasApiKey: gate.hasApiKey,
+        apiKeyMasked: gate.apiKeyMasked,
+        ready: gate.ready,
+        model: gate.model,
+        error: gate.error,
+        message: gate.message,
+        settingsPath: SETTINGS_FILE,
+      };
+      writeMcpMessage({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+        },
+      });
+      return;
+    }
+
+    if (toolName === 'computer_stream_run') {
+      const settings = readSettings();
+      const inlineImage = (args.inlineImage !== false) && (args.screenshotInline !== false);
+      if (!streamEngine) {
+        writeMcpMessage({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: false,
+                error: 'STREAM_ENGINE_MISSING',
+                message: 'computer_use_stream.js 모듈을 찾을 수 없습니다.',
+                settingsPath: SETTINGS_FILE,
+              }, null, 2),
+            }],
+          },
+        });
+        return;
+      }
+      const gate = streamEngine.getStreamingGateStatus(settings);
+      if (!gate.ready) {
+        writeMcpMessage({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: false,
+                error: gate.error,
+                message: gate.message,
+                enabled: gate.enabled,
+                streamingEnabled: gate.streamingEnabled,
+                hasApiKey: gate.hasApiKey,
+                apiKeyMasked: gate.apiKeyMasked,
+                ready: false,
+                settingsPath: SETTINGS_FILE,
+              }, null, 2),
+            }],
+          },
+        });
+        return;
+      }
+      try {
+        const res = await streamEngine.runStreamingComputerUse({
+          goal: args.goal,
+          callWorker,
+          callEndSession,
+          settings,
+          options: args,
+        });
+        writeMcpMessage({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: res && res.ok === false ? true : undefined,
+            content: buildToolResultContent(res, inlineImage),
+          },
+        });
+      } catch (err) {
+        const safeErr = streamEngine.redactSecrets
+          ? streamEngine.redactSecrets(err && err.message ? err.message : String(err), settings.geminiApiKey)
+          : String(err && err.message ? err.message : err);
+        writeMcpMessage({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: `Error: ${safeErr}` }],
+          },
+        });
+      }
+      return;
+    }
+
     const action = ACTION_MAP[toolName];
     if (!action) {
       writeMcpMessage({
@@ -500,7 +659,6 @@ async function handleMcpRequest(msg) {
       return;
     }
     try {
-      const args = (params && params.arguments && typeof params.arguments === 'object') ? params.arguments : {};
       const inlineImage = (args.inlineImage !== false) && (args.screenshotInline !== false);
       const res = toolName === 'computer_end_session'
         ? await callEndSession()
@@ -556,32 +714,41 @@ async function handleMcpRequest(msg) {
 }
 
 // Support both newline-delimited JSON and Content-Length framed JSON
-let inBuf = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => {
-  inBuf += chunk;
-  while (true) {
-    const trimmedStart = inBuf.trimStart();
-    if (trimmedStart.startsWith('Content-Length:')) {
-      const headerEnd = inBuf.indexOf('\r\n\r\n');
-      if (headerEnd === -1) break;
-      const header = inBuf.slice(0, headerEnd);
-      const m = /Content-Length:\s*(\d+)/i.exec(header);
-      if (!m) { inBuf = inBuf.slice(headerEnd + 4); continue; }
-      const len = parseInt(m[1], 10);
-      const bodyStart = headerEnd + 4;
-      const rawBuf = Buffer.from(inBuf.slice(bodyStart), 'utf8');
-      if (rawBuf.length < len) break;
-      const bodyStr = rawBuf.subarray(0, len).toString('utf8');
-      inBuf = rawBuf.subarray(len).toString('utf8');
-      try { handleMcpRequest(JSON.parse(bodyStr)); } catch {}
-    } else {
-      const nl = inBuf.indexOf('\n');
-      if (nl === -1) break;
-      const line = inBuf.slice(0, nl).trim();
-      inBuf = inBuf.slice(nl + 1);
-      if (!line) continue;
-      try { handleMcpRequest(JSON.parse(line)); } catch {}
+if (require.main === module) {
+  let inBuf = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    inBuf += chunk;
+    while (true) {
+      const trimmedStart = inBuf.trimStart();
+      if (trimmedStart.startsWith('Content-Length:')) {
+        const headerEnd = inBuf.indexOf('\r\n\r\n');
+        if (headerEnd === -1) break;
+        const header = inBuf.slice(0, headerEnd);
+        const m = /Content-Length:\s*(\d+)/i.exec(header);
+        if (!m) { inBuf = inBuf.slice(headerEnd + 4); continue; }
+        const len = parseInt(m[1], 10);
+        const bodyStart = headerEnd + 4;
+        const rawBuf = Buffer.from(inBuf.slice(bodyStart), 'utf8');
+        if (rawBuf.length < len) break;
+        const bodyStr = rawBuf.subarray(0, len).toString('utf8');
+        inBuf = rawBuf.subarray(len).toString('utf8');
+        try { handleMcpRequest(JSON.parse(bodyStr)); } catch {}
+      } else {
+        const nl = inBuf.indexOf('\n');
+        if (nl === -1) break;
+        const line = inBuf.slice(0, nl).trim();
+        inBuf = inBuf.slice(nl + 1);
+        if (!line) continue;
+        try { handleMcpRequest(JSON.parse(line)); } catch {}
+      }
     }
-  }
-});
+  });
+}
+
+module.exports = {
+  TOOLS,
+  readSettings,
+  isComputerUseEnabled,
+  handleMcpRequest,
+};

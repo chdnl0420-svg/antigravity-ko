@@ -13,7 +13,7 @@ const PATCH_FILES = [
   'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js',
   'src/turbo_approve.js', 'src/turbo_approve_main.js',
   'src/sidebar_tabs.js', 'src/sidebar_tabs_main.js', 'src/project_mode.js', 'src/project_mode_main.js', 'src/ntfy_notifier.js',
-  'src/computer_use_main.js', 'src/computer_use_setup.js', 'src/computer_use_mcp.js', 'src/computer_use_worker.ps1',
+  'src/computer_use_main.js', 'src/computer_use_setup.js', 'src/computer_use_mcp.js', 'src/computer_use_stream.js', 'src/computer_use_worker.ps1',
   'src/computer_use_launcher.cs', 'assets/antigravity.ico',
   'src/remote_project_mode.js',
   'src/patch_self_update.js', 'src/patch_self_update_main.js', 'src/self_update_worker.ps1',
@@ -21,6 +21,7 @@ const PATCH_FILES = [
   'src/update_files.js', 'src/update_patch_main.js', 'src/update_patch_worker.ps1',
   'src/update_patch_launcher.vbs',
   'rules/computer-use.md',
+  'skills/stream-cu/SKILL.md',
 ];
 
 function copyPatch(from, to) {

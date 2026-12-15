@@ -514,8 +514,8 @@ async function handleSecureLoginSubmit(payload) {
     }
 
     if (pending.mode === 'chrome') {
-      // 크롬 확장 브릿지(CDP)가 직접 입력할 수 있도록 pending.resolve()에만 자격 증명을 전달하고,
-      // 렌더러 IPC 반환값에는 메타데이터만 남겨 원문 비노출 원칙을 유지한다.
+      // 크롬 확장 브릿지(CDP)가 실제 DOM 입력을 수행하므로 pending.resolve()에만 자격 증명을 전달하고,
+      // 렌더러 IPC 반환값에는 실제 입력 완료 전임을 명확히 구분(filled: false, relayed: true)하며 원문은 비노출한다.
       outcome = {
         ok: true,
         vaultId: savedMeta ? savedMeta.id : null,
@@ -527,7 +527,8 @@ async function handleSecureLoginSubmit(payload) {
         ok: true,
         vaultId: savedMeta ? savedMeta.id : null,
         saved: Boolean(savedMeta),
-        filled: true,
+        filled: false,
+        relayed: true,
         entries: secureVault.listMetadata(),
       };
     }

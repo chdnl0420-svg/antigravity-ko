@@ -647,15 +647,16 @@
       if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
     }
 
-    function scheduleHidePill() {
+    function scheduleHidePill(delayMs = PILL_HIDE_DELAY_MS) {
       if (activeTab === 'remote' && !isSshWindow) return;
       if (!pillVisible || pillHideTimer) return;
+      const wait = typeof delayMs === 'number' ? delayMs : PILL_HIDE_DELAY_MS;
       pillHideTimer = setTimeout(() => {
         pillHideTimer = null;
         if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
           setPillVisible(false);
         }
-      }, PILL_HIDE_DELAY_MS);
+      }, wait);
     }
 
     function handlePillProximityMove(ev) {
@@ -798,8 +799,8 @@
         tabHandle.addEventListener('mouseenter', openFromHandle);
         tabHandle.addEventListener('pointerenter', openFromHandle);
         tabHandle.addEventListener('click', openFromHandle);
-        // 핸들에서 벗어난 뒤 .ag-ko-st-bar로 옮기기 전 drag 타이틀바로 나가도 280ms 유예 후 안전하게 닫는다.
-        tabHandle.addEventListener('mouseleave', scheduleHidePill);
+        // 핸들에서 벗어난 뒤 .ag-ko-st-bar로 내려올 여유(500ms)를 두고, 진입하지 않으면 안전하게 닫는다.
+        tabHandle.addEventListener('mouseleave', () => scheduleHidePill(500));
         if (pillVisible) tabHandle.classList.add('ag-ko-st-handle-hidden');
         document.body.appendChild(tabHandle);
       }

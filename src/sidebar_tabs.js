@@ -64,19 +64,35 @@
           -webkit-app-region: drag;
           z-index: 99990;
         }
+        /* Windows Electron 상단 타이틀바(0..40px)는 -webkit-app-region: drag 영역이라 DOM에 마우스 이벤트를 보내지 않는다.
+           따라서 최상단 중앙 소영역(84x14px)만 no-drag + pointer-events: auto로 열어 직접 호버/클릭을 받는다. */
         .ag-ko-st-handle {
           position: fixed; top: 0; left: 50%; transform: translateX(-50%);
-          width: 56px; height: 4px; border-radius: 0 0 4px 4px;
-          background: rgba(148, 163, 184, 0.55);
-          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+          width: 84px; height: 14px;
+          background: transparent;
+          pointer-events: auto !important;
+          -webkit-app-region: no-drag !important;
+          cursor: pointer;
           z-index: 99998 !important;
-          pointer-events: none !important;
           opacity: 1;
           transition: opacity 160ms ease, transform 160ms ease;
+        }
+        .ag-ko-st-handle::after {
+          content: '';
+          position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+          width: 56px; height: 4px; border-radius: 0 0 4px 4px;
+          background: rgba(148, 163, 184, 0.65);
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+          pointer-events: none;
+          transition: background-color 140ms ease;
+        }
+        .ag-ko-st-handle:hover::after {
+          background: rgba(203, 213, 225, 0.9);
         }
         html.ag-ko-remote-active .ag-ko-st-handle,
         .ag-ko-st-handle.ag-ko-st-handle-hidden {
           opacity: 0 !important;
+          pointer-events: none !important;
           transform: translate(-50%, -4px) !important;
         }
         .ag-ko-st-bar {
@@ -627,39 +643,39 @@
       if (tabHandle) tabHandle.classList.toggle('ag-ko-st-handle-hidden', want);
     }
 
+    function cancelHidePill() {
+      if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+    }
+
+    function scheduleHidePill() {
+      if (activeTab === 'remote' && !isSshWindow) return;
+      if (!pillVisible || pillHideTimer) return;
+      pillHideTimer = setTimeout(() => {
+        pillHideTimer = null;
+        if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
+          setPillVisible(false);
+        }
+      }, PILL_HIDE_DELAY_MS);
+    }
+
     function handlePillProximityMove(ev) {
       if (activeTab === 'remote' && !isSshWindow) {
-        if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+        cancelHidePill();
         setPillVisible(true);
         return;
       }
       const near = pillHovered || isPointNearPill(ev && ev.clientX, ev && ev.clientY, window.innerWidth, pillVisible);
       if (near) {
-        if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+        cancelHidePill();
         setPillVisible(true);
         return;
       }
-      if (pillVisible && !pillHideTimer) {
-        pillHideTimer = setTimeout(() => {
-          pillHideTimer = null;
-          if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
-            setPillVisible(false);
-          }
-        }, PILL_HIDE_DELAY_MS);
-      }
+      scheduleHidePill();
     }
 
     function handlePillWindowLeave() {
       pillHovered = false;
-      if (activeTab === 'remote' && !isSshWindow) return;
-      if (pillVisible && !pillHideTimer) {
-        pillHideTimer = setTimeout(() => {
-          pillHideTimer = null;
-          if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
-            setPillVisible(false);
-          }
-        }, PILL_HIDE_DELAY_MS);
-      }
+      scheduleHidePill();
     }
 
     function applyTabState() {
@@ -668,13 +684,10 @@
       document.documentElement.classList.toggle('ag-ko-remote-active', isRemote);
       syncLocalInert(isRemote);
       if (isRemote) {
-        if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+        cancelHidePill();
         setPillVisible(true);
-      } else if (!pillHovered && pillVisible && !pillHideTimer) {
-        pillHideTimer = setTimeout(() => {
-          pillHideTimer = null;
-          if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) setPillVisible(false);
-        }, PILL_HIDE_DELAY_MS);
+      } else if (!pillHovered) {
+        scheduleHidePill();
       }
       if (tabBar) {
         for (const btn of tabBar.querySelectorAll('.ag-ko-st-tab')) {
@@ -778,6 +791,15 @@
         tabHandle.setAttribute('data-ag-ko-skip', '1');
         tabHandle.setAttribute('data-ag-ko-sidebar-tabs', '1');
         tabHandle.setAttribute('aria-hidden', 'true');
+        const openFromHandle = () => {
+          cancelHidePill();
+          setPillVisible(true);
+        };
+        tabHandle.addEventListener('mouseenter', openFromHandle);
+        tabHandle.addEventListener('pointerenter', openFromHandle);
+        tabHandle.addEventListener('click', openFromHandle);
+        // 핸들에서 벗어난 뒤 .ag-ko-st-bar로 옮기기 전 drag 타이틀바로 나가도 280ms 유예 후 안전하게 닫는다.
+        tabHandle.addEventListener('mouseleave', scheduleHidePill);
         if (pillVisible) tabHandle.classList.add('ag-ko-st-handle-hidden');
         document.body.appendChild(tabHandle);
       }
@@ -812,19 +834,13 @@
         tabBar.append(localBtn, remoteBtn);
         tabBar.addEventListener('mouseenter', () => {
           pillHovered = true;
-          if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
+          cancelHidePill();
           setPillVisible(true);
         });
+        // 타이틀바 drag 영역으로 이탈 시 mousemove가 발화하지 않으므로 mouseleave에서 직접 유예 숨김을 예약한다.
         tabBar.addEventListener('mouseleave', () => {
           pillHovered = false;
-          if (!(activeTab === 'remote' && !isSshWindow) && pillVisible && !pillHideTimer) {
-            pillHideTimer = setTimeout(() => {
-              pillHideTimer = null;
-              if (!pillHovered && !(activeTab === 'remote' && !isSshWindow)) {
-                setPillVisible(false);
-              }
-            }, PILL_HIDE_DELAY_MS);
-          }
+          scheduleHidePill();
         });
         if (pillVisible) tabBar.classList.add('ag-ko-st-visible');
         document.body.appendChild(tabBar);

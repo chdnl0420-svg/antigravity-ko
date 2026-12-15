@@ -2977,6 +2977,7 @@
     let cuSettingBusy = false;
     let cuSettingsModalEl = null;
     let cuSettingsModalKeyHandler = null;
+    let cuSettingsModalPrevFocus = null;
     const CU_SETTINGS_EXCLUDE_SEL = '[data-testid="conversation-view"], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid="agent-input-box"], [data-testid="conversation-list-sidebar"], #ag-ko-ct-group, #ag-ko-proj-pane, .ag-proj-modal-bg, [data-ag-cu-modal="1"]';
     const CU_SETTINGS_HEADING_RE = /^(?:설정|환경설정|일반|계정|에이전트|에이전트\s*설정|모양|알림|알림\s*환경설정|고급\s*설정|브라우저|단축키|원격\s*제어|Settings|Preferences|General|Account|Accounts|Agent|Agent\s+Settings|Appearance|Notifications|Notification\s+Preferences|Advanced\s+Settings|Browser|Keyboard\s+Shortcuts|Remote\s+Control|MCP)$/i;
 
@@ -3335,12 +3336,19 @@
         cuSettingsModalEl.remove();
         cuSettingsModalEl = null;
       }
+      const prevFocus = cuSettingsModalPrevFocus;
+      cuSettingsModalPrevFocus = null;
+      if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus(); } catch {}
+      }
       try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility')); } catch {}
     }
 
     function openComputerUseSettingsModal() {
       if (!document.body) return;
+      const prevActive = document.activeElement;
       closeComputerUseSettingsModal();
+      cuSettingsModalPrevFocus = prevActive;
       const isEn = detectAppLang() === 'en';
 
       const backdrop = document.createElement('div');
@@ -3384,6 +3392,7 @@
       document.body.appendChild(backdrop);
       cuSettingsModalEl = backdrop;
       try { window.dispatchEvent(new CustomEvent('ag-ko-modal-visibility')); } catch {}
+      setTimeout(() => { try { closeBtn.focus(); } catch {} }, 20);
     }
 
     function injectComputerUseSidebarShortcut() {
@@ -3471,16 +3480,16 @@
           }
         }
 
-        // 3) 비-다이얼로그 설정 패널(div 페이지/오버레이): 일반 대화 화면(conversation-view)은 엄격 제외
+        // 3) 비-다이얼로그 설정 패널(div 페이지/오버레이): 일반 대화 화면 및 다른 모달 내부는 엄격 제외
         if (containers.length === 0) {
           const headings = document.querySelectorAll('h1, h2, h3');
           for (let i = 0; i < headings.length; i++) {
             const h = headings[i];
-            if (!h || (h.closest && h.closest(CU_SETTINGS_EXCLUDE_SEL))) continue;
+            if (!h || (h.closest && h.closest(CU_SETTINGS_EXCLUDE_SEL + ', [role="dialog"], [aria-modal="true"]'))) continue;
             const ht = (h.textContent || '').trim();
             if (!CU_SETTINGS_HEADING_RE.test(ht)) continue;
             const panel = h.closest('main, [role="main"], [class*="overflow-y-auto"], section') || h.parentElement;
-            if (!panel || (panel.closest && panel.closest(CU_SETTINGS_EXCLUDE_SEL))) continue;
+            if (!panel || (panel.closest && panel.closest(CU_SETTINGS_EXCLUDE_SEL + ', [role="dialog"], [aria-modal="true"]'))) continue;
             if (panel.querySelector('[data-testid="conversation-view"]')) continue;
             const hasSettingsControls = Boolean(panel.querySelector('[role="switch"], input[type="checkbox"], select, [role="tablist"], [role="tab"]'));
             if (hasSettingsControls) {

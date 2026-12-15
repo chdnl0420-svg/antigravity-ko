@@ -42,6 +42,7 @@
     let fetching = false;
     let lastFetch = 0;
     let tabBar = null;
+    let tabHandle = null;
     let remotePanel = null;
     let currentList = null;
     let frame = 0;
@@ -62,6 +63,21 @@
           background: var(--background, #0f1115);
           -webkit-app-region: drag;
           z-index: 99990;
+        }
+        .ag-ko-st-handle {
+          position: fixed; top: 0; left: 50%; transform: translateX(-50%);
+          width: 56px; height: 4px; border-radius: 0 0 4px 4px;
+          background: rgba(148, 163, 184, 0.55);
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+          z-index: 99998 !important;
+          pointer-events: none !important;
+          opacity: 1;
+          transition: opacity 160ms ease, transform 160ms ease;
+        }
+        html.ag-ko-remote-active .ag-ko-st-handle,
+        .ag-ko-st-handle.ag-ko-st-handle-hidden {
+          opacity: 0 !important;
+          transform: translate(-50%, -4px) !important;
         }
         .ag-ko-st-bar {
           position: fixed; top: 5px; left: 50%; transform: translate(-50%, -4px);
@@ -581,27 +597,34 @@
       }
     }
 
-    // 로컬 모드에서 상단 네이티브 헤더 칩과 겹치지 않도록 평소에 숨기고,
-    // 상단 중앙 근접 영역(y<=48, 중앙 ±130px)에 마우스가 들어올 때만 표시한다.
-    const PILL_PROXIMITY_Y = 48;
-    const PILL_PROXIMITY_HALF_X = 130;
+    // 로컬 모드에서 상단 네이티브 헤더 칩과 겹치지 않도록 평소에 숨기고 상단 얇은 핸들 바만 표시한다.
+    // 진입은 핸들 바 위(y<=18, 중앙 ±70px)로 좁히고, 열린 뒤에는 버튼 전체(y<=48, 중앙 ±130px)로 유지(히스테리시스)한다.
+    const PILL_ENTER_Y = 18;
+    const PILL_ENTER_HALF_X = 70;
+    const PILL_KEEP_Y = 48;
+    const PILL_KEEP_HALF_X = 130;
     const PILL_HIDE_DELAY_MS = 280;
     let pillVisible = false;
     let pillHovered = false;
     let pillHideTimer = null;
 
-    function isPointNearPill(clientX, clientY, viewportWidth) {
+    function isPointNearPill(clientX, clientY, viewportWidth, currentlyVisible) {
       if (typeof clientX !== 'number' || typeof clientY !== 'number') return false;
-      if (clientY < 0 || clientY > PILL_PROXIMITY_Y) return false;
+      const maxY = currentlyVisible ? PILL_KEEP_Y : PILL_ENTER_Y;
+      const maxHalfX = currentlyVisible ? PILL_KEEP_HALF_X : PILL_ENTER_HALF_X;
+      if (clientY < 0 || clientY > maxY) return false;
       const centerX = (Number(viewportWidth) || 0) / 2;
-      return Math.abs(clientX - centerX) <= PILL_PROXIMITY_HALF_X;
+      return Math.abs(clientX - centerX) <= maxHalfX;
     }
 
     function setPillVisible(next) {
       const want = Boolean(next);
-      if (pillVisible === want && (!tabBar || tabBar.classList.contains('ag-ko-st-visible') === want)) return;
+      const barSynced = !tabBar || tabBar.classList.contains('ag-ko-st-visible') === want;
+      const handleSynced = !tabHandle || tabHandle.classList.contains('ag-ko-st-handle-hidden') === want;
+      if (pillVisible === want && barSynced && handleSynced) return;
       pillVisible = want;
       if (tabBar) tabBar.classList.toggle('ag-ko-st-visible', want);
+      if (tabHandle) tabHandle.classList.toggle('ag-ko-st-handle-hidden', want);
     }
 
     function handlePillProximityMove(ev) {
@@ -610,7 +633,7 @@
         setPillVisible(true);
         return;
       }
-      const near = pillHovered || isPointNearPill(ev && ev.clientX, ev && ev.clientY, window.innerWidth);
+      const near = pillHovered || isPointNearPill(ev && ev.clientX, ev && ev.clientY, window.innerWidth, pillVisible);
       if (near) {
         if (pillHideTimer) { clearTimeout(pillHideTimer); pillHideTimer = null; }
         setPillVisible(true);
@@ -747,6 +770,17 @@
       injectStyles();
       const list = document.querySelector(LIST_SEL);
       if (list && currentList !== list) currentList = list;
+
+      if (!tabHandle || !tabHandle.isConnected) {
+        if (tabHandle) tabHandle.remove();
+        tabHandle = document.createElement('div');
+        tabHandle.className = 'ag-ko-st-handle';
+        tabHandle.setAttribute('data-ag-ko-skip', '1');
+        tabHandle.setAttribute('data-ag-ko-sidebar-tabs', '1');
+        tabHandle.setAttribute('aria-hidden', 'true');
+        if (pillVisible) tabHandle.classList.add('ag-ko-st-handle-hidden');
+        document.body.appendChild(tabHandle);
+      }
 
       if (!tabBar || !tabBar.isConnected) {
         if (tabBar) tabBar.remove();

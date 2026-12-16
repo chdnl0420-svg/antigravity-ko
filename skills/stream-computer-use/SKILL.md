@@ -1,17 +1,17 @@
 ---
-name: stream-cu
+name: stream-computer-use
 description: |
   Gemini Live API 기반 실시간 화면 스트리밍 컴퓨터 사용을 실행하는 명시적 호출 전용 슬래시 명령어.
-  호출: `/stream-cu <목표>`
-  일반 컴퓨터사용 작업에서는 절대 자동 호출하지 않으며, 오직 사용자가 `/stream-cu`로 직접 호출했을 때만 실행한다.
+  호출: `/stream-computer-use <목표>`
+  일반 컴퓨터사용 작업에서는 절대 자동 호출하지 않으며, 오직 사용자가 `/stream-computer-use`로 직접 호출했을 때만 실행한다.
 argument-hint: "<수행할 목표>"
 ---
 
-# `/stream-cu` — 실시간 스트리밍 컴퓨터 사용 (명시적 호출 전용)
+# `/stream-computer-use` — 실시간 스트리밍 컴퓨터 사용 (명시적 호출 전용)
 
 ## 절대 규칙
-1. **명시적 호출 전용**: 일반 데스크톱 조작 요청에서는 절대 `computer_stream_run`을 자동 호출하지 않는다. **오직 사용자가 `/stream-cu <목표>`로 명시적으로 호출했을 때만** 이 스킬과 `computer_stream_run`을 사용한다.
-2. **목표 확인**: 사용자가 목표를 적지 않고 `/stream-cu`만 호출했으면 무엇을 자동 조작할지 한 줄로 먼저 확인한다.
+1. **명시적 호출 전용**: 일반 데스크톱 조작 요청에서는 절대 `computer_stream_run`을 자동 호출하지 않는다. **오직 사용자가 `/stream-computer-use <목표>`로 명시적으로 호출했을 때만** 이 스킬과 `computer_stream_run`을 사용한다.
+2. **목표 확인**: 사용자가 목표를 적지 않고 `/stream-computer-use`만 호출했으면 무엇을 자동 조작할지 한 줄로 먼저 확인한다.
 
 ## 실행 절차
 1. **사전 상태 확인 (`computer_stream_status`)**:

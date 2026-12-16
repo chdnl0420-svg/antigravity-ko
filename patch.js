@@ -258,9 +258,9 @@ function apply() {
   if (fs.existsSync(ruleSrcPath)) {
     addFile('computer-use.md', fs.readFileSync(ruleSrcPath));
   }
-  const streamSkillPath = path.join(HERE, 'skills', 'stream-cu', 'SKILL.md');
+  const streamSkillPath = path.join(HERE, 'skills', 'stream-computer-use', 'SKILL.md');
   if (fs.existsSync(streamSkillPath)) {
-    addFile('stream-cu-SKILL.md', fs.readFileSync(streamSkillPath));
+    addFile('stream-computer-use-SKILL.md', fs.readFileSync(streamSkillPath));
   }
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));

@@ -175,14 +175,60 @@ function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
   return copyFileIfChanged(srcRule, dstRule);
 }
 
+function cleanupLegacyStreamCuSkill(homeDir) {
+  if (!homeDir) return { cleaned: false, error: null };
+  const legacyDir = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu');
+  try {
+    let dirStat;
+    try {
+      dirStat = fs.lstatSync(legacyDir);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return { cleaned: false, error: null };
+      throw err;
+    }
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+      return { cleaned: false, skippedReason: 'not_real_directory', error: null };
+    }
+
+    let cleaned = false;
+    const legacySkillPath = path.join(legacyDir, 'SKILL.md');
+    let fileStat = null;
+    try {
+      fileStat = fs.lstatSync(legacySkillPath);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+    if (fileStat && fileStat.isFile() && !fileStat.isSymbolicLink()) {
+      const content = fs.readFileSync(legacySkillPath, 'utf8');
+      // 배포한 구버전 스킬(name: stream-cu)임을 확인한 뒤에만 삭제해 사용자 커스텀 파일을 보호한다.
+      if (/^name:\s*stream-cu\s*$/m.test(content)) {
+        fs.unlinkSync(legacySkillPath);
+        cleaned = true;
+      }
+    }
+
+    if (fs.readdirSync(legacyDir).length === 0) {
+      fs.rmdirSync(legacyDir);
+      cleaned = true;
+    }
+    return { cleaned, error: null };
+  } catch (err) {
+    const legacyCleanupError = err && err.message ? err.message : String(err);
+    try { console.warn('[ag-ko] legacy stream-cu cleanup failed:', legacyCleanupError); } catch {}
+    return { cleaned: false, error: legacyCleanupError };
+  }
+}
+
 function syncSkillsFile({ homeDir, skillsDir, fallbackFile } = {}) {
   const candidates = [];
-  if (skillsDir) candidates.push(path.join(skillsDir, 'stream-cu', 'SKILL.md'));
+  if (skillsDir) candidates.push(path.join(skillsDir, 'stream-computer-use', 'SKILL.md'));
   if (fallbackFile) candidates.push(fallbackFile);
   const srcSkill = candidates.find(p => p && fs.existsSync(p));
   if (!srcSkill) return false;
-  const dstSkill = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu', 'SKILL.md');
-  return copyFileIfChanged(srcSkill, dstSkill);
+  const dstSkill = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-computer-use', 'SKILL.md');
+  const updated = copyFileIfChanged(srcSkill, dstSkill);
+  cleanupLegacyStreamCuSkill(homeDir);
+  return updated;
 }
 
 function findCscExe() {
@@ -242,7 +288,7 @@ function setupComputerUse(opts = {}) {
   const rulesDir = opts.rulesDir || path.join(srcDir, '..', 'rules');
   const skillsDir = opts.skillsDir || path.join(srcDir, '..', 'skills');
   const fallbackRuleFile = opts.fallbackRuleFile || path.join(srcDir, 'computer-use.md');
-  const fallbackSkillFile = opts.fallbackSkillFile || path.join(srcDir, 'stream-cu-SKILL.md');
+  const fallbackSkillFile = opts.fallbackSkillFile || path.join(srcDir, 'stream-computer-use-SKILL.md');
   const mcpDst = path.join(runtimeDir, 'computer_use_mcp.js');
   const settingsPath = path.join(runtimeDir, 'settings.json');
 
@@ -293,6 +339,7 @@ module.exports = {
   syncRuntimeFiles,
   syncRulesFile,
   syncSkillsFile,
+  cleanupLegacyStreamCuSkill,
   ensureLauncherExe,
   setupComputerUse,
 };

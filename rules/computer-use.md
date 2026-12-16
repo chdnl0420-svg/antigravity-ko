@@ -9,7 +9,7 @@
   - 백그라운드 워커 프로세스는 종료하지 않고 그대로 대기 상태를 유지하며, 사용자의 새 지시나 재개 요청이 있을 때만 `computer_resume`을 호출해 재개한다.
 - **실시간 스트리밍 컴퓨터 사용 (`computer_stream_run`) 엄격 제한**:
   - 일반 컴퓨터사용 작업에서는 **절대 `computer_stream_run`을 자동 호출하지 않는다.**
-  - **오직 사용자가 `/stream-cu <목표>`로 명시적으로 호출했을 때만** `computer_stream_status`로 옵션 ON 및 Gemini API Key 설정 여부를 먼저 확인한 뒤 `computer_stream_run`을 실행한다.
+  - **오직 사용자가 `/stream-computer-use <목표>`로 명시적으로 호출했을 때만** `computer_stream_status`로 옵션 ON 및 Gemini API Key 설정 여부를 먼저 확인한 뒤 `computer_stream_run`을 실행한다.
   - 미설정(`DISABLED` / `STREAMING_DISABLED` / `API_KEY_NOT_CONFIGURED`)이면 `설정 > 컴퓨터 사용` 안내 후 즉시 중단한다.
 - **보안 로그인 자동 입력 (`computer_login_*` / `chrome_login_*`) 필수 사용**:
   - 조작 도중 **로그인이 필요하거나 아이디·비밀번호 입력 화면**을 만나면 **절대 채팅창에 평문 비밀번호를 입력해 달라고 요구하거나 사용자에게 "직접 로그인해 주세요"라고 떠넘기지 않는다.** (`computer_type_text`, `chrome_fill` 등 평문 입력 도구로 비밀번호 입력 금지)

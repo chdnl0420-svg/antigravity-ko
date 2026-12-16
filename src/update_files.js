@@ -21,7 +21,7 @@ const PATCH_FILES = [
   'src/update_files.js', 'src/update_patch_main.js', 'src/update_patch_worker.ps1',
   'src/update_patch_launcher.vbs',
   'rules/computer-use.md',
-  'skills/stream-cu/SKILL.md',
+  'skills/stream-computer-use/SKILL.md',
 ];
 
 function copyPatch(from, to) {

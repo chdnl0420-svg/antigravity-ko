@@ -177,12 +177,18 @@ function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
 
 function syncSkillsFile({ homeDir, skillsDir, fallbackFile } = {}) {
   const candidates = [];
-  if (skillsDir) candidates.push(path.join(skillsDir, 'stream-cu', 'SKILL.md'));
+  if (skillsDir) candidates.push(path.join(skillsDir, 'stream-computer-use', 'SKILL.md'));
   if (fallbackFile) candidates.push(fallbackFile);
   const srcSkill = candidates.find(p => p && fs.existsSync(p));
   if (!srcSkill) return false;
-  const dstSkill = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu', 'SKILL.md');
-  return copyFileIfChanged(srcSkill, dstSkill);
+  const dstSkill = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-computer-use', 'SKILL.md');
+  const updated = copyFileIfChanged(srcSkill, dstSkill);
+  // 구버전 명령어 이름(stream-cu) 폴더가 남아 있으면 중복 슬래시 명령어 방지를 위해 안전하게 정리한다.
+  const legacyDir = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu');
+  try {
+    if (fs.existsSync(legacyDir)) fs.rmSync(legacyDir, { recursive: true, force: true });
+  } catch {}
+  return updated;
 }
 
 function findCscExe() {
@@ -242,7 +248,7 @@ function setupComputerUse(opts = {}) {
   const rulesDir = opts.rulesDir || path.join(srcDir, '..', 'rules');
   const skillsDir = opts.skillsDir || path.join(srcDir, '..', 'skills');
   const fallbackRuleFile = opts.fallbackRuleFile || path.join(srcDir, 'computer-use.md');
-  const fallbackSkillFile = opts.fallbackSkillFile || path.join(srcDir, 'stream-cu-SKILL.md');
+  const fallbackSkillFile = opts.fallbackSkillFile || path.join(srcDir, 'stream-computer-use-SKILL.md');
   const mcpDst = path.join(runtimeDir, 'computer_use_mcp.js');
   const settingsPath = path.join(runtimeDir, 'settings.json');
 

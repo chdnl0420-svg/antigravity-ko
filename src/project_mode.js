@@ -3069,8 +3069,8 @@
           const streamDesc = document.createElement('div');
           streamDesc.style.cssText = 'font-size:11.5px;line-height:1.45;color:#94a3b8;';
           streamDesc.textContent = isEn
-            ? 'Real-time screen streaming for high-speed control. Runs ONLY when explicitly invoked with /stream-cu.'
-            : '실시간 화면 스트리밍 기반 고속 제어입니다. /stream-cu 명령어로 명시적 호출 시에만 동작합니다.';
+            ? 'Real-time screen streaming for high-speed control. Runs ONLY when explicitly invoked with /stream-computer-use.'
+            : '실시간 화면 스트리밍 기반 고속 제어입니다. /stream-computer-use 명령어로 명시적 호출 시에만 동작합니다.';
           streamLeft.append(streamTitleRow, streamDesc);
 
           const { btn: streamToggle, knob: streamKnob } = makeSwitch(false);
@@ -3116,8 +3116,8 @@
           const keyDesc = document.createElement('div');
           keyDesc.style.cssText = 'font-size:11px;line-height:1.45;color:#94a3b8;';
           keyDesc.textContent = isEn
-            ? 'Stored only in local settings. Used exclusively when you invoke /stream-cu; API usage fees may apply based on token consumption.'
-            : 'Google AI Studio에서 발급한 Gemini API Key를 입력합니다. 로컬 설정 파일에만 저장되며 /stream-cu 호출 시에만 사용되고, 토큰 사용에 따라 API 비용이 발생할 수 있습니다.';
+            ? 'Stored only in local settings. Used exclusively when you invoke /stream-computer-use; API usage fees may apply based on token consumption.'
+            : 'Google AI Studio에서 발급한 Gemini API Key를 입력합니다. 로컬 설정 파일에만 저장되며 /stream-computer-use 호출 시에만 사용되고, 토큰 사용에 따라 API 비용이 발생할 수 있습니다.';
           keyBox.append(keyHeader, keyInputRow, keyDesc);
 
           let latestState = { enabled: true, streamingEnabled: false, hasApiKey: false, apiKeyMasked: '', running: false, elevated: false };

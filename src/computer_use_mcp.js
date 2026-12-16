@@ -515,7 +515,7 @@ const TOOLS = [
   },
   {
     name: 'computer_stream_run',
-    description: 'Run a real-time Gemini Live API streaming computer-use session. NEVER call this tool automatically during normal computer-use tasks — 절대 자동 호출 금지, 오직 사용자가 `/stream-cu`로 명시 호출했을 때만 실행하세요. Requires enabled=true, streamingEnabled=true, and geminiApiKey configured in settings.',
+    description: 'Run a real-time Gemini Live API streaming computer-use session. NEVER call this tool automatically during normal computer-use tasks — 절대 자동 호출 금지, 오직 사용자가 `/stream-computer-use`로 명시 호출했을 때만 실행하세요. Requires enabled=true, streamingEnabled=true, and geminiApiKey configured in settings.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -763,7 +763,7 @@ function init() {
       rulesDir: path.join(__dirname, '..', 'rules'),
       skillsDir: path.join(__dirname, '..', 'skills'),
       fallbackRuleFile: path.join(__dirname, 'computer-use.md'),
-      fallbackSkillFile: path.join(__dirname, 'stream-cu-SKILL.md'),
+      fallbackSkillFile: path.join(__dirname, 'stream-computer-use-SKILL.md'),
       antigravityExe: process.execPath,
     });
   } catch (e) {

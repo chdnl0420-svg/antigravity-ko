@@ -120,6 +120,41 @@ const STREAM_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'batch_actions',
+    description: 'Execute 1 to 10 consecutive input actions in one call for predictable sequences or fast combos. Allowed sub-actions: click, mouse_move, drag, scroll, type_text, press_key, wait.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        steps: {
+          type: 'ARRAY',
+          description: '1 to 10 ordered action steps. Each step has { action, ...params, delayMs? }.',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              action: { type: 'STRING', description: 'click, mouse_move, drag, scroll, type_text, press_key, or wait' },
+              x: { type: 'INTEGER' },
+              y: { type: 'INTEGER' },
+              button: { type: 'STRING' },
+              clicks: { type: 'INTEGER' },
+              fromX: { type: 'INTEGER' },
+              fromY: { type: 'INTEGER' },
+              toX: { type: 'INTEGER' },
+              toY: { type: 'INTEGER' },
+              durationMs: { type: 'INTEGER' },
+              deltaY: { type: 'INTEGER' },
+              text: { type: 'STRING' },
+              keys: { type: 'STRING' },
+              ms: { type: 'INTEGER', description: 'Wait duration in ms (0..1000)' },
+              delayMs: { type: 'INTEGER', description: 'Optional delay after step in ms (0..1000, default 60)' },
+            },
+            required: ['action'],
+          },
+        },
+      },
+      required: ['steps'],
+    },
+  },
+  {
     name: 'finish_task',
     description: 'Call this immediately when the requested goal is completed or cannot proceed further.',
     parameters: {
@@ -143,7 +178,18 @@ const ALLOWED_TOOLS = new Set([
   'focus_window',
   'list_windows',
   'wait',
+  'batch_actions',
   'finish_task',
+]);
+
+const ALLOWED_BATCH_SUB_ACTIONS = new Set([
+  'click',
+  'mouse_move',
+  'drag',
+  'scroll',
+  'type_text',
+  'press_key',
+  'wait',
 ]);
 
 const ALLOWED_MOUSE_BUTTONS = new Set(['left', 'right', 'middle']);
@@ -324,6 +370,48 @@ function validateToolCall(name, rawArgs, bounds) {
       }
       return { ok: true, args: { ms: Math.round(args.ms) } };
     }
+    case 'batch_actions': {
+      if (!Array.isArray(args.steps) || args.steps.length < 1 || args.steps.length > 10) {
+        return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'batch_actions steps는 1..10개 항목의 배열이어야 합니다.' };
+      }
+      const normalizedSteps = [];
+      for (let i = 0; i < args.steps.length; i += 1) {
+        const rawStep = args.steps[i];
+        if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: `batch_actions steps[${i}]는 객체여야 합니다.` };
+        }
+        const subAction = rawStep.action;
+        if (typeof subAction !== 'string' || !ALLOWED_BATCH_SUB_ACTIONS.has(subAction)) {
+          return { ok: false, error: 'TOOL_NOT_ALLOWED', message: `batch_actions에서 허용되지 않은 서브 액션입니다: ${String(subAction)}` };
+        }
+        let delayMs = 60;
+        if (rawStep.delayMs !== undefined) {
+          if (!isStrictFiniteNumber(rawStep.delayMs)) {
+            return { ok: false, error: 'INVALID_TOOL_ARGS', message: `batch_actions steps[${i}].delayMs는 숫자여야 합니다.` };
+          }
+          delayMs = Math.max(0, Math.min(1000, Math.round(rawStep.delayMs)));
+        }
+        let subArgs;
+        if (subAction === 'wait') {
+          if (!isStrictFiniteNumber(rawStep.ms) || rawStep.ms < 0) {
+            return { ok: false, error: 'INVALID_TOOL_ARGS', message: `batch_actions steps[${i}](wait)의 ms는 0 이상의 숫자여야 합니다.` };
+          }
+          subArgs = { ms: Math.max(0, Math.min(1000, Math.round(rawStep.ms))) };
+        } else {
+          const subVal = validateToolCall(subAction, rawStep, bounds);
+          if (!subVal.ok) {
+            return {
+              ok: false,
+              error: subVal.error,
+              message: `batch_actions steps[${i}](${subAction}): ${subVal.message}`,
+            };
+          }
+          subArgs = subVal.args;
+        }
+        normalizedSteps.push({ action: subAction, args: subArgs, delayMs });
+      }
+      return { ok: true, args: { steps: normalizedSteps } };
+    }
     case 'finish_task': {
       let status = 'completed';
       if (args.status !== undefined) {
@@ -399,6 +487,10 @@ function buildSystemInstruction(statusRes, captureMeta, goal) {
     'You are a high-speed Windows desktop automation agent operating via a live screen stream.',
     cropInfo,
     'Always pass absolute desktop coordinates (x, y) to mouse tools. If a window crop is shown, convert relative position to desktop coordinates using cropX/cropY + relative offset.',
+    'Choose action granularity adaptively based on screen predictability:',
+    '- 1 action (single tool call): unfamiliar screen, popups/window transitions, login/security prompts, or precision clicks where the next UI state is uncertain.',
+    '- 2~4 actions (batch_actions short combo): real-time games (e.g., POE2 move+skill+dodge, 2048 2~3 predicted moves) where both speed and visual reaction matter.',
+    '- 5~10 actions (batch_actions long routine): fixed-layout forms, fixed menu navigation, or repetitive clicks where positions are predictable.',
     'Act decisively using tool calls. Keep actions accurate, minimal, and safe.',
     'Never perform irreversible destructive actions (like deleting important files or completing payments) without explicit instruction.',
     'As soon as the goal is achieved (or if blocked by login/CAPTCHA/error), immediately call finish_task with status and a concise Korean summary.',
@@ -528,6 +620,8 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
   const maxActions = Math.min(120, Math.max(1, Number(options.maxActions) || 40));
   const maxWidth = typeof options.maxWidth === 'number' && Number.isFinite(options.maxWidth) ? options.maxWidth : 960;
   const quality = typeof options.quality === 'number' && Number.isFinite(options.quality) ? options.quality : 60;
+  const nudgeBaseMs = Math.max(10, Math.min(5000, Number(options.nudgeBaseMs) || 450));
+  const maxEmptyTurns = Math.max(1, Math.min(20, Number(options.maxEmptyTurns) || 5));
   const startedAt = Date.now();
   const deadlineMs = startedAt + maxSeconds * 1000;
 
@@ -776,10 +870,48 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
     let frameTimer = null;
     let deadlineTimer = null;
+    let nudgeTimer = null;
+    let activeToolCallBatches = 0;
+    let turnHadToolCall = false;
+    let consecutiveEmptyTurns = 0;
+
+    const clearNudgeTimer = () => {
+      if (nudgeTimer) {
+        clearTimeout(nudgeTimer);
+        nudgeTimer = null;
+      }
+    };
+
+    const scheduleContinuationNudge = (delayMs) => {
+      clearNudgeTimer();
+      const remainingMs = deadlineMs - Date.now();
+      if (stopped || remainingMs <= 0 || actionLog.length >= maxActions) return;
+      nudgeTimer = setTimeout(() => {
+        nudgeTimer = null;
+        if (stopped || activeToolCallBatches > 0 || ws.readyState !== 1) return;
+        if (Date.now() >= deadlineMs || actionLog.length >= maxActions) return;
+        sendJson({
+          clientContent: {
+            turns: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: 'Continue observing the latest live screen and execute the next action(s) toward the goal, or call finish_task if done.',
+                  },
+                ],
+              },
+            ],
+            turnComplete: true,
+          },
+        });
+      }, Math.min(delayMs, remainingMs));
+    };
 
     const finishNow = (result) => {
       if (stopped) return;
       stopped = true;
+      clearNudgeTimer();
       if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
       if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
       try { ws.close(); } catch {}
@@ -843,6 +975,129 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
           status: st,
           summary,
         });
+        return;
+      }
+
+      if (name === 'batch_actions') {
+        const steps = safeArgs.steps;
+        let executed = 0;
+        let stoppedReason = null;
+        const stepResults = [];
+
+        for (let idx = 0; idx < steps.length; idx += 1) {
+          if (stopped) {
+            stoppedReason = stoppedReason || 'STOPPED';
+            break;
+          }
+          if (Date.now() >= deadlineMs) {
+            stoppedReason = 'TIMEOUT';
+            finishNow({
+              ok: false,
+              completed: false,
+              error: 'TIMEOUT',
+              status: 'timeout',
+              summary: `제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`,
+            });
+            break;
+          }
+          if (actionLog.length >= maxActions) {
+            stoppedReason = 'MAX_ACTIONS_REACHED';
+            finishNow({
+              ok: false,
+              completed: false,
+              error: 'MAX_ACTIONS_REACHED',
+              status: 'max_actions',
+              summary: `최대 액션 수(${maxActions}회)에 도달해 스트리밍 세션을 종료했습니다.`,
+            });
+            break;
+          }
+
+          const step = steps[idx];
+          let stepRes;
+          if (step.action === 'wait') {
+            const waitMs = Math.min(step.args.ms, Math.max(0, deadlineMs - Date.now()));
+            if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
+            stepRes = { ok: true, waitedMs: waitMs };
+          } else {
+            stepRes = await trackInFlight(callWorker(step.action, step.args));
+          }
+
+          actionLog.push(redactSecrets({
+            t: Date.now() - startedAt,
+            action: step.action,
+            args: step.args,
+            ok: stepRes?.ok !== false,
+            error: stepRes?.error,
+            batchIndex: idx,
+          }, apiKey));
+          executed += 1;
+          stepResults.push(redactSecrets({
+            index: idx,
+            action: step.action,
+            ok: stepRes?.ok !== false,
+            error: stepRes?.error,
+          }, apiKey));
+
+          if (stepRes && stepRes.error === 'EMERGENCY_STOPPED') {
+            stoppedReason = 'EMERGENCY_STOPPED';
+            finishNow({
+              ok: false,
+              completed: false,
+              error: 'EMERGENCY_STOPPED',
+              status: 'emergency_stopped',
+              summary: 'Esc 긴급 중지가 감지되어 스트리밍 세션을 즉시 중단했습니다.',
+            });
+            break;
+          }
+
+          if (stopped) {
+            stoppedReason = stoppedReason || 'STOPPED';
+            break;
+          }
+
+          if (idx < steps.length - 1 && step.delayMs > 0) {
+            const delayRemain = deadlineMs - Date.now();
+            if (delayRemain <= 0) {
+              stoppedReason = 'TIMEOUT';
+              finishNow({
+                ok: false,
+                completed: false,
+                error: 'TIMEOUT',
+                status: 'timeout',
+                summary: `제한 시간(${maxSeconds}초)에 도달해 스트리밍 세션을 종료했습니다.`,
+              });
+              break;
+            }
+            if (actionLog.length < maxActions) {
+              await new Promise(r => setTimeout(r, Math.min(step.delayMs, delayRemain)));
+            }
+          }
+        }
+
+        if (stopped) return;
+
+        sendJson({
+          toolResponse: {
+            functionResponses: [
+              {
+                id,
+                name,
+                response: {
+                  output: redactSecrets({
+                    ok: stoppedReason === null,
+                    executed,
+                    total: steps.length,
+                    stoppedReason,
+                    results: stepResults,
+                  }, apiKey),
+                },
+              },
+            ],
+          },
+        });
+
+        await new Promise(r => setTimeout(r, 80));
+        if (!stopped) await captureAndSendFrame();
         return;
       }
 
@@ -940,23 +1195,55 @@ async function runStreamingComputerUse({ goal, callWorker, callEndSession, setti
 
       const calls = msg.toolCall?.functionCalls;
       if (Array.isArray(calls) && calls.length > 0) {
+        clearNudgeTimer();
+        turnHadToolCall = true;
+        consecutiveEmptyTurns = 0;
+        activeToolCallBatches += 1;
         actionQueue = actionQueue.then(async () => {
-          for (const fc of calls) {
-            if (stopped) break;
-            try {
-              await executeToolCall(fc);
-            } catch (err) {
-              finishNow({
-                ok: false,
-                completed: false,
-                error: 'TOOL_EXEC_ERROR',
-                status: 'error',
-                summary: redactSecrets(err?.message || String(err), apiKey),
-              });
-              break;
+          try {
+            for (const fc of calls) {
+              if (stopped) break;
+              try {
+                await executeToolCall(fc);
+              } catch (err) {
+                finishNow({
+                  ok: false,
+                  completed: false,
+                  error: 'TOOL_EXEC_ERROR',
+                  status: 'error',
+                  summary: redactSecrets(err?.message || String(err), apiKey),
+                });
+                break;
+              }
             }
+          } finally {
+            activeToolCallBatches = Math.max(0, activeToolCallBatches - 1);
           }
         });
+      }
+
+      if (msg.serverContent?.turnComplete && !stopped) {
+        if (activeToolCallBatches > 0) return;
+        if (Date.now() >= deadlineMs || actionLog.length >= maxActions) return;
+        if (turnHadToolCall) {
+          turnHadToolCall = false;
+          consecutiveEmptyTurns = 0;
+          scheduleContinuationNudge(nudgeBaseMs);
+        } else {
+          consecutiveEmptyTurns += 1;
+          if (consecutiveEmptyTurns >= maxEmptyTurns) {
+            finishNow({
+              ok: false,
+              completed: false,
+              error: 'MAX_EMPTY_TURNS_REACHED',
+              status: 'stalled',
+              summary: `도구 호출 없이 빈 턴이 ${maxEmptyTurns}회 연속 반복되어 스트리밍 세션을 안전 종료했습니다.`,
+            });
+            return;
+          }
+          const backoffMs = Math.min(nudgeBaseMs * 4, nudgeBaseMs * Math.pow(2, consecutiveEmptyTurns - 1));
+          scheduleContinuationNudge(backoffMs);
+        }
       }
     });
 

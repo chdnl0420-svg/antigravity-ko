@@ -175,6 +175,50 @@ function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
   return copyFileIfChanged(srcRule, dstRule);
 }
 
+function cleanupLegacyStreamCuSkill(homeDir) {
+  if (!homeDir) return { cleaned: false, error: null };
+  const legacyDir = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu');
+  try {
+    let dirStat;
+    try {
+      dirStat = fs.lstatSync(legacyDir);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return { cleaned: false, error: null };
+      throw err;
+    }
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+      return { cleaned: false, skippedReason: 'not_real_directory', error: null };
+    }
+
+    let cleaned = false;
+    const legacySkillPath = path.join(legacyDir, 'SKILL.md');
+    let fileStat = null;
+    try {
+      fileStat = fs.lstatSync(legacySkillPath);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+    if (fileStat && fileStat.isFile() && !fileStat.isSymbolicLink()) {
+      const content = fs.readFileSync(legacySkillPath, 'utf8');
+      // 배포한 구버전 스킬(name: stream-cu)임을 확인한 뒤에만 삭제해 사용자 커스텀 파일을 보호한다.
+      if (/^name:\s*stream-cu\s*$/m.test(content)) {
+        fs.unlinkSync(legacySkillPath);
+        cleaned = true;
+      }
+    }
+
+    if (fs.readdirSync(legacyDir).length === 0) {
+      fs.rmdirSync(legacyDir);
+      cleaned = true;
+    }
+    return { cleaned, error: null };
+  } catch (err) {
+    const legacyCleanupError = err && err.message ? err.message : String(err);
+    try { console.warn('[ag-ko] legacy stream-cu cleanup failed:', legacyCleanupError); } catch {}
+    return { cleaned: false, error: legacyCleanupError };
+  }
+}
+
 function syncSkillsFile({ homeDir, skillsDir, fallbackFile } = {}) {
   const candidates = [];
   if (skillsDir) candidates.push(path.join(skillsDir, 'stream-computer-use', 'SKILL.md'));
@@ -183,11 +227,7 @@ function syncSkillsFile({ homeDir, skillsDir, fallbackFile } = {}) {
   if (!srcSkill) return false;
   const dstSkill = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-computer-use', 'SKILL.md');
   const updated = copyFileIfChanged(srcSkill, dstSkill);
-  // 구버전 명령어 이름(stream-cu) 폴더가 남아 있으면 중복 슬래시 명령어 방지를 위해 안전하게 정리한다.
-  const legacyDir = path.join(homeDir, '.gemini', 'config', 'skills', 'stream-cu');
-  try {
-    if (fs.existsSync(legacyDir)) fs.rmSync(legacyDir, { recursive: true, force: true });
-  } catch {}
+  cleanupLegacyStreamCuSkill(homeDir);
   return updated;
 }
 
@@ -299,6 +339,7 @@ module.exports = {
   syncRuntimeFiles,
   syncRulesFile,
   syncSkillsFile,
+  cleanupLegacyStreamCuSkill,
   ensureLauncherExe,
   setupComputerUse,
 };

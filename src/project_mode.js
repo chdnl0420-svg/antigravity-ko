@@ -5137,23 +5137,56 @@
       return null;
     }
 
+    function isSvgImageSrc(src) {
+      const s = String(src || '').trim();
+      if (!s) return true;
+      return /^data:image\/svg(?:\+xml)?[;,]/i.test(s) || /\.svg(?:[?#]|$)/i.test(s);
+    }
+
+    function isAllowedAttachmentSrc(src) {
+      const s = String(src || '').trim();
+      if (!s || isSvgImageSrc(s)) return false;
+      return /^(?:blob:|data:image\/(?!svg)|file:|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/|agy-media:|ag-media:)/i.test(s) || /\/ag-media\//i.test(s);
+    }
+
+    function isUiActionButtonWithText(imgEl) {
+      const btn = imgEl && imgEl.closest && imgEl.closest('button, [role="button"]');
+      if (!btn) return false;
+      try {
+        if (btn.getAttribute && (btn.getAttribute('aria-haspopup') || btn.getAttribute('aria-expanded') !== null)) {
+          return true;
+        }
+        if (btn.hasAttribute && (btn.hasAttribute('aria-haspopup') || btn.hasAttribute('aria-expanded'))) {
+          return true;
+        }
+        const label = String(btn.textContent || '').replace(/[\s×✕x]+/g, '').trim();
+        if (label.length > 0) return true;
+      } catch {}
+      return false;
+    }
+
     function isComposerAttachmentThumb(imgEl) {
       if (!imgEl || imgEl.tagName !== 'IMG') return false;
       const src = imgEl.currentSrc || imgEl.src || '';
-      if (!src || src.startsWith('data:image/svg')) return false;
+      if (!isAllowedAttachmentSrc(src)) return false;
       if (imgEl.closest && imgEl.closest('#ag-ko-local-img-modal')) return false;
       if (imgEl.closest && imgEl.closest('[data-testid*="avatar"], [class*="avatar"]')) return false;
+      // 모델 선택기·툴바·텍스트 포함 UI 버튼 내부 아이콘 <img> 제외
+      if (isUiActionButtonWithText(imgEl)) return false;
       const composerRoot = findComposerRoot(imgEl);
       if (!composerRoot) return false;
       const rect = imgEl.getBoundingClientRect ? imgEl.getBoundingClientRect() : { width: 0, height: 0 };
-      if ((imgEl.naturalWidth || 0) < 16 && rect.width < 24) return false;
+      if (rect.width < 32 || rect.height < 32) return false;
+      const nw = Number(imgEl.naturalWidth || 0);
+      const nh = Number(imgEl.naturalHeight || 0);
+      if (nw < 48 || nh < 48) return false;
       return true;
     }
 
     function isChatContentImage(imgEl) {
       if (!imgEl || imgEl.tagName !== 'IMG') return false;
       const src = imgEl.currentSrc || imgEl.src || '';
-      if (!src || src.startsWith('data:image/svg')) return false;
+      if (!src || isSvgImageSrc(src)) return false;
       if (imgEl.closest && imgEl.closest('#ag-ko-local-img-modal')) return false;
       if (findComposerRoot(imgEl)) return false;
       // 채팅 대화 메시지 영역 내부로 한정 (단독 main 제외)
@@ -5165,6 +5198,9 @@
       }
       const rect = imgEl.getBoundingClientRect ? imgEl.getBoundingClientRect() : { width: 0, height: 0 };
       if (rect.width <= 40 || rect.height <= 40) return false;
+      const nw = Number(imgEl.naturalWidth || 0);
+      const nh = Number(imgEl.naturalHeight || 0);
+      if ((nw > 0 && nw < 48) || (nh > 0 && nh < 48)) return false;
       try {
         const br = getComputedStyle(imgEl).borderRadius || '';
         if ((br === '50%' || br === '9999px') && rect.width <= 64 && rect.height <= 64) return false;
@@ -5279,7 +5315,7 @@
       // 실제 삭제(×) 버튼 클릭은 그대로 통과
       if (isDeleteButtonClick(ev.target)) return;
 
-      // 입력창 첨부 썸네일 <img> 또는 <button><img/></button> 클릭 → 마크업 모드 즉시 진입
+      // 입력창 첨부 썸네일 <img> 또는 이미지 전용 <button><img/></button> 클릭 → 마크업 모드 즉시 진입
       let thumbImg = null;
       if (ev.target && ev.target.tagName === 'IMG') {
         thumbImg = ev.target;
@@ -5287,7 +5323,9 @@
         const wrapBtn = ev.target.closest('button, [role="button"]');
         if (wrapBtn) {
           const innerImgs = wrapBtn.querySelectorAll ? wrapBtn.querySelectorAll('img') : [];
-          if (innerImgs.length === 1) thumbImg = innerImgs[0];
+          if (innerImgs.length === 1 && !isUiActionButtonWithText(innerImgs[0])) {
+            thumbImg = innerImgs[0];
+          }
         }
       }
 

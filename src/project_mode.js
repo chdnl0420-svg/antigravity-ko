@@ -90,7 +90,9 @@
 
       let timeText = '';
       let hostLabel = '';
+      let remoteCandidate = '';
       let isRemoteHost = false;
+      let hasExplicitLocalHost = false;
 
       // URL 또는 속성으로 원격 기기 여부 1차 확인
       try {
@@ -100,9 +102,14 @@
           isRemoteHost = true;
         }
         const remoteAttr = row.getAttribute && (row.getAttribute('data-remote-host') || row.getAttribute('data-host') || row.getAttribute('data-machine'));
-        if (remoteAttr && !LOCAL_HOST_LABEL_EXACT_RE.test(String(remoteAttr).trim())) {
-          hostLabel = String(remoteAttr).trim();
-          isRemoteHost = true;
+        if (remoteAttr) {
+          const trimmedAttr = String(remoteAttr).trim();
+          if (LOCAL_HOST_LABEL_EXACT_RE.test(trimmedAttr)) {
+            hasExplicitLocalHost = true;
+          } else {
+            remoteCandidate = trimmedAttr;
+            isRemoteHost = true;
+          }
         }
       } catch {}
 
@@ -132,16 +139,24 @@
           continue;
         }
         if (LOCAL_HOST_LABEL_EXACT_RE.test(part)) {
-          hostLabel = part;
+          hasExplicitLocalHost = true;
           continue;
         }
         if (NON_HOST_META_EXACT_RE.test(part)) {
           continue;
         }
-        if (REMOTE_HOST_LABEL_RE.test(part)) {
-          hostLabel = part;
-          isRemoteHost = true;
+        if (REMOTE_HOST_LABEL_RE.test(part) && !remoteCandidate) {
+          remoteCandidate = part;
         }
+      }
+
+      // 로컬 배지(이 컴퓨터 / This computer / This machine)가 명시된 행은 로컬 우선 판정
+      if (hasExplicitLocalHost) {
+        isRemoteHost = false;
+        hostLabel = '';
+      } else if (remoteCandidate) {
+        isRemoteHost = true;
+        hostLabel = remoteCandidate;
       }
 
       const split = splitTitleAndTime(primaryTitleText || fullText);
@@ -151,6 +166,7 @@
         timeText: timeText || split.timeText || '',
         hostLabel,
         isRemoteHost,
+        hasExplicitLocalHost,
       };
     }
     const WIDTH_KEY = 'ag_ko_proj_pane_width';
@@ -291,20 +307,89 @@
 
     function getCurrentConvId() {
       const m = UUID_PATH_RE.exec(location.pathname || '');
-      return m ? m[1] : '';
+      if (m) return m[1];
+      try {
+        const activeView = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+        if (activeView) return activeView.getAttribute('data-cascade-id') || '';
+      } catch {}
+      return '';
+    }
+
+    function isRemoteProjectEntry(cid, row, meta) {
+      if (!cid) return false;
+      const existing = projectsMap && projectsMap[cid];
+      if (existing && !existing.fromDom) return false;
+      const resolvedMeta = meta || (row ? extractRowMeta(row) : null);
+      if (resolvedMeta) {
+        if (resolvedMeta.hasExplicitLocalHost) return false;
+        if (resolvedMeta.isRemoteHost) return true;
+        if (localCascadeIdsSet instanceof Set && localCascadeIdsSet.size > 0 && !localCascadeIdsSet.has(cid)) {
+          return true;
+        }
+        return false;
+      }
+      if (existing && typeof existing.isRemoteHost === 'boolean') return existing.isRemoteHost;
+      return Boolean(localCascadeIdsSet instanceof Set && localCascadeIdsSet.size > 0 && !localCascadeIdsSet.has(cid));
+    }
+
+    function isActiveLocalProject() {
+      return Boolean(activeProjectId && projectsMap[activeProjectId] && !isRemoteProjectEntry(activeProjectId));
+    }
+
+    function applyActiveProjectTransition(nextProjId) {
+      const nextIsRemote = Boolean(nextProjId && isRemoteProjectEntry(nextProjId));
+      const nextIsLocal = Boolean(nextProjId && projectsMap[nextProjId] && !nextIsRemote);
+      const switchedToLocalProject = Boolean(nextIsLocal && nextProjId !== activeProjectId);
+      activeProjectId = nextProjId;
+      if (activeProjectId && typeof markCtDotSeen === 'function') markCtDotSeen(activeProjectId);
+      window.__agCtActive = nextIsLocal;
+      pendingPreserveMainFocus = switchedToLocalProject;
+      if (!nextIsLocal && typeof clearMainComposerFocusTimers === 'function') {
+        clearMainComposerFocusTimers();
+      }
+      dropdownOpen = false;
+      activeTab = 'threads';
+      const cached = nextIsLocal ? threadsCacheByProj[activeProjectId] : null;
+      threadsList = (nextIsLocal && Array.isArray(cached)) ? cached.filter(t => !isThreadStale(t)) : [];
+      const preferred = nextIsLocal ? (projectsMap[activeProjectId]?.lastSelectedThreadId || '') : '';
+      selectedThreadId = nextIsLocal
+        ? ((preferred && (!threadsList.length || threadsList.some(t => t.id === preferred))) ? preferred : (threadsList[0]?.id || ''))
+        : '';
+      if (typeof styleSidebar === 'function') styleSidebar();
+      if (typeof renderPane === 'function') renderPane();
+      if (switchedToLocalProject && typeof scheduleMainComposerFocus === 'function') {
+        scheduleMainComposerFocus();
+      }
+      if (nextIsLocal && typeof refreshThreads === 'function') {
+        void refreshThreads();
+      }
     }
 
     function isRemoteTabActive() {
-      const activeTabBtn = document.querySelector('.ag-ko-st-bar .ag-ko-st-tab[data-active="true"]');
-      if (activeTabBtn && /원격/.test(activeTabBtn.textContent || '')) return true;
-      try {
-        if (sessionStorage.getItem('ag_ko_sidebar_tab') === 'remote') return true;
-      } catch {}
+      // Antigravity 네이티브 원격 세션 통합으로 상단 로컬/원격 전환 바는 비활성화됨
       return false;
     }
 
     function openLocalConv(convId) {
       if (!convId) return;
+      const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"]`);
+      const isRemoteTarget = isRemoteProjectEntry(convId, row);
+
+      // 원격 CT는 절대 pushState/location.assign('/c/...')를 호출하지 않고
+      // 원본 네이티브 사이드바 행 클릭만으로 Antigravity 자체 원격 뷰어로 전환한다.
+      // 동시에 이전 로컬 CT 상태(__agCtActive, 포커스 타이머, threadsList, 우측 패널)를 공통 전환 함수로 정리한다.
+      if (isRemoteTarget) {
+        if (row) {
+          const wasHidden = row.classList.contains('ag-proj-hidden-child');
+          if (wasHidden) row.classList.remove('ag-proj-hidden-child');
+          const clickable = row.querySelector('a, button, [role="button"]') || row;
+          try { clickable.click(); } catch {}
+          if (wasHidden) row.classList.add('ag-proj-hidden-child');
+        }
+        applyActiveProjectTransition(convId);
+        return;
+      }
+
       const isAlreadyOpen = () => Boolean(
         getCurrentConvId() === convId &&
         document.querySelector(`[data-testid="conversation-view"][data-cascade-id="${convId}"]`)
@@ -314,22 +399,17 @@
         return;
       }
 
-      const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"]`);
       if (row) {
         const wasHidden = row.classList.contains('ag-proj-hidden-child');
         if (wasHidden) row.classList.remove('ag-proj-hidden-child');
         const clickable = row.querySelector('a, button, [role="button"]') || row;
         try { clickable.click(); } catch {}
         if (wasHidden) row.classList.add('ag-proj-hidden-child');
-        // 네이티브 사이드바 행을 직접 클릭한 경우 강제 location.assign() 리로드를 발사하지 않아
-        // 원격/비동기 로딩 중 전체 검정 화면 및 사이드바 깜빡임을 방지한다.
         setTimeout(() => {
           if (isAlreadyOpen()) {
             checkActiveConversation(false);
             return;
           }
-          const meta = extractRowMeta(row);
-          if (meta && meta.isRemoteHost) return;
           try {
             history.pushState({}, '', `/c/${convId}`);
             window.dispatchEvent(new PopStateEvent('popstate'));
@@ -411,6 +491,23 @@
           border-radius: 50% !important;
           background: #818cf8 !important;
           box-shadow: 0 0 8px #818cf8 !important;
+          flex-shrink: 0 !important;
+        }
+        .ag-ko-ct-host-badge {
+          display: inline-flex !important;
+          align-items: center !important;
+          max-width: 88px !important;
+          padding: 1px 5px !important;
+          border-radius: 999px !important;
+          font-size: 10px !important;
+          font-weight: 600 !important;
+          line-height: 1.3 !important;
+          color: #93c5fd !important;
+          background: rgba(59, 130, 246, 0.16) !important;
+          border: 1px solid rgba(96, 165, 250, 0.28) !important;
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
           flex-shrink: 0 !important;
         }
         .ag-ct-add-btn {
@@ -1139,7 +1236,7 @@
     }
 
     function applyMainPadding() {
-      const show = Boolean(activeProjectId && !paneCollapsed && !isRemoteTabActive());
+      const show = Boolean(isActiveLocalProject() && !paneCollapsed && !isRemoteTabActive());
       if (show) {
         document.documentElement.classList.add('ag-proj-pane-open');
         document.documentElement.style.setProperty('--ag-proj-pane-w', paneWidth + 'px');
@@ -1194,7 +1291,7 @@
 
     function syncThreadView() {
       const shouldShowView = Boolean(
-        activeProjectId &&
+        isActiveLocalProject() &&
         !paneCollapsed &&
         !isRemoteTabActive() &&
         activeTab === 'threads' &&
@@ -1755,7 +1852,7 @@
     let lastLiveTickerSig = '';
     function renderLiveTicker() {
       const remoteOn = isRemoteTabActive();
-      const isProject = Boolean(activeProjectId && projectsMap[activeProjectId]);
+      const isProject = isActiveLocalProject();
       const model = (isProject && !remoteOn) ? buildLiveTickerModel(threadsList) : null;
       if (!model) {
         if (liveTickerEl) liveTickerEl.style.display = 'none';
@@ -1830,7 +1927,7 @@
     function renderPane() {
       ensurePaneDom();
       const remoteOn = isRemoteTabActive();
-      const isProject = Boolean(activeProjectId && projectsMap[activeProjectId]);
+      const isProject = isActiveLocalProject();
 
       if (!isProject || remoteOn) {
         paneEl.classList.remove('open');
@@ -2618,8 +2715,7 @@
     }
 
     function scanDomControlTowersAndSanitize() {
-      // 1) 사이드바 대화 행에서 로컬 [CT] / [CT-보관] 태그 스캔 및 화면 표시 태그 제거
-      //    원격 기기(book-eu20g... 등) 소속 대화는 로컬 컨트롤 타워 목록에 편입하지 않고 네이티브 그대로 둔다.
+      // 1) 사이드바 대화 행에서 로컬 + 원격 [CT] / [CT-보관] 태그를 함께 스캔해 통합 목록에 편입
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
@@ -2627,23 +2723,24 @@
         if (!cid) continue;
         const meta = extractRowMeta(row);
         const existing = projectsMap[cid];
-        const isKnownLocalProj = Boolean(existing && !existing.fromDom);
-        const isRemoteRow = !isKnownLocalProj && (
-          meta.isRemoteHost ||
-          (localCascadeIdsSet instanceof Set && !localCascadeIdsSet.has(cid))
-        );
-        if (isRemoteRow) {
-          if (existing && existing.fromDom) {
-            delete projectsMap[cid];
-          }
-          delete row.dataset.agCtTag;
-          continue;
-        }
+        const isRemoteHost = isRemoteProjectEntry(cid, row, meta);
+        const hostLabel = isRemoteHost ? (meta.hostLabel || '') : '';
         if (meta.tag) {
           row.dataset.agCtTag = meta.tag;
           const isArch = CT_ARCHIVED_RE.test(meta.tag);
           if (!existing) {
-            projectsMap[cid] = { id: cid, title: meta.title || '컨트롤 타워', timeText: meta.timeText || '', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
+            projectsMap[cid] = {
+              id: cid,
+              title: meta.title || '컨트롤 타워',
+              tag: meta.tag,
+              timeText: meta.timeText || '',
+              archived: isArch,
+              createdAt: '',
+              manualThreads: [],
+              fromDom: true,
+              isRemoteHost,
+              hostLabel,
+            };
           } else {
             // projects.json에 저장된 로컬 항목의 정상 제목은 DOM 메타 텍스트로 덮어쓰지 않는다.
             if (meta.title && (existing.fromDom || !existing.title)) {
@@ -2651,6 +2748,10 @@
             }
             if (meta.timeText) existing.timeText = meta.timeText;
             existing.archived = isArch;
+            if (existing.fromDom) {
+              existing.isRemoteHost = isRemoteHost;
+              existing.hostLabel = hostLabel;
+            }
           }
           stripTagFromTextNodes(row);
         } else if (existing && meta.timeText) {
@@ -2880,6 +2981,14 @@
       name.className = 'ag-ct-item-name';
       name.textContent = cleanTitle;
       mainBtn.append(dot, name);
+      if (proj.isRemoteHost) {
+        const badge = document.createElement('span');
+        badge.className = 'ag-ko-ct-host-badge';
+        const hostTxt = proj.hostLabel || '원격';
+        badge.textContent = hostTxt;
+        badge.title = hostTxt;
+        mainBtn.appendChild(badge);
+      }
       if (proj.timeText) {
         const tm = document.createElement('span');
         tm.className = 'ag-ct-time';
@@ -3009,7 +3118,7 @@
       );
       const activeItems = items.filter(p => !p?.archived);
       const archivedItems = items.filter(p => Boolean(p?.archived));
-      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'idle'}`).join('|');
+      const sig = `${archivedExpanded ? '1' : '0'}|${openActionProjId}|` + items.map(p => `${p.id}:${p.title}:${p.timeText || ''}:${p.archived ? 1 : 0}:${p.dotState || 'idle'}:${p.isRemoteHost ? 1 : 0}:${p.hostLabel || ''}`).join('|');
       const list = group.querySelector('.ag-ct-list');
       if (!recreated && !forceRebuild && (sig === lastSidebarGroupSig || isGroupPointerActive) && list && list.childElementCount > 0) {
         const cardEls = list.querySelectorAll('.ag-ct-item[data-proj-id]');
@@ -3718,7 +3827,7 @@
 
     async function refreshThreads() {
       const reqProjId = activeProjectId;
-      if (!reqProjId || !projectsMap[reqProjId]) return;
+      if (!reqProjId || !projectsMap[reqProjId] || isRemoteProjectEntry(reqProjId)) return;
       try {
         const res = await ipc.invoke('ag-ko-proj-list-threads', { projectConvId: reqProjId, lang: detectAppLang() });
         if (reqProjId !== activeProjectId) return;
@@ -3753,28 +3862,7 @@
       const cid = getCurrentConvId();
       const nextProjId = (cid && projectsMap[cid]) ? cid : '';
       if (nextProjId !== activeProjectId || forceReloadThreads) {
-        const switchedToProject = Boolean(nextProjId && nextProjId !== activeProjectId);
-        activeProjectId = nextProjId;
-        if (activeProjectId) markCtDotSeen(activeProjectId);
-        window.__agCtActive = Boolean(activeProjectId);
-        pendingPreserveMainFocus = switchedToProject;
-        if (!activeProjectId) clearMainComposerFocusTimers();
-        dropdownOpen = false;
-        activeTab = 'threads';
-        const cached = activeProjectId ? threadsCacheByProj[activeProjectId] : null;
-        threadsList = Array.isArray(cached) ? cached.filter(t => !isThreadStale(t)) : [];
-        const preferred = projectsMap[activeProjectId]?.lastSelectedThreadId || '';
-        selectedThreadId = (preferred && (!threadsList.length || threadsList.some(t => t.id === preferred)))
-          ? preferred
-          : (threadsList[0]?.id || '');
-        styleSidebar();
-        renderPane();
-        if (switchedToProject) {
-          scheduleMainComposerFocus();
-        }
-        if (activeProjectId) {
-          void refreshThreads();
-        }
+        applyActiveProjectTransition(nextProjId);
       } else {
         // 원격 탭 전환 등으로 상태가 바뀌었을 수 있으므로 동기화 (컨텍스트/새 스레드 입력 중에는 폼 보존)
         if (activeTab === 'threads' || isRemoteTabActive() !== lastRemoteActive) {

@@ -306,6 +306,7 @@
     }
 
     let localCascadeIdsSet = null;
+    let liveStatusesMap = {};
     let activeProjectId = '';
     let activeTab = 'threads'; // 'threads' | 'context' | 'new-thread'
     let threadsList = [];
@@ -349,6 +350,15 @@
       }
       if (existing && typeof existing.isRemoteHost === 'boolean') return existing.isRemoteHost;
       return Boolean(localCascadeIdsSet instanceof Set && localCascadeIdsSet.size > 0 && !localCascadeIdsSet.has(cid));
+    }
+
+    function isThreadRunning(th) {
+      return Boolean(th && (
+        th.running === true ||
+        th.runState === 'RUN_STATE_RUNNING' ||
+        th.status === 'CASCADE_RUN_STATUS_RUNNING' ||
+        /RUNNING|BUSY/i.test(String(th.status || th.runState || ''))
+      ));
     }
 
     function isActiveLocalProject() {
@@ -1224,6 +1234,7 @@
         ev.stopPropagation();
         if (!threadsList.length) return;
         dropdownOpen = !dropdownOpen;
+        if (dropdownOpen) void refreshThreads();
         renderDropdown();
         syncThreadView();
       });
@@ -1279,7 +1290,8 @@
         item.type = 'button';
         item.className = 'ag-proj-dropdown-item' + (th.id === selectedThreadId ? ' selected' : '');
         const dot = document.createElement('span');
-        dot.className = 'ag-proj-dot' + (th.runState === 'RUN_STATE_RUNNING' ? ' running' : '');
+        const thRunning = isThreadRunning(th);
+        dot.className = 'ag-proj-dot' + (thRunning ? ' running' : '');
         const lbl = document.createElement('span');
         lbl.className = 'ag-proj-thread-title';
         lbl.textContent = th.title || '스레드';
@@ -1294,7 +1306,7 @@
         }
         const st = document.createElement('span');
         st.className = 'ag-proj-dropdown-status';
-        st.textContent = th.runState === 'RUN_STATE_RUNNING' ? '작업 중' : '대기';
+        st.textContent = thRunning ? '작업 중' : '대기';
         item.appendChild(st);
         item.addEventListener('click', ev => {
           ev.stopPropagation();
@@ -1452,7 +1464,7 @@
 
     function buildLiveTickerModel(threads) {
       if (!Array.isArray(threads) || !threads.length) return null;
-      const running = threads.filter(t => t && (t.running === true || t.runState === 'RUN_STATE_RUNNING' || t.status === 'CASCADE_RUN_STATUS_RUNNING'));
+      const running = threads.filter(t => isThreadRunning(t));
       if (!running.length) return null;
       const items = running.slice(0, 4).map(t => {
         const inProgStep = Array.isArray(t.steps)
@@ -1985,7 +1997,7 @@
         if (cur && cur.id !== selectedThreadId) selectedThreadId = cur.id;
         if (cur) {
           threadSelectDot.style.display = 'inline-block';
-          threadSelectDot.className = 'ag-proj-dot' + (cur.runState === 'RUN_STATE_RUNNING' ? ' running' : '');
+          threadSelectDot.className = 'ag-proj-dot' + (isThreadRunning(cur) ? ' running' : '');
           threadSelectTitle.textContent = cur.title || '스레드';
         } else {
           threadSelectDot.style.display = 'none';
@@ -2917,6 +2929,8 @@
     function isSidebarRowWaiting(row, cid, proj) {
       try {
         if (proj && (proj.waiting || proj.needsAttention)) return true;
+        const live = cid && liveStatusesMap ? liveStatusesMap[cid] : null;
+        if (live && live.waiting) return true;
         if (cid && cid === activeProjectId && Array.isArray(threadsList)) {
           if (threadsList.some(th => th && (th.waiting || th.runState === 'RUN_STATE_WAITING'))) return true;
         }
@@ -2952,9 +2966,11 @@
 
     function isSidebarRowRunning(row, cid, proj) {
       try {
-        if (proj && proj.running) return true;
+        if (proj && (proj.running || proj.status === 'CASCADE_RUN_STATUS_RUNNING' || /RUNNING|BUSY/i.test(String(proj.status || '')))) return true;
+        const live = cid && liveStatusesMap ? liveStatusesMap[cid] : null;
+        if (live && (live.running || /RUNNING|BUSY/i.test(String(live.status || '')))) return true;
         if (cid && cid === activeProjectId && Array.isArray(threadsList)) {
-          if (threadsList.some(th => th && th.runState === 'RUN_STATE_RUNNING')) return true;
+          if (threadsList.some(th => isThreadRunning(th))) return true;
         }
         const targetRow = row || (cid ? document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${cid}"]`) : null);
         if (!targetRow) return false;
@@ -3834,14 +3850,15 @@
       }
     }
 
-    async function refreshProjects() {
+    async function refreshProjects(syncActive = true) {
       try {
         const res = await ipc.invoke('ag-ko-proj-list');
         projectsMap = res?.projects || {};
         childIdsSet = new Set(res?.childIds || []);
         localCascadeIdsSet = Array.isArray(res?.localCascadeIds) ? new Set(res.localCascadeIds) : null;
+        liveStatusesMap = (res && res.liveStatuses && typeof res.liveStatuses === 'object') ? res.liveStatuses : {};
         styleSidebar();
-        checkActiveConversation(false);
+        if (syncActive) checkActiveConversation(false);
       } catch {}
     }
 
@@ -3946,7 +3963,7 @@
         seenTok.add(tk);
         tokens.push(tk);
       }
-      const isRun = t => Boolean(t && (t.running === true || t.runState === 'RUN_STATE_RUNNING' || t.status === 'CASCADE_RUN_STATUS_RUNNING'));
+      const isRun = t => isThreadRunning(t);
 
       let bestId = '';
       let bestScore = 0;
@@ -4119,14 +4136,19 @@
         });
       }).observe(document.documentElement, { childList: true, subtree: true });
 
-      // 주기적으로 현재 프로젝트의 자식 스레드(invoke_subagent) 자동 감지 & 상태 갱신
+      // 주기적으로 컨트롤 타워 전체 실행 상태(6초) 및 현재 프로젝트 자식 스레드 상태(3초) 자동 갱신
+      let pollTick = 0;
       setInterval(() => {
         if (document.visibilityState !== 'visible') return;
+        pollTick += 1;
         injectComputerUseSettingToggle();
         const remoteNow = isRemoteTabActive();
         if (remoteNow !== lastRemoteActive) {
           lastRemoteActive = remoteNow;
           renderPane();
+        }
+        if (pollTick % 2 === 0) {
+          void refreshProjects(false);
         }
         const cid = getCurrentConvId();
         if ((cid && projectsMap[cid] ? cid : '') !== activeProjectId) {

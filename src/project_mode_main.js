@@ -842,6 +842,7 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
     } catch {}
   }
   let localCascadeIds = null;
+  const liveStatuses = {};
   try {
     const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 1500);
     const summaries = traj?.trajectorySummaries || traj?.summaries || {};
@@ -851,20 +852,30 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
       const st = String(s.status || s.runState || '');
       const isWait = Boolean(s.needsAttention || s.needs_attention || s.waitingForInput || s.waiting_for_input || s.needsConfirmation || /WAITING|PENDING_APPROVAL/i.test(st));
       const isRun = /RUNNING|BUSY/i.test(st);
+      const upd = s.lastModifiedTime || s.updateTime || '';
+      liveStatuses[cid] = { status: st, running: isRun, waiting: isWait, updateTime: upd };
       const target = projects[cid];
       if (target) {
+        target.status = st;
         if (isWait) target.waiting = true;
         if (isRun) target.running = true;
-        if (s.lastModifiedTime || s.updateTime) {
-          target.updateTime = s.lastModifiedTime || s.updateTime;
+        if (upd) {
+          target.updateTime = upd;
         }
         continue;
       }
       // 미선택 CT라도 자식 스레드가 실행 중이거나 승인 대기 중이면 부모 CT 상태 점에 반영한다.
       const parentId = childToProjId.get(cid);
-      if (parentId && projects[parentId]) {
-        if (isWait) projects[parentId].waiting = true;
-        if (isRun) projects[parentId].running = true;
+      if (parentId) {
+        if (!liveStatuses[parentId]) {
+          liveStatuses[parentId] = { status: '', running: false, waiting: false, updateTime: '' };
+        }
+        if (isWait) liveStatuses[parentId].waiting = true;
+        if (isRun) liveStatuses[parentId].running = true;
+        if (projects[parentId]) {
+          if (isWait) projects[parentId].waiting = true;
+          if (isRun) projects[parentId].running = true;
+        }
       }
     }
   } catch {
@@ -877,6 +888,7 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
     projects,
     childIds: collectAllKnownChildIds(store),
     localCascadeIds,
+    liveStatuses,
   };
 });
 
@@ -1313,8 +1325,14 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
     }
   }
 
-  // 4) Refresh live runState & title via GetConversation for each thread (in parallel)
+  // 4) Refresh live runState & title via GetConversation + GetAllCascadeTrajectories cross-check (in parallel)
   const reqLang = normalizeAppLang(payload?.lang || proj?.lang || 'ko');
+  let trajSummaries = {};
+  try {
+    const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 1500);
+    trajSummaries = traj?.trajectorySummaries || traj?.summaries || {};
+  } catch {}
+
   const items = [...threadMap.values()];
   await Promise.all(items.map(async item => {
     try {
@@ -1328,6 +1346,21 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
         if (c.state?.updateTime) item.updateTime = c.state.updateTime;
       }
     } catch {}
+    // GetConversation 타임아웃/실패 시에도 GetAllCascadeTrajectories의 RUNNING/WAITING 상태로 보강한다.
+    const traj = trajSummaries[item.id];
+    if (traj && typeof traj === 'object') {
+      const st = String(traj.status || traj.runState || '');
+      if (st) item.status = st;
+      if (/RUNNING|BUSY/i.test(st)) {
+        item.runState = 'RUN_STATE_RUNNING';
+        item.running = true;
+      } else if (traj.needsAttention || traj.waitingForInput || /WAITING|PENDING_APPROVAL/i.test(st)) {
+        item.waiting = true;
+      }
+      if (!item.updateTime && (traj.lastModifiedTime || traj.updateTime)) {
+        item.updateTime = traj.lastModifiedTime || traj.updateTime;
+      }
+    }
     const stInfo = localizeStepsInfo(readThreadStepsFromTranscript(item.id, item.runState), reqLang);
     item.steps = stInfo.steps;
     item.focus = stInfo.focus;
@@ -1344,8 +1377,8 @@ ipcMain.handle('ag-ko-proj-list-threads', async (event, payload) => {
 
   const visibleItems = items.filter(item => !isThreadStale(item));
   visibleItems.sort((a, b) => {
-    const aRun = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
-    const bRun = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
+    const aRun = (a.running === true || a.runState === 'RUN_STATE_RUNNING' || /RUNNING|BUSY/i.test(String(a.status || ''))) ? 1 : 0;
+    const bRun = (b.running === true || b.runState === 'RUN_STATE_RUNNING' || /RUNNING|BUSY/i.test(String(b.status || ''))) ? 1 : 0;
     if (aRun !== bRun) return bRun - aRun;
     return String(b.updateTime || '').localeCompare(String(a.updateTime || ''));
   });

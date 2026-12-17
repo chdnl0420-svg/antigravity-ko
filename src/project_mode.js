@@ -315,8 +315,54 @@
       return '';
     }
 
+    function isRemoteProjectEntry(cid, row, meta) {
+      if (!cid) return false;
+      const existing = projectsMap && projectsMap[cid];
+      if (existing && !existing.fromDom) return false;
+      const resolvedMeta = meta || (row ? extractRowMeta(row) : null);
+      if (resolvedMeta) {
+        if (resolvedMeta.hasExplicitLocalHost) return false;
+        if (resolvedMeta.isRemoteHost) return true;
+        if (localCascadeIdsSet instanceof Set && localCascadeIdsSet.size > 0 && !localCascadeIdsSet.has(cid)) {
+          return true;
+        }
+        return false;
+      }
+      if (existing && typeof existing.isRemoteHost === 'boolean') return existing.isRemoteHost;
+      return Boolean(localCascadeIdsSet instanceof Set && localCascadeIdsSet.size > 0 && !localCascadeIdsSet.has(cid));
+    }
+
     function isActiveLocalProject() {
-      return Boolean(activeProjectId && projectsMap[activeProjectId] && !projectsMap[activeProjectId].isRemoteHost);
+      return Boolean(activeProjectId && projectsMap[activeProjectId] && !isRemoteProjectEntry(activeProjectId));
+    }
+
+    function applyActiveProjectTransition(nextProjId) {
+      const nextIsRemote = Boolean(nextProjId && isRemoteProjectEntry(nextProjId));
+      const nextIsLocal = Boolean(nextProjId && projectsMap[nextProjId] && !nextIsRemote);
+      const switchedToLocalProject = Boolean(nextIsLocal && nextProjId !== activeProjectId);
+      activeProjectId = nextProjId;
+      if (activeProjectId && typeof markCtDotSeen === 'function') markCtDotSeen(activeProjectId);
+      window.__agCtActive = nextIsLocal;
+      pendingPreserveMainFocus = switchedToLocalProject;
+      if (!nextIsLocal && typeof clearMainComposerFocusTimers === 'function') {
+        clearMainComposerFocusTimers();
+      }
+      dropdownOpen = false;
+      activeTab = 'threads';
+      const cached = nextIsLocal ? threadsCacheByProj[activeProjectId] : null;
+      threadsList = (nextIsLocal && Array.isArray(cached)) ? cached.filter(t => !isThreadStale(t)) : [];
+      const preferred = nextIsLocal ? (projectsMap[activeProjectId]?.lastSelectedThreadId || '') : '';
+      selectedThreadId = nextIsLocal
+        ? ((preferred && (!threadsList.length || threadsList.some(t => t.id === preferred))) ? preferred : (threadsList[0]?.id || ''))
+        : '';
+      if (typeof styleSidebar === 'function') styleSidebar();
+      if (typeof renderPane === 'function') renderPane();
+      if (switchedToLocalProject && typeof scheduleMainComposerFocus === 'function') {
+        scheduleMainComposerFocus();
+      }
+      if (nextIsLocal && typeof refreshThreads === 'function') {
+        void refreshThreads();
+      }
     }
 
     function isRemoteTabActive() {
@@ -327,13 +373,11 @@
     function openLocalConv(convId) {
       if (!convId) return;
       const row = document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${convId}"]`);
-      const isRemoteTarget = Boolean(
-        (projectsMap && projectsMap[convId] && projectsMap[convId].isRemoteHost) ||
-        (row && extractRowMeta(row).isRemoteHost)
-      );
+      const isRemoteTarget = isRemoteProjectEntry(convId, row);
 
       // 원격 CT는 절대 pushState/location.assign('/c/...')를 호출하지 않고
       // 원본 네이티브 사이드바 행 클릭만으로 Antigravity 자체 원격 뷰어로 전환한다.
+      // 동시에 이전 로컬 CT 상태(__agCtActive, 포커스 타이머, threadsList, 우측 패널)를 공통 전환 함수로 정리한다.
       if (isRemoteTarget) {
         if (row) {
           const wasHidden = row.classList.contains('ag-proj-hidden-child');
@@ -342,9 +386,7 @@
           try { clickable.click(); } catch {}
           if (wasHidden) row.classList.add('ag-proj-hidden-child');
         }
-        activeProjectId = convId;
-        if (typeof styleSidebar === 'function') styleSidebar();
-        if (typeof renderPane === 'function') renderPane();
+        applyActiveProjectTransition(convId);
         return;
       }
 
@@ -2681,12 +2723,7 @@
         if (!cid) continue;
         const meta = extractRowMeta(row);
         const existing = projectsMap[cid];
-        const isKnownLocalProj = Boolean(existing && !existing.fromDom);
-        const isMissingFromLocalLs = (localCascadeIdsSet instanceof Set && localCascadeIdsSet.size > 0 && !localCascadeIdsSet.has(cid));
-        const isRemoteHost = !isKnownLocalProj && (
-          meta.isRemoteHost ||
-          (!meta.hasExplicitLocalHost && isMissingFromLocalLs)
-        );
+        const isRemoteHost = isRemoteProjectEntry(cid, row, meta);
         const hostLabel = isRemoteHost ? (meta.hostLabel || '') : '';
         if (meta.tag) {
           row.dataset.agCtTag = meta.tag;
@@ -3790,7 +3827,7 @@
 
     async function refreshThreads() {
       const reqProjId = activeProjectId;
-      if (!reqProjId || !projectsMap[reqProjId] || projectsMap[reqProjId].isRemoteHost) return;
+      if (!reqProjId || !projectsMap[reqProjId] || isRemoteProjectEntry(reqProjId)) return;
       try {
         const res = await ipc.invoke('ag-ko-proj-list-threads', { projectConvId: reqProjId, lang: detectAppLang() });
         if (reqProjId !== activeProjectId) return;
@@ -3824,30 +3861,8 @@
     function checkActiveConversation(forceReloadThreads) {
       const cid = getCurrentConvId();
       const nextProjId = (cid && projectsMap[cid]) ? cid : '';
-      const nextIsRemote = Boolean(nextProjId && projectsMap[nextProjId]?.isRemoteHost);
       if (nextProjId !== activeProjectId || forceReloadThreads) {
-        const switchedToLocalProject = Boolean(nextProjId && !nextIsRemote && nextProjId !== activeProjectId);
-        activeProjectId = nextProjId;
-        if (activeProjectId) markCtDotSeen(activeProjectId);
-        window.__agCtActive = isActiveLocalProject();
-        pendingPreserveMainFocus = switchedToLocalProject;
-        if (!isActiveLocalProject()) clearMainComposerFocusTimers();
-        dropdownOpen = false;
-        activeTab = 'threads';
-        const cached = isActiveLocalProject() ? threadsCacheByProj[activeProjectId] : null;
-        threadsList = Array.isArray(cached) ? cached.filter(t => !isThreadStale(t)) : [];
-        const preferred = isActiveLocalProject() ? (projectsMap[activeProjectId]?.lastSelectedThreadId || '') : '';
-        selectedThreadId = (preferred && (!threadsList.length || threadsList.some(t => t.id === preferred)))
-          ? preferred
-          : (threadsList[0]?.id || '');
-        styleSidebar();
-        renderPane();
-        if (switchedToLocalProject) {
-          scheduleMainComposerFocus();
-        }
-        if (isActiveLocalProject()) {
-          void refreshThreads();
-        }
+        applyActiveProjectTransition(nextProjId);
       } else {
         // 원격 탭 전환 등으로 상태가 바뀌었을 수 있으므로 동기화 (컨텍스트/새 스레드 입력 중에는 폼 보존)
         if (activeTab === 'threads' || isRemoteTabActive() !== lastRemoteActive) {

@@ -39,6 +39,10 @@
     const REL_TIME_TAIL_RE = /\s*(방금(?:\s*전)?|just\s*now|now|\d+\s*(?:초|분|시간|일|주|개월|년)(?:\s*전)?|\d+\s*(?:sec|min|hr|day|wk|mo|yr)s?(?:\s*ago)?|\d+\s*[smhdwy](?:\s*ago)?)$/i;
     const SHORTCUT_EXACT_RE = /^(?:(?:Ctrl|Cmd|Command|Alt|Opt|Option|Shift|Meta|⌘|⌃|⌥|⇧)(?:\s*\+\s*|\s*))+[A-Za-z0-9]+$/i;
     const SHORTCUT_TAIL_RE = /\s*(?:(?:Ctrl|Cmd|Command|Alt|Opt|Option|Shift|Meta)\s*\+\s*(?:(?:Ctrl|Cmd|Command|Alt|Opt|Option|Shift|Meta)\s*\+\s*)*[A-Za-z0-9]+|[⌘⌃⌥⇧]+\s*\+?\s*[A-Za-z0-9]+)$/i;
+    const LOCAL_HOST_LABEL_EXACT_RE = /^(?:이\s*컴퓨터|this\s*computer|this\s*machine|this\s*device|local(?:\s*machine)?|로컬)$/i;
+    const LOCAL_HOST_LABEL_TAIL_RE = /\s*(?:이\s*컴퓨터|this\s*computer|this\s*machine|this\s*device)$/i;
+    const NON_HOST_META_EXACT_RE = /^(?:standalone|outside-of-project|프로젝트\s*없음|no\s*project)$/i;
+    const REMOTE_HOST_LABEL_RE = /^(?:[a-z0-9]+-[a-z0-9._-]+(?:\.\.\.|…)?|[a-z0-9._-]+(?:\.\.\.|…)|ssh[:\s].+)$/i;
     function stripShortcutTail(s) {
       let out = String(s || '').trim();
       for (let i = 0; i < 3; i++) {
@@ -48,14 +52,23 @@
       }
       return out;
     }
+    function stripHostLabelTail(s) {
+      let out = String(s || '').trim();
+      for (let i = 0; i < 2; i++) {
+        const next = out.replace(LOCAL_HOST_LABEL_TAIL_RE, '').trim();
+        if (next === out) break;
+        out = next;
+      }
+      return out;
+    }
     function stripCtTag(s) {
       return String(s || '').replace(CT_TAG_RE, '').trim();
     }
     function splitTitleAndTime(rawText) {
-      const cleaned = stripShortcutTail(stripCtTag(rawText));
+      const cleaned = stripHostLabelTail(stripShortcutTail(stripCtTag(rawText)));
       const tm = REL_TIME_TAIL_RE.exec(cleaned);
       if (tm && tm.index > 0) {
-        const title = stripShortcutTail(cleaned.slice(0, tm.index));
+        const title = stripHostLabelTail(stripShortcutTail(cleaned.slice(0, tm.index)));
         const timeText = tm[1].trim();
         if (title) return { title, timeText };
       }
@@ -74,23 +87,70 @@
       } catch {}
       const fullText = texts.length ? texts.join('') : (row.textContent || '').trim();
       const tagM = CT_TAG_RE.exec(fullText) || (texts[0] ? CT_TAG_RE.exec(texts[0]) : null);
+
       let timeText = '';
-      let titleParts = texts.slice();
-      while (titleParts.length >= 2 && SHORTCUT_EXACT_RE.test(titleParts[titleParts.length - 1])) {
-        titleParts.pop();
+      let hostLabel = '';
+      let isRemoteHost = false;
+
+      // URL 또는 속성으로 원격 기기 여부 1차 확인
+      try {
+        const link = row.querySelector && row.querySelector('a[href]');
+        const href = link ? String(link.getAttribute('href') || '') : '';
+        if (href && /^\/(?:remote|m|machine|host)\//i.test(href)) {
+          isRemoteHost = true;
+        }
+        const remoteAttr = row.getAttribute && (row.getAttribute('data-remote-host') || row.getAttribute('data-host') || row.getAttribute('data-machine'));
+        if (remoteAttr && !LOCAL_HOST_LABEL_EXACT_RE.test(String(remoteAttr).trim())) {
+          hostLabel = String(remoteAttr).trim();
+          isRemoteHost = true;
+        }
+      } catch {}
+
+      // 제목 노드와 보조 메타 노드(호스트/시간/단축키) 분리
+      let primaryTitleText = '';
+      let metaStartIdx = 0;
+      if (texts.length > 0) {
+        const firstStripped = stripCtTag(texts[0]);
+        if (firstStripped) {
+          primaryTitleText = texts[0];
+          metaStartIdx = 1;
+        } else if (texts.length >= 2) {
+          primaryTitleText = texts[1];
+          metaStartIdx = 2;
+        } else {
+          primaryTitleText = texts[0];
+          metaStartIdx = 1;
+        }
       }
-      if (titleParts.length >= 2 && REL_TIME_EXACT_RE.test(titleParts[titleParts.length - 1])) {
-        timeText = titleParts.pop();
+
+      for (let i = metaStartIdx; i < texts.length; i++) {
+        const part = texts[i];
+        if (!part) continue;
+        if (SHORTCUT_EXACT_RE.test(part)) continue;
+        if (REL_TIME_EXACT_RE.test(part)) {
+          if (!timeText) timeText = part;
+          continue;
+        }
+        if (LOCAL_HOST_LABEL_EXACT_RE.test(part)) {
+          hostLabel = part;
+          continue;
+        }
+        if (NON_HOST_META_EXACT_RE.test(part)) {
+          continue;
+        }
+        if (REMOTE_HOST_LABEL_RE.test(part)) {
+          hostLabel = part;
+          isRemoteHost = true;
+        }
       }
-      while (titleParts.length >= 2 && SHORTCUT_EXACT_RE.test(titleParts[titleParts.length - 1])) {
-        titleParts.pop();
-      }
-      const joinedTitle = titleParts.length ? titleParts.join(' ') : fullText;
-      const split = splitTitleAndTime(joinedTitle);
+
+      const split = splitTitleAndTime(primaryTitleText || fullText);
       return {
         tag: tagM ? tagM[1] : (row.dataset.agCtTag || ''),
         title: split.title || '컨트롤 타워',
         timeText: timeText || split.timeText || '',
+        hostLabel,
+        isRemoteHost,
       };
     }
     const WIDTH_KEY = 'ag_ko_proj_pane_width';
@@ -210,6 +270,7 @@
       return (now - tsMs) >= STALE_THREAD_MS;
     }
 
+    let localCascadeIdsSet = null;
     let activeProjectId = '';
     let activeTab = 'threads'; // 'threads' | 'context' | 'new-thread'
     let threadsList = [];
@@ -260,25 +321,38 @@
         const clickable = row.querySelector('a, button, [role="button"]') || row;
         try { clickable.click(); } catch {}
         if (wasHidden) row.classList.add('ag-proj-hidden-child');
-      }
-
-      setTimeout(() => {
-        if (isAlreadyOpen()) {
-          checkActiveConversation(false);
-          return;
-        }
-        try {
-          history.pushState({}, '', `/c/${convId}`);
-          window.dispatchEvent(new PopStateEvent('popstate'));
-        } catch {}
+        // 네이티브 사이드바 행을 직접 클릭한 경우 강제 location.assign() 리로드를 발사하지 않아
+        // 원격/비동기 로딩 중 전체 검정 화면 및 사이드바 깜빡임을 방지한다.
         setTimeout(() => {
           if (isAlreadyOpen()) {
             checkActiveConversation(false);
             return;
           }
+          const meta = extractRowMeta(row);
+          if (meta && meta.isRemoteHost) return;
+          try {
+            history.pushState({}, '', `/c/${convId}`);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          } catch {}
+          setTimeout(() => checkActiveConversation(false), 180);
+        }, 160);
+        return;
+      }
+
+      // 사이드바에 행이 전혀 없는 순수 로컬 대화일 때만 SPA 라우팅 폴백
+      try {
+        history.pushState({}, '', `/c/${convId}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      } catch {}
+      setTimeout(() => {
+        if (isAlreadyOpen()) {
+          checkActiveConversation(false);
+          return;
+        }
+        if (projectsMap && projectsMap[convId] && !projectsMap[convId].fromDom) {
           location.assign(`/c/${convId}`);
-        }, 180);
-      }, 120);
+        }
+      }, 220);
     }
 
     function injectStyles() {
@@ -2544,26 +2618,43 @@
     }
 
     function scanDomControlTowersAndSanitize() {
-      // 1) 사이드바 대화 행에서 [CT] / [CT-보관] 태그 스캔 및 화면 표시 태그 제거
+      // 1) 사이드바 대화 행에서 로컬 [CT] / [CT-보관] 태그 스캔 및 화면 표시 태그 제거
+      //    원격 기기(book-eu20g... 등) 소속 대화는 로컬 컨트롤 타워 목록에 편입하지 않고 네이티브 그대로 둔다.
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const cid = row.getAttribute('data-cascade-id') || '';
         if (!cid) continue;
         const meta = extractRowMeta(row);
+        const existing = projectsMap[cid];
+        const isKnownLocalProj = Boolean(existing && !existing.fromDom);
+        const isRemoteRow = !isKnownLocalProj && (
+          meta.isRemoteHost ||
+          (localCascadeIdsSet instanceof Set && !localCascadeIdsSet.has(cid))
+        );
+        if (isRemoteRow) {
+          if (existing && existing.fromDom) {
+            delete projectsMap[cid];
+          }
+          delete row.dataset.agCtTag;
+          continue;
+        }
         if (meta.tag) {
           row.dataset.agCtTag = meta.tag;
           const isArch = CT_ARCHIVED_RE.test(meta.tag);
-          if (!projectsMap[cid]) {
+          if (!existing) {
             projectsMap[cid] = { id: cid, title: meta.title || '컨트롤 타워', timeText: meta.timeText || '', archived: isArch, createdAt: '', manualThreads: [], fromDom: true };
           } else {
-            if (meta.title) projectsMap[cid].title = meta.title;
-            if (meta.timeText) projectsMap[cid].timeText = meta.timeText;
-            projectsMap[cid].archived = isArch;
+            // projects.json에 저장된 로컬 항목의 정상 제목은 DOM 메타 텍스트로 덮어쓰지 않는다.
+            if (meta.title && (existing.fromDom || !existing.title)) {
+              existing.title = meta.title;
+            }
+            if (meta.timeText) existing.timeText = meta.timeText;
+            existing.archived = isArch;
           }
           stripTagFromTextNodes(row);
-        } else if (projectsMap[cid] && meta.timeText) {
-          projectsMap[cid].timeText = meta.timeText;
+        } else if (existing && meta.timeText) {
+          existing.timeText = meta.timeText;
         }
       }
       // 2) 상단 대화 헤더 및 document.title에서 [CT] / [CT-보관] 기호 숨김
@@ -3619,6 +3710,7 @@
         const res = await ipc.invoke('ag-ko-proj-list');
         projectsMap = res?.projects || {};
         childIdsSet = new Set(res?.childIds || []);
+        localCascadeIdsSet = Array.isArray(res?.localCascadeIds) ? new Set(res.localCascadeIds) : null;
         styleSidebar();
         checkActiveConversation(false);
       } catch {}

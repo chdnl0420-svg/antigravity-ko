@@ -841,9 +841,11 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
       }
     } catch {}
   }
+  let localCascadeIds = null;
   try {
     const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 1500);
     const summaries = traj?.trajectorySummaries || traj?.summaries || {};
+    localCascadeIds = Object.keys(summaries);
     for (const [cid, s] of Object.entries(summaries)) {
       if (!s || typeof s !== 'object') continue;
       const st = String(s.status || s.runState || '');
@@ -874,6 +876,7 @@ ipcMain.handle('ag-ko-proj-list', async (event) => {
   return {
     projects,
     childIds: collectAllKnownChildIds(store),
+    localCascadeIds,
   };
 });
 

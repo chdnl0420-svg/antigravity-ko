@@ -385,6 +385,19 @@
       selectedThreadId = nextIsLocal
         ? ((preferred && (!threadsList.length || threadsList.some(t => t.id === preferred))) ? preferred : (threadsList[0]?.id || ''))
         : '';
+      if (typeof syncCompactBaseline === 'function') {
+        if (nextIsLocal) {
+          syncCompactBaseline(activeProjectId, true);
+          const snapId = activeProjectId;
+          setTimeout(() => {
+            if (activeProjectId === snapId && isActiveLocalProject()) {
+              syncCompactBaseline(snapId, false);
+            }
+          }, 350);
+        } else {
+          syncCompactBaseline('', true);
+        }
+      }
       if (typeof styleSidebar === 'function') styleSidebar();
       if (typeof renderPane === 'function') renderPane();
       if (switchedToLocalProject && typeof scheduleMainComposerFocus === 'function') {
@@ -2360,27 +2373,10 @@
       ].join('\n');
     }
 
-    function sendInstructionsUpdateToActiveChat(instructionsText, lang) {
+    function sendTextToActiveChat(msg) {
       try {
-        const editor = document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] textarea');
+        const editor = findMainComposerEditor() || document.querySelector('[data-testid="agent-input-box"] [data-lexical-editor="true"][contenteditable="true"], [data-testid="agent-input-box"] textarea');
         if (!editor) return false;
-        const l = lang || detectAppLang();
-        const msg = (l === 'en' ? [
-          '[Control Tower & Thread Shared Instructions Update]',
-          'From now on, apply these updated instructions with top priority to this Control Tower and all child threads (forward to active threads via send_message and include in new thread Prompts):',
-          '',
-          instructionsText.trim(),
-          '',
-          'Briefly confirm applied in one line and wait for the next instruction.',
-        ] : [
-          '[컨트롤 타워 & 스레드 공통 지침 업데이트]',
-          '지금부터 이 컨트롤 타워와 모든 자식 스레드(진행 중인 스레드에는 send_message로 전달하고, 새로 생성할 스레드에는 Prompt에 포함)에 아래 수정된 지침을 최우선으로 적용하세요:',
-          '',
-          instructionsText.trim(),
-          '',
-          '확인 후 짧게 반영 완료만 답하고 다음 지시를 기다리세요.',
-        ]).join('\n');
-
         editor.focus();
         const dt = new DataTransfer();
         dt.setData('text/plain', msg);
@@ -2398,6 +2394,233 @@
         return true;
       } catch {
         return false;
+      }
+    }
+
+    function sendInstructionsUpdateToActiveChat(instructionsText, lang) {
+      const l = lang || detectAppLang();
+      const msg = (l === 'en' ? [
+        '[Control Tower & Thread Shared Instructions Update]',
+        'From now on, apply these updated instructions with top priority to this Control Tower and all child threads (forward to active threads via send_message and include in new thread Prompts):',
+        '',
+        instructionsText.trim(),
+        '',
+        'Briefly confirm applied in one line and wait for the next instruction.',
+      ] : [
+        '[컨트롤 타워 & 스레드 공통 지침 업데이트]',
+        '지금부터 이 컨트롤 타워와 모든 자식 스레드(진행 중인 스레드에는 send_message로 전달하고, 새로 생성할 스레드에는 Prompt에 포함)에 아래 수정된 지침을 최우선으로 적용하세요:',
+        '',
+        instructionsText.trim(),
+        '',
+        '확인 후 짧게 반영 완료만 답하고 다음 지시를 기다리세요.',
+      ]).join('\n');
+      return sendTextToActiveChat(msg);
+    }
+
+    const CT_COMPACT_REINJECT_KEY = 'ag_ct_reinjected_compact_v1';
+    const COMPACT_CMD_RE = /^\/compact(?:\s|$)/i;
+    const COMPACT_QUIET_MS = 800;
+    const COMPACT_MAX_WAIT_MS = 60000;
+    const compactBaselineByConv = new Map();
+    let pendingCompactConvId = '';
+    let pendingCompactTargetCount = 0;
+    let pendingCompactDetectedAt = 0;
+    let pendingCompactQuietSince = 0;
+    let reinjectInFlight = false;
+
+    function readReinjectedCompactSet() {
+      try {
+        const raw = localStorage.getItem(CT_COMPACT_REINJECT_KEY);
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.map(String));
+      } catch {}
+      return new Set();
+    }
+
+    function markCompactReinjected(convId, count) {
+      try {
+        const set = readReinjectedCompactSet();
+        set.add(`${convId}:${count}`);
+        const arr = [...set].slice(-200);
+        localStorage.setItem(CT_COMPACT_REINJECT_KEY, JSON.stringify(arr));
+      } catch {}
+    }
+
+    function readMainComposerText(editor) {
+      if (!editor) return '';
+      const tag = String(editor.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'INPUT') {
+        return String(editor.value || '').trim();
+      }
+      return String(editor.innerText || editor.textContent || '').trim();
+    }
+
+    function countCompactMarkersInDom() {
+      let count = 0;
+      const seen = new Set();
+      try {
+        const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+        for (let i = 0; i < bubbles.length; i++) {
+          const el = bubbles[i];
+          const root = (el.closest && el.closest('[data-testid="user-message-bubble"]')) || el;
+          if (seen.has(root)) continue;
+          const txt = String(el.textContent || '').trim();
+          if (COMPACT_CMD_RE.test(txt)) {
+            seen.add(root);
+            count += 1;
+          }
+        }
+        const badges = document.querySelectorAll('[data-testid*="compact" i]');
+        for (let i = 0; i < badges.length; i++) {
+          const b = badges[i];
+          if (!seen.has(b)) {
+            seen.add(b);
+            count += 1;
+          }
+        }
+      } catch {}
+      return count;
+    }
+
+    function isActiveConversationBusy() {
+      try {
+        if (activeProjectId && liveStatusesMap && liveStatusesMap[activeProjectId]?.running) {
+          return true;
+        }
+        const stopBtn = document.querySelector(
+          '[data-testid="agent-input-box"] button[aria-label*="Stop" i], ' +
+          '[data-testid="agent-input-box"] button[aria-label*="Cancel" i], ' +
+          '[data-testid="agent-input-box"] button[aria-label*="중지"], ' +
+          '[data-testid="agent-input-box"] button[aria-label*="취소"], ' +
+          '[data-testid="agent-input-box"] [data-testid*="stop" i]'
+        );
+        if (stopBtn && stopBtn.isConnected) {
+          const st = typeof getComputedStyle === 'function' ? getComputedStyle(stopBtn) : null;
+          if (!st || (st.display !== 'none' && st.visibility !== 'hidden')) {
+            const r = typeof stopBtn.getBoundingClientRect === 'function' ? stopBtn.getBoundingClientRect() : { width: 1, height: 1 };
+            if (r.width > 0 && r.height > 0) return true;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
+    function buildCompactReinjectPrompt(proj, lang) {
+      const l = lang || detectAppLang();
+      const baseInst = (proj && typeof proj.instructions === 'string' && proj.instructions.trim())
+        ? proj.instructions.trim()
+        : getDefaultInstructionsText(proj?.title, l);
+      const header = l === 'en'
+        ? '[Control Tower Default Instructions Re-applied]'
+        : '[컨트롤 타워 기본 지침 재적용]';
+      const lead = l === 'en'
+        ? 'Context was compacted. Re-apply the Control Tower default instructions below with top priority and continue:'
+        : '대화가 컴팩트되어 컨트롤 타워 기본 지침을 다시 적용합니다. 아래 지침을 최우선으로 유지하세요:';
+      const parts = [header, lead, '', baseInst];
+      const ws = String(proj?.workspacePath || '').trim();
+      if (ws) {
+        parts.push('', l === 'en' ? '[Workspace Folder]' : '[작업 폴더]', ws);
+      }
+      const ctx = String(proj?.context || '').trim();
+      if (ctx) {
+        parts.push('', l === 'en' ? '[Shared Context]' : '[공유 컨텍스트]', ctx);
+      }
+      return parts.join('\n');
+    }
+
+    function clearPendingCompact() {
+      pendingCompactConvId = '';
+      pendingCompactTargetCount = 0;
+      pendingCompactDetectedAt = 0;
+      pendingCompactQuietSince = 0;
+    }
+
+    function syncCompactBaseline(convId, resetPending = true) {
+      if (resetPending) clearPendingCompact();
+      if (!convId || !isActiveLocalProject() || activeProjectId !== convId) return;
+      const cur = countCompactMarkersInDom();
+      if (!compactBaselineByConv.has(convId) || (!pendingCompactConvId && cur > compactBaselineByConv.get(convId))) {
+        compactBaselineByConv.set(convId, cur);
+      }
+    }
+
+    function notifyCompactSubmitted(convId, nowMs) {
+      if (!convId || !isActiveLocalProject() || activeProjectId !== convId) return false;
+      const cur = countCompactMarkersInDom();
+      const base = compactBaselineByConv.has(convId) ? compactBaselineByConv.get(convId) : cur;
+      pendingCompactConvId = convId;
+      pendingCompactTargetCount = Math.max(base, cur) + 1;
+      pendingCompactDetectedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+      pendingCompactQuietSince = 0;
+      return true;
+    }
+
+    function checkCompactAutoReinject(nowMs) {
+      const now = typeof nowMs === 'number' ? nowMs : Date.now();
+      if (!isActiveLocalProject()) {
+        if (pendingCompactConvId) clearPendingCompact();
+        return false;
+      }
+      const cid = activeProjectId;
+      const curCount = countCompactMarkersInDom();
+      if (!compactBaselineByConv.has(cid)) {
+        compactBaselineByConv.set(cid, curCount);
+      }
+      const base = compactBaselineByConv.get(cid);
+      if (curCount > base && pendingCompactConvId !== cid) {
+        pendingCompactConvId = cid;
+        pendingCompactTargetCount = curCount;
+        pendingCompactDetectedAt = now;
+        pendingCompactQuietSince = 0;
+      }
+
+      if (!pendingCompactConvId) return false;
+      if (pendingCompactConvId !== cid) {
+        clearPendingCompact();
+        return false;
+      }
+      if (reinjectInFlight) return false;
+      if ((now - pendingCompactDetectedAt) > COMPACT_MAX_WAIT_MS) {
+        clearPendingCompact();
+        return false;
+      }
+      if (isActiveConversationBusy()) {
+        pendingCompactQuietSince = 0;
+        return false;
+      }
+      if (!pendingCompactQuietSince) {
+        pendingCompactQuietSince = now;
+        return false;
+      }
+      if ((now - pendingCompactQuietSince) < COMPACT_QUIET_MS) {
+        return false;
+      }
+
+      const effectiveCount = Math.max(pendingCompactTargetCount, curCount);
+      const dedupeKey = `${cid}:${effectiveCount}`;
+      if (readReinjectedCompactSet().has(dedupeKey)) {
+        compactBaselineByConv.set(cid, effectiveCount);
+        clearPendingCompact();
+        return false;
+      }
+
+      const editor = findMainComposerEditor();
+      if (!editor) return false;
+      if (readMainComposerText(editor).length > 0) {
+        // 사용자가 이미 다른 글을 입력 중이면 덮어쓰지 않고 대기한다.
+        return false;
+      }
+
+      reinjectInFlight = true;
+      try {
+        markCompactReinjected(cid, effectiveCount);
+        compactBaselineByConv.set(cid, effectiveCount);
+        const msg = buildCompactReinjectPrompt(projectsMap[cid]);
+        clearPendingCompact();
+        return Boolean(sendTextToActiveChat(msg));
+      } finally {
+        reinjectInFlight = false;
       }
     }
 
@@ -3208,7 +3431,7 @@
       }
     }
 
-    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]|Control Tower \(orchestrator\) session\.|^\[Control Tower & Thread Shared Instructions Update\]/;
+    const SYS_PROMPT_HIDE_RE = /컨트롤 타워\(오케스트레이터\) 세션입니다\.|^\[컨트롤 타워 & 스레드 공통 지침 업데이트\]|^\[컨트롤 타워 기본 지침 재적용\]|Control Tower \(orchestrator\) session\.|^\[Control Tower & Thread Shared Instructions Update\]|^\[Control Tower Default Instructions Re-applied\]/;
     function hideControlTowerSystemBubbles() {
       const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
       for (let i = 0; i < bubbles.length; i++) {
@@ -4135,6 +4358,34 @@
           styleSidebar();
         });
       }).observe(document.documentElement, { childList: true, subtree: true });
+
+      // 활성 로컬 CT 입력창에서 /compact 전송 감지 (Enter 또는 전송 버튼 클릭)
+      document.addEventListener('keydown', ev => {
+        if (!ev || ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
+        if (!isActiveLocalProject()) return;
+        const editor = findMainComposerEditor();
+        if (!editor || !ev.target || !(ev.target === editor || (editor.contains && editor.contains(ev.target)))) return;
+        if (COMPACT_CMD_RE.test(readMainComposerText(editor))) {
+          notifyCompactSubmitted(activeProjectId);
+        }
+      }, true);
+
+      document.addEventListener('click', ev => {
+        if (!ev || !ev.target || !ev.target.closest || !isActiveLocalProject()) return;
+        const sendBtn = ev.target.closest('[data-testid="agent-input-box"] button[type="submit"], [data-testid="agent-input-box"] button[aria-label*="Send" i], [data-testid="agent-input-box"] button[aria-label*="전송"]');
+        if (!sendBtn) return;
+        const editor = findMainComposerEditor();
+        if (editor && COMPACT_CMD_RE.test(readMainComposerText(editor))) {
+          notifyCompactSubmitted(activeProjectId);
+        }
+      }, true);
+
+      // 활성 로컬 CT /compact 완료 감지 및 1회 기본 지침 자동 재주입 폴링 (500ms)
+      setInterval(() => {
+        if (document.visibilityState !== 'visible') return;
+        if (!isActiveLocalProject()) return;
+        checkCompactAutoReinject();
+      }, 500);
 
       // 주기적으로 컨트롤 타워 전체 실행 상태(6초) 및 현재 프로젝트 자식 스레드 상태(3초) 자동 갱신
       let pollTick = 0;

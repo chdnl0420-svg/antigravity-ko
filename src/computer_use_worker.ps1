@@ -61,6 +61,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 public static class AgComputerUseNative
 {
@@ -77,6 +78,22 @@ public static class AgComputerUseNative
 
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
@@ -147,6 +164,14 @@ public static class AgComputerUseNative
     private static extern bool DeleteObject(IntPtr hObject);
 
     private const int VK_ESCAPE = 0x1B;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
+    private const uint MONITORINFOF_PRIMARY = 0x00000001;
+    private const int WM_DISPLAYCHANGE = 0x007E;
+    private const int WM_DPICHANGED = 0x02E0;
+    private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
     private const uint OCR_NORMAL = 32512;
     private const uint SPI_SETCURSORS = 0x0057;
     private const uint INPUT_MOUSE = 0;
@@ -170,6 +195,15 @@ public static class AgComputerUseNative
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ICONINFO
@@ -240,9 +274,11 @@ public static class AgComputerUseNative
     private sealed class OverlayForm : Form
     {
         private readonly Color _keyColor = Color.FromArgb(255, 0, 255);
+        private readonly Action _onDisplayChanged;
 
-        public OverlayForm(Rectangle bounds)
+        public OverlayForm(Rectangle bounds, Action onDisplayChanged)
         {
+            _onDisplayChanged = onDisplayChanged;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Bounds = bounds;
@@ -254,6 +290,22 @@ public static class AgComputerUseNative
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Invalidate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WM_DISPLAYCHANGE || m.Msg == WM_DPICHANGED)
+            {
+                Invalidate();
+                try { if (_onDisplayChanged != null) _onDisplayChanged(); } catch { }
+            }
+        }
 
         protected override CreateParams CreateParams
         {
@@ -328,6 +380,49 @@ public static class AgComputerUseNative
         {
             _invoker = new Control();
             IntPtr _ = _invoker.Handle;
+            try { SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; } catch { }
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            if (OverlayActive) SyncBoundsIfNeeded();
+        }
+
+        private void RebuildFormsOnUiThread()
+        {
+            ClearForms();
+            MonitorInfo[] monitors = GetLiveMonitorInfos();
+            foreach (MonitorInfo mon in monitors)
+            {
+                Rectangle bounds = new Rectangle(mon.x, mon.y, mon.width, mon.height);
+                OverlayForm f = new OverlayForm(bounds, () => SyncBoundsIfNeeded());
+                f.Show();
+                f.Invalidate();
+                _forms.Add(f);
+            }
+        }
+
+        private void SyncBoundsOnUiThread()
+        {
+            if (!OverlayActive) return;
+            MonitorInfo[] monitors = GetLiveMonitorInfos();
+            bool mismatch = (_forms.Count != monitors.Length);
+            if (!mismatch)
+            {
+                for (int i = 0; i < monitors.Length; i++)
+                {
+                    Rectangle cur = _forms[i].Bounds;
+                    if (cur.X != monitors[i].x || cur.Y != monitors[i].y || cur.Width != monitors[i].width || cur.Height != monitors[i].height)
+                    {
+                        mismatch = true;
+                        break;
+                    }
+                }
+            }
+            if (mismatch)
+            {
+                RebuildFormsOnUiThread();
+            }
         }
 
         public void ShowAll()
@@ -335,16 +430,17 @@ public static class AgComputerUseNative
             try
             {
                 if (_invoker.IsDisposed) return;
-                _invoker.BeginInvoke((Action)(() =>
-                {
-                    ClearForms();
-                    foreach (Screen sc in Screen.AllScreens)
-                    {
-                        OverlayForm f = new OverlayForm(sc.Bounds);
-                        f.Show();
-                        _forms.Add(f);
-                    }
-                }));
+                _invoker.BeginInvoke((Action)(() => RebuildFormsOnUiThread()));
+            }
+            catch { }
+        }
+
+        public void SyncBoundsIfNeeded()
+        {
+            try
+            {
+                if (!OverlayActive || _invoker.IsDisposed) return;
+                _invoker.BeginInvoke((Action)(() => SyncBoundsOnUiThread()));
             }
             catch { }
         }
@@ -361,6 +457,7 @@ public static class AgComputerUseNative
 
         public void Shutdown()
         {
+            try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
             try
             {
                 if (!_invoker.IsDisposed)
@@ -471,6 +568,10 @@ public static class AgComputerUseNative
             try { if (_uiCtx != null) _uiCtx.ShowAll(); } catch { }
             ApplyAiCursor();
         }
+        else
+        {
+            try { if (_uiCtx != null) _uiCtx.SyncBoundsIfNeeded(); } catch { }
+        }
     }
 
     public static void EndActiveSession()
@@ -485,7 +586,12 @@ public static class AgComputerUseNative
 
     public static void Init()
     {
-        try { SetProcessDPIAware(); } catch { }
+        bool dpiSet = false;
+        try { dpiSet = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } catch { }
+        if (!dpiSet)
+        {
+            try { SetProcessDPIAware(); } catch { }
+        }
         if (_monitorRunning) return;
         _monitorRunning = true;
 
@@ -553,22 +659,55 @@ public static class AgComputerUseNative
         try { if (_uiCtx != null) _uiCtx.Shutdown(); } catch { }
     }
 
-    public static int[] GetVirtualScreenAndMouse()
+    private static Rectangle GetLiveVirtualScreenRect()
     {
-        Rectangle vs = SystemInformation.VirtualScreen;
-        POINT pt;
-        GetCursorPos(out pt);
-        return new int[] { vs.X, vs.Y, vs.Width, vs.Height, pt.X, pt.Y };
+        int x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        int h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (w > 0 && h > 0) return new Rectangle(x, y, w, h);
+        return SystemInformation.VirtualScreen;
     }
 
-    public static MonitorInfo[] GetMonitors()
+    public static MonitorInfo[] GetLiveMonitorInfos()
     {
+        List<MonitorInfo> list = new List<MonitorInfo>();
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdcMon, ref RECT lprcMon, IntPtr data) =>
+            {
+                MONITORINFO mi = new MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+                if (GetMonitorInfoW(hMon, ref mi))
+                {
+                    int w = mi.rcMonitor.Right - mi.rcMonitor.Left;
+                    int h = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
+                    if (w > 0 && h > 0)
+                    {
+                        list.Add(new MonitorInfo
+                        {
+                            index = list.Count,
+                            primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0,
+                            x = mi.rcMonitor.Left,
+                            y = mi.rcMonitor.Top,
+                            width = w,
+                            height = h
+                        });
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+
+        if (list.Count > 0) return list.ToArray();
+
         Screen[] screens = Screen.AllScreens;
-        MonitorInfo[] arr = new MonitorInfo[screens.Length];
+        MonitorInfo[] fallback = new MonitorInfo[screens.Length];
         for (int i = 0; i < screens.Length; i++)
         {
             Rectangle b = screens[i].Bounds;
-            arr[i] = new MonitorInfo
+            fallback[i] = new MonitorInfo
             {
                 index = i,
                 primary = screens[i].Primary,
@@ -578,7 +717,20 @@ public static class AgComputerUseNative
                 height = b.Height
             };
         }
-        return arr;
+        return fallback;
+    }
+
+    public static int[] GetVirtualScreenAndMouse()
+    {
+        Rectangle vs = GetLiveVirtualScreenRect();
+        POINT pt;
+        GetCursorPos(out pt);
+        return new int[] { vs.X, vs.Y, vs.Width, vs.Height, pt.X, pt.Y };
+    }
+
+    public static MonitorInfo[] GetMonitors()
+    {
+        return GetLiveMonitorInfos();
     }
 
     private static ImageCodecInfo GetJpegEncoder()
@@ -599,10 +751,11 @@ public static class AgComputerUseNative
     public static int[] CaptureScreenEx(string outPath, int x, int y, int width, int height, int monitorIndex, string format, int maxWidth, int quality)
     {
         Rectangle target;
-        Screen[] screens = Screen.AllScreens;
-        if (monitorIndex >= 0 && monitorIndex < screens.Length)
+        MonitorInfo[] monitors = GetLiveMonitorInfos();
+        if (monitorIndex >= 0 && monitorIndex < monitors.Length)
         {
-            target = screens[monitorIndex].Bounds;
+            MonitorInfo m = monitors[monitorIndex];
+            target = new Rectangle(m.x, m.y, m.width, m.height);
         }
         else if (width > 0 && height > 0)
         {
@@ -610,7 +763,7 @@ public static class AgComputerUseNative
         }
         else
         {
-            target = SystemInformation.VirtualScreen;
+            target = GetLiveVirtualScreenRect();
         }
 
         int cw = Math.Max(1, target.Width);

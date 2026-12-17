@@ -64,6 +64,25 @@
     function stripCtTag(s) {
       return String(s || '').replace(CT_TAG_RE, '').trim();
     }
+    function formatRemoteHostBadgeText(rawLabel, maxChars = 6) {
+      const clean = String(rawLabel || '').trim().replace(/(?:\.{2,}|…)+\s*$/, '').trim();
+      if (!clean) return '원격';
+      const chars = Array.from(clean);
+      if (chars.length > maxChars) {
+        return chars.slice(0, maxChars).join('') + '...';
+      }
+      return clean;
+    }
+    function formatCompactRelTime(rawTime) {
+      const s = String(rawTime || '').trim();
+      if (!s) return '';
+      const koM = /^(\d+)\s*(시간|분|초)(?:\s*전)?$/.exec(s);
+      if (koM) {
+        const unit = koM[2] === '시간' ? 'h' : (koM[2] === '분' ? 'm' : 's');
+        return `${koM[1]}${unit}`;
+      }
+      return s;
+    }
     function splitTitleAndTime(rawText) {
       const cleaned = stripHostLabelTail(stripShortcutTail(stripCtTag(rawText)));
       const tm = REL_TIME_TAIL_RE.exec(cleaned);
@@ -163,7 +182,7 @@
       return {
         tag: tagM ? tagM[1] : (row.dataset.agCtTag || ''),
         title: split.title || '컨트롤 타워',
-        timeText: timeText || split.timeText || '',
+        timeText: formatCompactRelTime(timeText || split.timeText || ''),
         hostLabel,
         isRemoteHost,
         hasExplicitLocalHost,
@@ -336,8 +355,9 @@
       return Boolean(activeProjectId && projectsMap[activeProjectId] && !isRemoteProjectEntry(activeProjectId));
     }
 
-    function applyActiveProjectTransition(nextProjId) {
-      const nextIsRemote = Boolean(nextProjId && isRemoteProjectEntry(nextProjId));
+    function applyActiveProjectTransition(nextProjId, opts) {
+      const hasExplicitRemote = Boolean(opts && typeof opts.isRemote === 'boolean');
+      const nextIsRemote = Boolean(nextProjId && (hasExplicitRemote ? opts.isRemote : isRemoteProjectEntry(nextProjId)));
       const nextIsLocal = Boolean(nextProjId && projectsMap[nextProjId] && !nextIsRemote);
       const switchedToLocalProject = Boolean(nextIsLocal && nextProjId !== activeProjectId);
       activeProjectId = nextProjId;
@@ -386,7 +406,7 @@
           try { clickable.click(); } catch {}
           if (wasHidden) row.classList.add('ag-proj-hidden-child');
         }
-        applyActiveProjectTransition(convId);
+        applyActiveProjectTransition(convId, { isRemote: true });
         return;
       }
 
@@ -494,14 +514,14 @@
           flex-shrink: 0 !important;
         }
         .ag-ko-ct-host-badge {
-          display: inline-flex !important;
-          align-items: center !important;
+          display: inline-block !important;
+          vertical-align: middle !important;
           max-width: 88px !important;
-          padding: 1px 5px !important;
+          padding: 1px 6px !important;
           border-radius: 999px !important;
           font-size: 10px !important;
           font-weight: 600 !important;
-          line-height: 1.3 !important;
+          line-height: 1.35 !important;
           color: #93c5fd !important;
           background: rgba(59, 130, 246, 0.16) !important;
           border: 1px solid rgba(96, 165, 250, 0.28) !important;
@@ -2984,15 +3004,15 @@
       if (proj.isRemoteHost) {
         const badge = document.createElement('span');
         badge.className = 'ag-ko-ct-host-badge';
-        const hostTxt = proj.hostLabel || '원격';
-        badge.textContent = hostTxt;
-        badge.title = hostTxt;
+        const fullHostLabel = String(proj.hostLabel || '').trim() || '원격';
+        badge.textContent = formatRemoteHostBadgeText(proj.hostLabel, 6);
+        badge.title = fullHostLabel;
         mainBtn.appendChild(badge);
       }
       if (proj.timeText) {
         const tm = document.createElement('span');
         tm.className = 'ag-ct-time';
-        tm.textContent = proj.timeText;
+        tm.textContent = formatCompactRelTime(proj.timeText);
         mainBtn.appendChild(tm);
       }
       const triggerOpen = ev => {

@@ -44,9 +44,10 @@
       const hit = DICT.get(s);
       if (hit !== undefined) return isCt && hit.includes('서브에이전트') ? hit.replace(/서브에이전트/g, '스레드') : hit;
       if (s.length > 400 || !/[A-Za-z]/.test(s)) return null;
-      // 경과 시간 "1h 2m 3s" / "4m 23s" / "15s" (숫자만)
+      // 경과 시간 "1h 2m 3s" / "4m 23s" (2개 이상 단위 조합만 한국어 변환; 단독 "10h"/"10m"/"10s"는 그대로 유지)
       const dur = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(s);
-      if (dur && (dur[1] || dur[2] || dur[3])) return [dur[1] && dur[1] + '시간', dur[2] && dur[2] + '분', dur[3] && dur[3] + '초'].filter(Boolean).join(' ');
+      const durParts = dur ? [dur[1] && dur[1] + '시간', dur[2] && dur[2] + '분', dur[3] && dur[3] + '초'].filter(Boolean) : [];
+      if (durParts.length >= 2) return durParts.join(' ');
       // 컴퓨터 사용 스크린샷 읽기 문구 → 자연스러운 한국어 ("화면 확인 중" / "화면 확인 완료")
       if (/(?:screen|screenshot)_/i.test(s)) {
         const scrProgEn = /^(?:Reading|Viewing|Analyzing|Inspecting|Opening|Loading)\s+(?:[^\s"'<>|]*[\\/])?(?:screen|screenshot)_[A-Za-z0-9_-]+(?:\.(?:png|jpe?g|webp|bmp|gif))?(\s*(?:\.{2,}|…))?$/i.exec(s);

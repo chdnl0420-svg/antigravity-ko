@@ -127,11 +127,15 @@ const STREAM_TOOL_DECLARATIONS = [
       properties: {
         steps: {
           type: 'ARRAY',
-          description: '1 to 10 ordered action steps. Each step has { action, ...params, delayMs? }.',
+          description: '1 to 10 ordered action step objects (pass JSON objects directly, not JSON strings). Example: [{"action":"click","x":100,"y":200}].',
           items: {
             type: 'OBJECT',
             properties: {
-              action: { type: 'STRING', description: 'click, mouse_move, drag, scroll, type_text, press_key, or wait' },
+              action: {
+                type: 'STRING',
+                enum: ['click', 'mouse_move', 'drag', 'scroll', 'type_text', 'press_key', 'wait'],
+                description: 'Sub-action name: click, mouse_move, drag, scroll, type_text, press_key, or wait',
+              },
               x: { type: 'INTEGER' },
               y: { type: 'INTEGER' },
               button: { type: 'STRING' },
@@ -371,12 +375,33 @@ function validateToolCall(name, rawArgs, bounds) {
       return { ok: true, args: { ms: Math.round(args.ms) } };
     }
     case 'batch_actions': {
-      if (!Array.isArray(args.steps) || args.steps.length < 1 || args.steps.length > 10) {
+      let rawSteps = args.steps;
+      if (typeof rawSteps === 'string') {
+        if (rawSteps.length > 32768) {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'batch_actions steps 문자열이 너무 깁니다.' };
+        }
+        try {
+          rawSteps = JSON.parse(rawSteps);
+        } catch {
+          return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'batch_actions steps JSON 파싱에 실패했습니다.' };
+        }
+      }
+      if (!Array.isArray(rawSteps) || rawSteps.length < 1 || rawSteps.length > 10) {
         return { ok: false, error: 'INVALID_TOOL_ARGS', message: 'batch_actions steps는 1..10개 항목의 배열이어야 합니다.' };
       }
       const normalizedSteps = [];
-      for (let i = 0; i < args.steps.length; i += 1) {
-        const rawStep = args.steps[i];
+      for (let i = 0; i < rawSteps.length; i += 1) {
+        let rawStep = rawSteps[i];
+        if (typeof rawStep === 'string') {
+          if (rawStep.length > 8192) {
+            return { ok: false, error: 'INVALID_TOOL_ARGS', message: `batch_actions steps[${i}] 문자열이 너무 깁니다.` };
+          }
+          try {
+            rawStep = JSON.parse(rawStep);
+          } catch {
+            return { ok: false, error: 'INVALID_TOOL_ARGS', message: `batch_actions steps[${i}] JSON 파싱에 실패했습니다.` };
+          }
+        }
         if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) {
           return { ok: false, error: 'INVALID_TOOL_ARGS', message: `batch_actions steps[${i}]는 객체여야 합니다.` };
         }

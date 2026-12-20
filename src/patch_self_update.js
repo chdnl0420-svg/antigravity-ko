@@ -27,18 +27,35 @@
       style.textContent = `
         [data-ag-ko-hidden-native-update="1"] { display: none !important; }
         .ag-ko-pu-wrap {
-          position: fixed; top: 5px; left: calc(50% + 96px);
-          z-index: 99999; -webkit-app-region: no-drag;
+          -webkit-app-region: no-drag !important;
+          flex-shrink: 0 !important;
+        }
+        .ag-ko-pu-wrap.ag-ko-pu-inflow {
+          position: static !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          margin-left: 6px !important;
+          z-index: auto !important;
+        }
+        .ag-ko-pu-wrap.ag-ko-pu-fallback {
+          position: fixed !important;
+          top: 6px !important;
+          left: 72px !important;
+          right: auto !important;
+          z-index: 99999 !important;
         }
         .ag-ko-pu-btn {
           display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-          height: 28px; padding: 0 10px; border-radius: 8px;
+          height: 26px; padding: 0 9px; border-radius: 999px;
           border: 1px solid rgba(63, 185, 80, .45);
           background: color-mix(in srgb, var(--sidebar-secondary, #1e2026) 92%, #3fb950 18%);
-          color: #3fb950; font: inherit; font-size: 11.5px; font-weight: 600;
+          color: #3fb950; font: inherit; font-size: 11px; font-weight: 600;
           cursor: pointer; user-select: none; white-space: nowrap;
-          box-shadow: 0 2px 8px rgba(0,0,0,.22);
+          -webkit-app-region: no-drag;
           transition: background-color 120ms ease, opacity 120ms ease;
+        }
+        .ag-ko-pu-wrap.ag-ko-pu-fallback .ag-ko-pu-btn {
+          box-shadow: 0 2px 8px rgba(0,0,0,.22);
         }
         .ag-ko-pu-btn:hover { background: rgba(63, 185, 80, .24); }
         .ag-ko-pu-btn:disabled { opacity: .6; cursor: wait; }
@@ -391,6 +408,48 @@
       }
     }
 
+    const SETTINGS_BTN_LABEL_RE = /^(?:⚙\s*)?(?:설정|Settings)$/i;
+
+    function isElementVisible(el) {
+      if (!el || !el.isConnected) return false;
+      try {
+        let cur = el;
+        for (let depth = 0; depth < 6 && cur && cur !== document.body && cur !== document.documentElement; depth += 1) {
+          const st = typeof getComputedStyle === 'function' ? getComputedStyle(cur) : null;
+          if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+          cur = cur.parentElement;
+        }
+        const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        if (r && (r.width <= 0 || r.height <= 0)) return false;
+      } catch {}
+      return true;
+    }
+
+    function findSidebarSettingsFooter() {
+      const convList = document.querySelector('[data-testid="conversation-list-sidebar"]');
+      const sidebarRoot = (convList && convList.closest && convList.closest('aside, [role="navigation"], nav'))
+        || document.querySelector('aside, [role="navigation"]');
+      if (!sidebarRoot || !isElementVisible(sidebarRoot)) return null;
+      const sr = typeof sidebarRoot.getBoundingClientRect === 'function' ? sidebarRoot.getBoundingClientRect() : null;
+      if (sr && sr.width < 120) return null;
+
+      const candidates = sidebarRoot.querySelectorAll('button, a, [role="button"]');
+      for (let i = candidates.length - 1; i >= 0; i -= 1) {
+        const el = candidates[i];
+        if (!el || (el.closest && el.closest('[data-ag-ko-patch-update], [role="dialog"], [data-testid="conversation-list-sidebar"]'))) {
+          continue;
+        }
+        const label = String(el.textContent || el.getAttribute('aria-label') || el.title || '').replace(/\s+/g, ' ').trim();
+        if (!SETTINGS_BTN_LABEL_RE.test(label)) continue;
+        if (!isElementVisible(el)) continue;
+        const footer = el.parentElement;
+        if (footer && footer !== document.body && footer !== document.documentElement) {
+          return { settingsBtn: el, footer };
+        }
+      }
+      return null;
+    }
+
     function render() {
       frame = 0;
       if (!document.body) return;
@@ -402,8 +461,7 @@
         return;
       }
 
-      if (!banner || !banner.isConnected) {
-        if (banner) banner.remove();
+      if (!banner) {
         banner = document.createElement('div');
         banner.className = 'ag-ko-pu-wrap';
         banner.setAttribute('data-ag-ko-skip', '1');
@@ -417,7 +475,23 @@
           void openPatchNotesModal(btn);
         });
         banner.append(btn);
-        document.body.appendChild(banner);
+      }
+
+      // 1순위: 좌측 사이드바 하단 ⚙ 설정 버튼 옆 인플로우 배치 (겹침 원천 차단)
+      // 2순위: 사이드바가 접혔거나 footer가 안 보일 때 상단 좌측 빈 영역 안전 폴백
+      const target = findSidebarSettingsFooter();
+      if (target && target.footer && target.settingsBtn) {
+        const nextCls = 'ag-ko-pu-wrap ag-ko-pu-inflow';
+        if (banner.className !== nextCls) banner.className = nextCls;
+        if (banner.parentNode !== target.footer || banner.previousSibling !== target.settingsBtn) {
+          target.footer.insertBefore(banner, target.settingsBtn.nextSibling);
+        }
+      } else {
+        const nextCls = 'ag-ko-pu-wrap ag-ko-pu-fallback';
+        if (banner.className !== nextCls) banner.className = nextCls;
+        if (banner.parentNode !== document.body) {
+          document.body.appendChild(banner);
+        }
       }
 
       const btn = banner.querySelector('.ag-ko-pu-btn');
@@ -430,9 +504,9 @@
       if (status.updating) {
         btn.textContent = '업데이트 & 패치 설치 중…';
       } else if (hasNative && status.available) {
-        btn.textContent = '⬇ 업데이트 & 패치 (앱 + 패치)';
+        btn.textContent = '↓ 업데이트 & 패치 (앱 + 패치)';
       } else {
-        btn.textContent = '⬇ 업데이트 & 패치';
+        btn.textContent = '↓ 업데이트 & 패치';
       }
       const cur = (status.currentCommit || '').slice(0, 7);
       const lat = (status.latestCommit || '').slice(0, 7);

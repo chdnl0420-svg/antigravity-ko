@@ -11,7 +11,7 @@
     const MODELS = /*__MODELS__*/{ families: [] };
     const FAM = MODELS.families;
     const EFFORT_KO = { low: '낮음', medium: '중간', high: '높음', xhigh: '매우 높음', max: '최대' };
-    const ORCH = { Neon: 'Gemini 4 Neon', Carbon: 'Gemini 4 Carbon', Argon: 'Gemini 4 Argon' };
+    const ORCH = { Neon: 'Gemini 4 Neon', Carbon: 'Gemini 4 Carbon', Argon: 'Gemini 4 Argon', Helium: 'Gemini 4 Helium' };
 
     const money = v => '$' + (v >= 1000 ? Math.round(v).toLocaleString('en-US') : v < 1 ? v.toFixed(2) : String(Math.round(v * 100) / 100));
     function priceNow(f) {
@@ -31,14 +31,28 @@
 
     function findFamily(label, row) {
       if (!label) return null;
-      if (/Orchestrator|오케스트레이터/.test(label)) {
-        const txt = (row && row.textContent) || label;
+      const clean = String(label).replace(/^[\s✦•●·○◉]+/, '').trim();
+      if (!clean) return null;
+      if (/Orchestrator|오케스트레이터/.test(clean)) {
+        const txt = (row && row.textContent) || clean;
         const k = Object.keys(ORCH).find(n => txt.includes(n));
         const f = k && FAM.find(x => x.key === ORCH[k]);
         return f ? { f, orch: k } : null;
       }
-      const f = FAM.find(x => label.startsWith(x.key));
-      return f ? { f } : null;
+      const cleanLow = clean.toLowerCase();
+      let best = null;
+      let bestLen = 0;
+      for (const x of FAM) {
+        const names = [x.key, ...(Array.isArray(x.aliases) ? x.aliases : [])];
+        for (const n of names) {
+          if (typeof n !== 'string' || !n) continue;
+          if (cleanLow.startsWith(n.toLowerCase()) && n.length > bestLen) {
+            best = x;
+            bestLen = n.length;
+          }
+        }
+      }
+      return best ? { f: best } : null;
     }
     function rowLabel(row) {
       if (!row) return null;

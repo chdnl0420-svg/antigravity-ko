@@ -245,6 +245,7 @@ function apply() {
   addFile('turbo_approve_main.js', fs.readFileSync(path.join(HERE, 'src', 'turbo_approve_main.js')));
   addFile('sidebar_tabs_main.js', fs.readFileSync(path.join(HERE, 'src', 'sidebar_tabs_main.js')));
   addFile('project_mode_main.js', fs.readFileSync(path.join(HERE, 'src', 'project_mode_main.js')));
+  addFile('ct_compact_guard.js', fs.readFileSync(path.join(HERE, 'src', 'ct_compact_guard.js')));
   addFile('ntfy_notifier.js', fs.readFileSync(path.join(HERE, 'src', 'ntfy_notifier.js')));
   addFile('computer_use_main.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_main.js')));
   addFile('computer_use_setup.js', fs.readFileSync(path.join(HERE, 'src', 'computer_use_setup.js')));
@@ -257,6 +258,10 @@ function apply() {
   const ruleSrcPath = path.join(HERE, 'rules', 'computer-use.md');
   if (fs.existsSync(ruleSrcPath)) {
     addFile('computer-use.md', fs.readFileSync(ruleSrcPath));
+  }
+  const ctGuardRulePath = path.join(HERE, 'rules', 'ct-persistent-guard.md');
+  if (fs.existsSync(ctGuardRulePath)) {
+    addFile('ct-persistent-guard.md', fs.readFileSync(ctGuardRulePath));
   }
   const streamSkillPath = path.join(HERE, 'skills', 'stream-computer-use', 'SKILL.md');
   if (fs.existsSync(streamSkillPath)) {

@@ -2506,7 +2506,25 @@
       return false;
     }
 
-    function buildCompactReinjectPrompt(proj, lang) {
+    function hasRecentCompactReinjectInDom() {
+      try {
+        const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+        if (!bubbles.length) return false;
+        // 최신 /compact 사용자 버블보다 뒤(아래)에 재주입 헤더가 있는 경우만 이미 재주입됨으로 인정
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+          const txt = String(bubbles[i].textContent || '').trim();
+          if (/\[컨트롤 타워 기본 지침 재적용\]|\[Control Tower Default Instructions Re-applied\]|\[CT-REINJECT-MARKER:/.test(txt)) {
+            return true;
+          }
+          if (COMPACT_CMD_RE.test(txt)) {
+            return false;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
+    function buildCompactReinjectPrompt(proj, lang, markerKey) {
       const l = lang || detectAppLang();
       const baseInst = (proj && typeof proj.instructions === 'string' && proj.instructions.trim())
         ? proj.instructions.trim()
@@ -2525,6 +2543,9 @@
       const ctx = String(proj?.context || '').trim();
       if (ctx) {
         parts.push('', l === 'en' ? '[Shared Context]' : '[공유 컨텍스트]', ctx);
+      }
+      if (markerKey) {
+        parts.push('', `[CT-REINJECT-MARKER:${markerKey}]`);
       }
       return parts.join('\n');
     }
@@ -2547,6 +2568,14 @@
 
     function notifyCompactSubmitted(convId, nowMs) {
       if (!convId || !isActiveLocalProject() || activeProjectId !== convId) return false;
+      // 메인 프로세스 단일 권위 워처(transcript.jsonl 기반)를 즉시 깨워 중복 없이 처리
+      if (ipc && typeof ipc.invoke === 'function') {
+        try { ipc.invoke('ag-ko-ct-check-compact-now').catch(() => {}); } catch {}
+        setTimeout(() => {
+          try { ipc.invoke('ag-ko-ct-check-compact-now').catch(() => {}); } catch {}
+        }, 1800);
+        return true;
+      }
       const cur = countCompactMarkersInDom();
       const base = compactBaselineByConv.has(convId) ? compactBaselineByConv.get(convId) : cur;
       pendingCompactConvId = convId;
@@ -2557,6 +2586,11 @@
     }
 
     function checkCompactAutoReinject(nowMs) {
+      // 로컬 PC 앱에서는 메인 프로세스 ct_compact_guard가 단일 권위로 transcript.jsonl을 감시·재주입하므로 렌더러 DOM 이중 발송 방지
+      if (ipc && typeof ipc.invoke === 'function') {
+        if (pendingCompactConvId) clearPendingCompact();
+        return false;
+      }
       const now = typeof nowMs === 'number' ? nowMs : Date.now();
       if (!isActiveLocalProject()) {
         if (pendingCompactConvId) clearPendingCompact();
@@ -2599,7 +2633,8 @@
 
       const effectiveCount = Math.max(pendingCompactTargetCount, curCount);
       const dedupeKey = `${cid}:${effectiveCount}`;
-      if (readReinjectedCompactSet().has(dedupeKey)) {
+      if (readReinjectedCompactSet().has(dedupeKey) || hasRecentCompactReinjectInDom()) {
+        markCompactReinjected(cid, effectiveCount);
         compactBaselineByConv.set(cid, effectiveCount);
         clearPendingCompact();
         return false;
@@ -2616,7 +2651,7 @@
       try {
         markCompactReinjected(cid, effectiveCount);
         compactBaselineByConv.set(cid, effectiveCount);
-        const msg = buildCompactReinjectPrompt(projectsMap[cid]);
+        const msg = buildCompactReinjectPrompt(projectsMap[cid], undefined, `dom:${effectiveCount}`);
         clearPendingCompact();
         return Boolean(sendTextToActiveChat(msg));
       } finally {

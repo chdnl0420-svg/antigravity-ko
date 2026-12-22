@@ -2506,7 +2506,25 @@
       return false;
     }
 
-    function buildCompactReinjectPrompt(proj, lang) {
+    function hasRecentCompactReinjectInDom() {
+      try {
+        const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+        if (!bubbles.length) return false;
+        const start = Math.max(0, bubbles.length - 3);
+        for (let i = bubbles.length - 1; i >= start; i--) {
+          const txt = String(bubbles[i].textContent || '').trim();
+          if (/\[컨트롤 타워 기본 지침 재적용\]|\[Control Tower Default Instructions Re-applied\]|\[CT-REINJECT-MARKER:/.test(txt)) {
+            return true;
+          }
+          if (COMPACT_CMD_RE.test(txt)) {
+            return false;
+          }
+        }
+      } catch {}
+      return false;
+    }
+
+    function buildCompactReinjectPrompt(proj, lang, markerKey) {
       const l = lang || detectAppLang();
       const baseInst = (proj && typeof proj.instructions === 'string' && proj.instructions.trim())
         ? proj.instructions.trim()
@@ -2525,6 +2543,9 @@
       const ctx = String(proj?.context || '').trim();
       if (ctx) {
         parts.push('', l === 'en' ? '[Shared Context]' : '[공유 컨텍스트]', ctx);
+      }
+      if (markerKey) {
+        parts.push('', `[CT-REINJECT-MARKER:${markerKey}]`);
       }
       return parts.join('\n');
     }
@@ -2599,7 +2620,8 @@
 
       const effectiveCount = Math.max(pendingCompactTargetCount, curCount);
       const dedupeKey = `${cid}:${effectiveCount}`;
-      if (readReinjectedCompactSet().has(dedupeKey)) {
+      if (readReinjectedCompactSet().has(dedupeKey) || hasRecentCompactReinjectInDom()) {
+        markCompactReinjected(cid, effectiveCount);
         compactBaselineByConv.set(cid, effectiveCount);
         clearPendingCompact();
         return false;
@@ -2616,7 +2638,7 @@
       try {
         markCompactReinjected(cid, effectiveCount);
         compactBaselineByConv.set(cid, effectiveCount);
-        const msg = buildCompactReinjectPrompt(projectsMap[cid]);
+        const msg = buildCompactReinjectPrompt(projectsMap[cid], undefined, `dom:${effectiveCount}`);
         clearPendingCompact();
         return Boolean(sendTextToActiveChat(msg));
       } finally {

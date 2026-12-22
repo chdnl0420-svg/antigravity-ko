@@ -6,6 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
 const https = require('node:https');
+let ctCompactGuardMod = null;
+try { ctCompactGuardMod = require('./ct_compact_guard'); } catch {}
 
 const UUID_RE = /^[a-f0-9-]{36}$/i;
 const BRAIN_ROOT = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
@@ -117,13 +119,47 @@ async function migrateExistingControlTowerTags() {
   } catch {}
 }
 
+function getCompactStateFilePath() {
+  try { return path.join(app.getPath('userData'), 'ko-ct-compact-state.json'); }
+  catch { return path.join(os.homedir(), '.ag-ko-ct-compact-state.json'); }
+}
+
+function getCtInstructionsDir() {
+  try { return path.join(app.getPath('userData'), 'ko-ct-instructions'); }
+  catch { return path.join(os.homedir(), '.gemini', 'antigravity', 'ko-ct-instructions'); }
+}
+
+let ctCompactWatcher = null;
+function ensureCtCompactWatcher() {
+  if (ctCompactWatcher || !ctCompactGuardMod || typeof ctCompactGuardMod.createCtCompactWatcher !== 'function') {
+    return ctCompactWatcher;
+  }
+  ctCompactWatcher = ctCompactGuardMod.createCtCompactWatcher({
+    brainRoot: BRAIN_ROOT,
+    stateFilePath: getCompactStateFilePath(),
+    instructionsDir: getCtInstructionsDir(),
+    loadProjects: () => (loadStore().projects || {}),
+    callLocalLs,
+    defaultInstructionsFn: defaultControlTowerInstructions,
+    getAppLang: () => normalizeAppLang(''),
+    logger: console,
+  });
+  return ctCompactWatcher;
+}
+
 app.whenReady().then(() => {
   setTimeout(exportLsEndpointIfReady, 1500);
   setTimeout(() => { void migrateExistingControlTowerTags(); }, 5000);
+  setTimeout(() => {
+    const w = ensureCtCompactWatcher();
+    if (w) void w.pollOnce();
+  }, 6000);
   const t = setInterval(() => {
     exportLsEndpointIfReady();
     if (!ctTagMigrationDone) void migrateExistingControlTowerTags();
-  }, 8000);
+    const w = ensureCtCompactWatcher();
+    if (w) void w.pollOnce();
+  }, 10000);
   if (t.unref) t.unref();
 });
 
@@ -1014,6 +1050,7 @@ ipcMain.handle('ag-ko-proj-create', async (event, payload) => {
     };
     store.projects[convId] = project;
     saveStore(store);
+    try { ensureCtCompactWatcher()?.syncInstructionFiles(); } catch {}
     return { ok: true, project };
   } catch (err) {
     return { ok: false, error: String(err?.message || err || '프로젝트 생성 실패') };
@@ -1071,6 +1108,7 @@ ipcMain.handle('ag-ko-proj-update', async (event, payload) => {
     }).catch(() => {});
   }
   saveStore(store);
+  try { ensureCtCompactWatcher()?.syncInstructionFiles(); } catch {}
   return { ok: true, project: proj };
 });
 
@@ -1098,6 +1136,7 @@ ipcMain.handle('ag-ko-proj-archive', async (event, payload) => {
     annotations: { title: formatCtTitle(proj.title, proj.archived) },
   }).catch(() => {});
   saveStore(store);
+  try { ensureCtCompactWatcher()?.syncInstructionFiles(); } catch {}
   return { ok: true, project: proj };
 });
 

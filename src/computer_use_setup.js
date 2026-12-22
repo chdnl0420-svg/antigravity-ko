@@ -166,13 +166,23 @@ function syncRuntimeFiles({ runtimeDir, srcDir, assetsDir } = {}) {
 }
 
 function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
-  const candidates = [];
-  if (rulesDir) candidates.push(path.join(rulesDir, 'computer-use.md'));
-  if (fallbackFile) candidates.push(fallbackFile);
-  const srcRule = candidates.find(p => p && fs.existsSync(p));
-  if (!srcRule) return false;
-  const dstRule = path.join(homeDir, '.gemini', 'config', 'rules', 'computer-use.md');
-  return copyFileIfChanged(srcRule, dstRule);
+  const dstDir = path.join(homeDir, '.gemini', 'config', 'rules');
+  let changed = false;
+  const cuCandidates = [];
+  if (rulesDir) cuCandidates.push(path.join(rulesDir, 'computer-use.md'));
+  if (fallbackFile) cuCandidates.push(fallbackFile);
+  const srcRule = cuCandidates.find(p => p && fs.existsSync(p));
+  if (srcRule && copyFileIfChanged(srcRule, path.join(dstDir, 'computer-use.md'))) {
+    changed = true;
+  }
+  const ctCandidates = [];
+  if (rulesDir) ctCandidates.push(path.join(rulesDir, 'ct-persistent-guard.md'));
+  if (fallbackFile) ctCandidates.push(path.join(path.dirname(fallbackFile), 'ct-persistent-guard.md'));
+  const srcCtRule = ctCandidates.find(p => p && fs.existsSync(p));
+  if (srcCtRule && copyFileIfChanged(srcCtRule, path.join(dstDir, 'ct-persistent-guard.md'))) {
+    changed = true;
+  }
+  return changed;
 }
 
 function cleanupLegacyStreamCuSkill(homeDir) {

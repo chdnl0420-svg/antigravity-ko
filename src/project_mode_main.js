@@ -2069,6 +2069,18 @@ if (ntfyNotifier && typeof ntfyNotifier.createNtfyMonitor === 'function') {
   });
 }
 
+ipcMain.handle('ag-ko-ct-check-compact-now', async (event) => {
+  if (!isValidHubSender(event)) return { ok: false };
+  const w = ensureCtCompactWatcher();
+  if (!w) return { ok: false };
+  try {
+    const res = await w.pollOnce();
+    return { ok: true, ...res };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
 ipcMain.handle('ag-ko-ntfy-get-topic', async (event) => {
   if (!isValidHubSender(event)) return { ok: false, error: 'FORBIDDEN' };
   if (!ntfyNotifier) return { ok: false, error: 'NTFY_UNAVAILABLE' };

@@ -4,9 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const UUID_RE = /^[a-f0-9-]{36}$/i;
-const MANUAL_COMPACT_RE = /(?:^|\n)\s*\/compact(?:\s|$)/i;
+// 단독 1줄 /compact 슬래시 명령만 인정 (설명문·코드블록 내 /compact 예시 오탐 원천 차단)
+const MANUAL_COMPACT_RE = /^\s*\/compact(?:\s+[^\r\n]*)?\s*$/i;
 const REINJECT_HEADER_RE = /\[컨트롤 타워 기본 지침 재적용\]|\[Control Tower Default Instructions Re-applied\]|\[CT-REINJECT-MARKER:/;
 const DEFAULT_REINJECT_COOLDOWN_MS = 60 * 1000;
+const READ_CHUNK_BYTES = 256 * 1024;
 
 function extractUserRequestBody(content) {
   const raw = String(content || '');
@@ -14,74 +16,174 @@ function extractUserRequestBody(content) {
   return (m ? m[1] : raw).trim();
 }
 
-function scanTranscriptCompactState(transcriptPath) {
-  const empty = {
-    exists: false,
-    latestCompactKey: '',
-    latestCompactKind: '',
-    latestCompactLineIndex: -1,
-    alreadyReinjectedInTranscript: false,
-  };
-  if (!transcriptPath || !fs.existsSync(transcriptPath)) return empty;
-  let raw = '';
-  try {
-    raw = fs.readFileSync(transcriptPath, 'utf8');
-  } catch {
-    return empty;
-  }
-  const lines = raw.split(/\r?\n/);
-  let latestCompactKey = '';
-  let latestCompactKind = '';
-  let latestCompactLineIndex = -1;
-  let latestReinjectLineIndex = -1;
+function isExplicitIdleStatus(summary) {
+  if (!summary || typeof summary !== 'object') return false;
+  const status = String(summary.status || summary.runState || '').trim().toUpperCase();
+  return status === 'CASCADE_RUN_STATUS_IDLE' || status === 'RUN_STATE_IDLE';
+}
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line || line[0] !== '{') continue;
-    // 빠른 사전 필터: 관심 엔트리(CHECKPOINT / USER_INPUT)만 JSON.parse
+function createIncrementalTranscriptScanner() {
+  const cacheByPath = new Map();
+
+  function makeEmptyState() {
+    return {
+      exists: false,
+      initialized: false,
+      byteOffset: 0,
+      ino: 0,
+      partialLine: '',
+      lineIndex: 0,
+      latestCompactKey: '',
+      latestCompactKind: '',
+      latestCompactLineIndex: -1,
+      latestReinjectLineIndex: -1,
+      alreadyReinjectedInTranscript: false,
+    };
+  }
+
+  function processLine(st, line, idx) {
+    if (!line || line[0] !== '{') return;
     const maybeCheckpoint = line.includes('"CHECKPOINT"');
     const maybeUserInput = line.includes('"USER_INPUT"');
-    if (!maybeCheckpoint && !maybeUserInput) continue;
+    if (!maybeCheckpoint && !maybeUserInput) return;
 
     let obj = null;
-    try { obj = JSON.parse(line); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
+    try { obj = JSON.parse(line); } catch { return; }
+    if (!obj || typeof obj !== 'object') return;
 
     const type = String(obj.type || '').toUpperCase();
-    const stepIdx = (obj.step_index !== undefined && obj.step_index !== null) ? String(obj.step_index) : String(i);
+    const stepIdx = (obj.step_index !== undefined && obj.step_index !== null) ? String(obj.step_index) : String(idx);
     const createdAt = String(obj.created_at || obj.timestamp || '').trim();
 
     if (type === 'CHECKPOINT') {
       const status = String(obj.status || '').toUpperCase();
       if (!status || status === 'DONE') {
-        latestCompactKey = `cp:${stepIdx}:${createdAt}`;
-        latestCompactKind = 'checkpoint';
-        latestCompactLineIndex = i;
+        st.latestCompactKey = `cp:${stepIdx}:${createdAt}`;
+        st.latestCompactKind = 'checkpoint';
+        st.latestCompactLineIndex = idx;
       }
-      continue;
+      return;
     }
 
     if (type === 'USER_INPUT') {
       const body = extractUserRequestBody(obj.content);
-      if (!body) continue;
+      if (!body) return;
       if (REINJECT_HEADER_RE.test(body)) {
-        latestReinjectLineIndex = i;
-        continue;
+        st.latestReinjectLineIndex = idx;
+        return;
       }
       if (MANUAL_COMPACT_RE.test(body)) {
-        latestCompactKey = `cmd:${stepIdx}:${createdAt}`;
-        latestCompactKind = 'manual';
-        latestCompactLineIndex = i;
+        st.latestCompactKey = `cmd:${stepIdx}:${createdAt}`;
+        st.latestCompactKind = 'manual';
+        st.latestCompactLineIndex = idx;
       }
     }
   }
 
-  return {
-    exists: true,
-    latestCompactKey,
-    latestCompactKind,
-    latestCompactLineIndex,
-    alreadyReinjectedInTranscript: latestCompactLineIndex >= 0 && latestReinjectLineIndex > latestCompactLineIndex,
+  function toSnapshot(st) {
+    return {
+      exists: st.exists,
+      byteOffset: st.byteOffset,
+      latestCompactKey: st.latestCompactKey,
+      latestCompactKind: st.latestCompactKind,
+      latestCompactLineIndex: st.latestCompactLineIndex,
+      alreadyReinjectedInTranscript: st.latestCompactLineIndex >= 0 && st.latestReinjectLineIndex > st.latestCompactLineIndex,
+    };
+  }
+
+  function scan(transcriptPath) {
+    if (!transcriptPath) return null;
+    let fstat;
+    try {
+      fstat = fs.statSync(transcriptPath);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        cacheByPath.delete(transcriptPath);
+        return toSnapshot(makeEmptyState());
+      }
+      // 일시적 접근 오류는 캐시하지 않고 null 반환 -> 다음 주기에 재시도
+      return null;
+    }
+
+    const prev = cacheByPath.get(transcriptPath);
+    const curIno = Number(fstat.ino || 0);
+    const needsReset = !prev
+      || !prev.initialized
+      || fstat.size < prev.byteOffset
+      || (curIno && prev.ino && curIno !== prev.ino);
+
+    if (!needsReset && fstat.size === prev.byteOffset) {
+      return toSnapshot(prev);
+    }
+
+    const next = needsReset
+      ? { ...makeEmptyState(), exists: true, ino: curIno }
+      : { ...prev, exists: true, ino: curIno };
+
+    let fd = null;
+    try {
+      fd = fs.openSync(transcriptPath, 'r');
+      let pos = next.byteOffset;
+      const targetEnd = fstat.size;
+      const buf = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, Math.max(1, targetEnd - pos)));
+      let textChunk = next.partialLine;
+
+      while (pos < targetEnd) {
+        const toRead = Math.min(buf.length, targetEnd - pos);
+        const bytesRead = fs.readSync(fd, buf, 0, toRead, pos);
+        if (bytesRead <= 0) break;
+        pos += bytesRead;
+        textChunk += buf.toString('utf8', 0, bytesRead);
+
+        let nlIdx = textChunk.indexOf('\n');
+        while (nlIdx >= 0) {
+          const rawLine = textChunk.slice(0, nlIdx).replace(/\r$/, '');
+          processLine(next, rawLine, next.lineIndex);
+          next.lineIndex++;
+          textChunk = textChunk.slice(nlIdx + 1);
+          nlIdx = textChunk.indexOf('\n');
+        }
+      }
+
+      // 파일 끝이 개행 없이 완전한 JSON 한 줄로 끝난 경우도 처리하되, 미완성 조각이면 partialLine에 보존
+      if (textChunk.length > 0 && textChunk[0] === '{' && textChunk[textChunk.length - 1] === '}') {
+        try {
+          JSON.parse(textChunk);
+          processLine(next, textChunk, next.lineIndex);
+          next.lineIndex++;
+          textChunk = '';
+        } catch {}
+      }
+
+      next.byteOffset = pos;
+      next.partialLine = textChunk;
+      next.initialized = true;
+      next.alreadyReinjectedInTranscript = next.latestCompactLineIndex >= 0 && next.latestReinjectLineIndex > next.latestCompactLineIndex;
+      cacheByPath.set(transcriptPath, next);
+      return toSnapshot(next);
+    } catch {
+      // 읽기 실패는 캐시에 저장하지 않음
+      return null;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  }
+
+  return { scan };
+}
+
+function scanTranscriptCompactState(transcriptPath) {
+  const scanner = createIncrementalTranscriptScanner();
+  const res = scanner.scan(transcriptPath);
+  return res || {
+    exists: false,
+    byteOffset: 0,
+    latestCompactKey: '',
+    latestCompactKind: '',
+    latestCompactLineIndex: -1,
+    alreadyReinjectedInTranscript: false,
   };
 }
 
@@ -162,10 +264,10 @@ function createCtCompactWatcher(opts = {}) {
   const callLocalLs = opts.callLocalLs;
   const defaultInstructionsFn = opts.defaultInstructionsFn;
   const getAppLang = typeof opts.getAppLang === 'function' ? opts.getAppLang : () => 'ko';
-  const cooldownMs = Number(opts.cooldownMs || DEFAULT_REINJECT_COOLDOWN_MS);
+  const cooldownMs = Number.isFinite(opts.cooldownMs) ? Number(opts.cooldownMs) : DEFAULT_REINJECT_COOLDOWN_MS;
   const logger = opts.logger || null;
 
-  const statCache = new Map(); // convId -> { mtimeMs, size, state }
+  const scanner = createIncrementalTranscriptScanner();
   const inFlight = new Set();
   const lastReinjectAt = new Map();
   let polling = false;
@@ -187,17 +289,9 @@ function createCtCompactWatcher(opts = {}) {
     writeFileAtomicIfChanged(stateFilePath, JSON.stringify(state, null, 2));
   }
 
-  function readCachedTranscriptState(convId) {
+  function readIncrementalTranscriptState(convId) {
     const tp = path.join(brainRoot, convId, '.system_generated', 'logs', 'transcript.jsonl');
-    let st = null;
-    try { st = fs.statSync(tp); } catch { return null; }
-    const cached = statCache.get(convId);
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-      return cached.state;
-    }
-    const scanned = scanTranscriptCompactState(tp);
-    statCache.set(convId, { mtimeMs: st.mtimeMs, size: st.size, state: scanned });
-    return scanned;
+    return scanner.scan(tp);
   }
 
   async function pollOnce() {
@@ -222,7 +316,7 @@ function createCtCompactWatcher(opts = {}) {
       for (const proj of activeList) {
         const cid = proj.id;
         checked++;
-        const scanned = readCachedTranscriptState(cid);
+        const scanned = readIncrementalTranscriptState(cid);
         if (!scanned || !scanned.exists) continue;
         const latestKey = scanned.latestCompactKey || 'none';
 
@@ -269,18 +363,30 @@ function createCtCompactWatcher(opts = {}) {
         if (lastAt && (now - lastAt) < cooldownMs) continue;
 
         const sum = summaries[cid];
-        const status = String(sum?.status || sum?.runState || '').toUpperCase();
-        // 작업 실행 중(RUNNING)이면 절대 끼어들지 않고 다음 폴링까지 대기
-        if (status.includes('RUNNING')) continue;
+        // 명시적으로 확정된 IDLE 상태(CASCADE_RUN_STATUS_IDLE / RUN_STATE_IDLE)에서만 발송
+        if (!isExplicitIdleStatus(sum)) continue;
+
+        // 비동기 LS 조회 직후 발송 바로 직전에 transcript를 증분 재확인해 타 경로 중복 발송 원천 차단
+        const fresh = readIncrementalTranscriptState(cid);
+        if (!fresh || !fresh.exists) continue;
+        if (fresh.alreadyReinjectedInTranscript) {
+          persisted.baselines[cid] = fresh.latestCompactKey || compactKey;
+          savePersistedState(persisted);
+          continue;
+        }
+        const effectiveKey = fresh.latestCompactKey || compactKey;
+        if (effectiveKey === 'none' || effectiveKey === persisted.baselines[cid]) {
+          continue;
+        }
 
         inFlight.add(cid);
         try {
-          const msg = buildCompactReinjectPrompt(proj, compactKey, lang, defaultInstructionsFn);
+          const msg = buildCompactReinjectPrompt(proj, effectiveKey, lang, defaultInstructionsFn);
           await callLocalLs('exa.language_server_pb.LanguageServerService', 'SendUserCascadeMessage', {
             cascadeId: cid,
             items: [{ text: msg }],
           }, 10000);
-          persisted.baselines[cid] = compactKey;
+          persisted.baselines[cid] = effectiveKey;
           lastReinjectAt.set(cid, Date.now());
           savePersistedState(persisted);
           reinjected++;
@@ -298,10 +404,15 @@ function createCtCompactWatcher(opts = {}) {
     }
   }
 
-  return { pollOnce, syncInstructionFiles: () => syncPerCtInstructionFiles(loadProjects(), instructionsDir, defaultInstructionsFn, getAppLang()) };
+  return {
+    pollOnce,
+    syncInstructionFiles: () => syncPerCtInstructionFiles(loadProjects(), instructionsDir, defaultInstructionsFn, getAppLang()),
+  };
 }
 
 module.exports = {
+  isExplicitIdleStatus,
+  createIncrementalTranscriptScanner,
   scanTranscriptCompactState,
   buildCompactReinjectPrompt,
   buildPerCtInstructionDoc,

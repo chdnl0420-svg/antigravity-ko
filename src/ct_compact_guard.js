@@ -398,6 +398,7 @@ function createCtCompactWatcher(opts = {}) {
         }
 
         inFlight.add(cid);
+        didSendAny = true;
         try {
           const msg = buildCompactReinjectPrompt(proj, effectiveKey, lang, defaultInstructionsFn);
           await callLocalLs('exa.language_server_pb.LanguageServerService', 'SendUserCascadeMessage', {
@@ -407,7 +408,6 @@ function createCtCompactWatcher(opts = {}) {
           persisted.baselines[cid] = effectiveKey;
           lastReinjectAt.set(cid, Date.now());
           savePersistedState(persisted);
-          didSendAny = true;
           reinjected++;
         } catch (err) {
           if (logger && typeof logger.warn === 'function') {

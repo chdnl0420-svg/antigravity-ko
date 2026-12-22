@@ -2,10 +2,11 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { StringDecoder } = require('node:string_decoder');
 
 const UUID_RE = /^[a-f0-9-]{36}$/i;
-// 단독 1줄 /compact 슬래시 명령만 인정 (설명문·코드블록 내 /compact 예시 오탐 원천 차단)
-const MANUAL_COMPACT_RE = /^\s*\/compact(?:\s+[^\r\n]*)?\s*$/i;
+// 단독 1줄 /compact 슬래시 명령만 인정 (개행 없는 단일 라인 + [ \t] 공백만 허용)
+const MANUAL_COMPACT_RE = /^[ \t]*\/compact(?:[ \t]+[^\r\n]*)?[ \t]*$/i;
 const REINJECT_HEADER_RE = /\[컨트롤 타워 기본 지침 재적용\]|\[Control Tower Default Instructions Re-applied\]|\[CT-REINJECT-MARKER:/;
 const DEFAULT_REINJECT_COOLDOWN_MS = 60 * 1000;
 const READ_CHUNK_BYTES = 256 * 1024;
@@ -32,6 +33,7 @@ function createIncrementalTranscriptScanner() {
       byteOffset: 0,
       ino: 0,
       partialLine: '',
+      decoder: new StringDecoder('utf8'),
       lineIndex: 0,
       latestCompactKey: '',
       latestCompactKind: '',
@@ -72,7 +74,7 @@ function createIncrementalTranscriptScanner() {
         st.latestReinjectLineIndex = idx;
         return;
       }
-      if (MANUAL_COMPACT_RE.test(body)) {
+      if (!/[\r\n]/.test(body) && MANUAL_COMPACT_RE.test(body)) {
         st.latestCompactKey = `cmd:${stepIdx}:${createdAt}`;
         st.latestCompactKind = 'manual';
         st.latestCompactLineIndex = idx;
@@ -128,12 +130,14 @@ function createIncrementalTranscriptScanner() {
       const buf = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, Math.max(1, targetEnd - pos)));
       let textChunk = next.partialLine;
 
+      const decoder = next.decoder || new StringDecoder('utf8');
+      next.decoder = decoder;
       while (pos < targetEnd) {
         const toRead = Math.min(buf.length, targetEnd - pos);
         const bytesRead = fs.readSync(fd, buf, 0, toRead, pos);
         if (bytesRead <= 0) break;
         pos += bytesRead;
-        textChunk += buf.toString('utf8', 0, bytesRead);
+        textChunk += decoder.write(buf.subarray(0, bytesRead));
 
         let nlIdx = textChunk.indexOf('\n');
         while (nlIdx >= 0) {
@@ -346,21 +350,35 @@ function createCtCompactWatcher(opts = {}) {
         return { checked, reinjected };
       }
 
+      let didSendAny = false;
+      const fetchSummaries = async () => {
+        const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 5000);
+        return (traj && (traj.trajectorySummaries || traj.summaries)) || {};
+      };
+
       let summaries = {};
       try {
-        const traj = await callLocalLs('exa.language_server_pb.LanguageServerService', 'GetAllCascadeTrajectories', {}, 5000);
-        summaries = (traj && (traj.trajectorySummaries || traj.summaries)) || {};
+        summaries = await fetchSummaries();
       } catch {
         // LS가 아직 준비되지 않았으면 다음 주기에 재시도
         return { checked, reinjected };
       }
 
-      const now = Date.now();
       for (const { proj, compactKey } of pendingTargets) {
         const cid = proj.id;
         if (inFlight.has(cid)) continue;
+        const now = Date.now();
         const lastAt = lastReinjectAt.get(cid) || 0;
         if (lastAt && (now - lastAt) < cooldownMs) continue;
+
+        // 앞선 CT 발송(await) 이후에는 대상 CT의 최신 IDLE 상태를 반드시 개별 재조회
+        if (didSendAny) {
+          try {
+            summaries = await fetchSummaries();
+          } catch {
+            continue;
+          }
+        }
 
         const sum = summaries[cid];
         // 명시적으로 확정된 IDLE 상태(CASCADE_RUN_STATUS_IDLE / RUN_STATE_IDLE)에서만 발송
@@ -368,13 +386,13 @@ function createCtCompactWatcher(opts = {}) {
 
         // 비동기 LS 조회 직후 발송 바로 직전에 transcript를 증분 재확인해 타 경로 중복 발송 원천 차단
         const fresh = readIncrementalTranscriptState(cid);
-        if (!fresh || !fresh.exists) continue;
+        if (!fresh || !fresh.exists || !fresh.latestCompactKey) continue;
         if (fresh.alreadyReinjectedInTranscript) {
-          persisted.baselines[cid] = fresh.latestCompactKey || compactKey;
+          persisted.baselines[cid] = fresh.latestCompactKey;
           savePersistedState(persisted);
           continue;
         }
-        const effectiveKey = fresh.latestCompactKey || compactKey;
+        const effectiveKey = fresh.latestCompactKey;
         if (effectiveKey === 'none' || effectiveKey === persisted.baselines[cid]) {
           continue;
         }
@@ -389,6 +407,7 @@ function createCtCompactWatcher(opts = {}) {
           persisted.baselines[cid] = effectiveKey;
           lastReinjectAt.set(cid, Date.now());
           savePersistedState(persisted);
+          didSendAny = true;
           reinjected++;
         } catch (err) {
           if (logger && typeof logger.warn === 'function') {

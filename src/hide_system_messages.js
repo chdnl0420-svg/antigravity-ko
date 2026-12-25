@@ -145,19 +145,34 @@
       }
     }
 
-    // Antigravity v2.43+에서는 타이머/서브에이전트 <USER_REQUEST><SYSTEM_MESSAGE>가 일반 <p> / [data-markdown-root]로도 렌더링됨
-    const bareParagraphs = d.querySelectorAll('[data-markdown-root] > p, [data-testid="conversation-view"] p, p');
+    // Antigravity v2.43+에서는 타이머/서브에이전트 <USER_REQUEST><SYSTEM_MESSAGE>가 대화 영역 내 일반 <p>로도 렌더링됨
+    const bareParagraphs = d.querySelectorAll('[data-testid="conversation-view"] p, [data-markdown-root] p, [data-testid="agent-response"] p');
     for (let i = 0; i < bareParagraphs.length; i++) {
       const p = bareParagraphs[i];
       if (!p || seen.has(p)) continue;
       seen.add(p);
-      // 코드 블록(<pre>/<code>)이나 이미 user-message 단위로 처리된 내부 문단은 건드리지 않음
-      if (typeof p.closest === 'function' && p.closest('pre, code, [data-testid="user-message"], [data-testid="user-message-bubble"]')) {
+      // 코드 블록/인용문/자체 토글 UI나 이미 user-message 단위로 처리된 내부 문단은 건드리지 않음
+      if (typeof p.closest === 'function' && p.closest('pre, code, blockquote, [data-ag-ko-thought-leak-ui="1"], [data-testid="user-message"], [data-testid="user-message-bubble"]')) {
         continue;
       }
       const txt = String(p.textContent || '');
-      // 빠른 사전 필터: <SYSTEM_MESSAGE> 또는 [CT-REINJECT-MARKER:가 없는 일반 문단은 즉시 복원/스킵
-      const maybeSys = txt.includes('<SYSTEM_MESSAGE>') || txt.includes('[CT-REINJECT-MARKER:');
+      const trimmed = txt.trim();
+      // 순수 <p><code>&lt;SYSTEM_MESSAGE&gt;...</code></p> 코드 예시 문단은 오탐 방지를 위해 숨기지 않음
+      let isPureCodeParagraph = false;
+      if (trimmed && typeof p.querySelectorAll === 'function') {
+        const codes = p.querySelectorAll('code');
+        if (codes && codes.length > 0) {
+          let codeLen = 0;
+          for (let c = 0; c < codes.length; c++) {
+            codeLen += String(codes[c].textContent || '').trim().length;
+          }
+          const hasOuterUserWrapper = /^(?:User|사용자|ユーザー)\s+<USER_REQUEST>/i.test(trimmed);
+          if (!hasOuterUserWrapper && codeLen >= trimmed.length * 0.8) {
+            isPureCodeParagraph = true;
+          }
+        }
+      }
+      const maybeSys = !isPureCodeParagraph && (txt.includes('<SYSTEM_MESSAGE>') || txt.includes('[CT-REINJECT-MARKER:'));
       const shouldHide = maybeSys && isPureInternalSystemMessage(txt);
       if (shouldHide) {
         if (p.getAttribute(HIDE_ATTR) !== '1') {

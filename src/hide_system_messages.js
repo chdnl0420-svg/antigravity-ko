@@ -11,7 +11,7 @@
   const SYS_MSG_BLOCK_RE = /<SYSTEM_MESSAGE>([\s\S]*?)<\/SYSTEM_MESSAGE>/gi;
   const INTERNAL_PAYLOAD_SIGNAL_RE = /(?:\[Message\]\s+timestamp=\d{4}-\d{2}-\d{2}T|sender=[^\s]+|priority=MESSAGE_PRIORITY_[A-Z]+|\[Notice\]\s+All your subagents|Task id\s+"[^"]+"\s+finished with result:)/i;
   const CT_REINJECT_HEADER_RE = /^(?:\[컨트롤 타워 기본 지침 재적용\]|\[Control Tower Default Instructions Re-applied\])/;
-  const CT_REINJECT_MARKER_RE = /\[CT-REINJECT-MARKER:[^\]]+\]/;
+  const CT_REINJECT_MARKER_TAIL_RE = /\[CT-REINJECT-MARKER:[^\]]+\]\s*$/;
 
   function isPureInternalSystemMessage(rawText) {
     let txt = String(rawText || '').trim();
@@ -32,28 +32,43 @@
     }
     if (!txt) return false;
 
-    // 1) CT 컴팩션 자동 재주입 메시지 ([컨트롤 타워 기본 지침 재적용] + [CT-REINJECT-MARKER:...])
-    if (CT_REINJECT_HEADER_RE.test(txt) && CT_REINJECT_MARKER_RE.test(txt)) {
+    // 1) CT 컴팩션 자동 재주입 메시지 (헤더로 시작하고 [CT-REINJECT-MARKER:...]로 끝나며 뒤에 사용자 질문이 덧붙지 않은 순수 자동 메시지)
+    if (CT_REINJECT_HEADER_RE.test(txt) && CT_REINJECT_MARKER_TAIL_RE.test(txt)) {
       return true;
     }
 
-    // 2) 순수 <SYSTEM_MESSAGE>...</SYSTEM_MESSAGE> 블록(1개 이상)만으로 구성된 내부 메시지
+    // 2) 순수 <SYSTEM_MESSAGE>...</SYSTEM_MESSAGE> 블록(1개 이상)만으로 구성되고, 모든 블록이 내부 시스템 헤더를 만족하는 경우
     let blockCount = 0;
-    let hasInternalSignal = false;
+    let allBlocksInternal = true;
     let remainder = txt.replace(SYS_MSG_PREAMBLE_RE, '');
     remainder = remainder.replace(SYS_MSG_BLOCK_RE, (_full, inner) => {
       blockCount++;
-      if (INTERNAL_PAYLOAD_SIGNAL_RE.test(String(inner || ''))) {
-        hasInternalSignal = true;
+      if (!INTERNAL_PAYLOAD_SIGNAL_RE.test(String(inner || ''))) {
+        allBlocksInternal = false;
       }
       return '';
     });
 
-    if (blockCount > 0 && hasInternalSignal && remainder.trim() === '') {
+    if (blockCount > 0 && allBlocksInternal && remainder.trim() === '') {
       return true;
     }
 
     return false;
+  }
+
+  function extractMessageTextForClassification(target) {
+    if (!target) return '';
+    if (typeof target.querySelector === 'function') {
+      const contentEl = target.querySelector('[data-testid="user-message-content"]');
+      if (contentEl && String(contentEl.textContent || '').trim()) {
+        return String(contentEl.textContent || '');
+      }
+      const bubbleEl = target.querySelector('[data-testid="user-message-bubble"]');
+      if (bubbleEl && String(bubbleEl.textContent || '').trim()) {
+        return String(bubbleEl.textContent || '');
+      }
+    }
+    return String(target.textContent || '');
   }
 
   function detectLang(overrideLang) {
@@ -117,7 +132,7 @@
         } catch {}
       }
 
-      const txt = String(target.textContent || '');
+      const txt = extractMessageTextForClassification(target);
       const shouldHide = isPureInternalSystemMessage(txt);
       if (shouldHide) {
         if (target.getAttribute(HIDE_ATTR) !== '1') {

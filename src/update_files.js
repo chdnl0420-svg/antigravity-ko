@@ -10,7 +10,7 @@ const PATCH_REPO_ZIP = 'https://github.com/chdnl0420-svg/antigravity-ko/archive/
 const PATCH_INSTALLER_URL = 'https://github.com/chdnl0420-svg/antigravity-ko/releases/latest/download/Antigravity-ko-Installer.exe';
 const PATCH_FILES = [
   'patch.js', 'data/dict.json', 'data/templates.json', 'data/models.json',
-  'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js', 'src/ask_question_nav.js',
+  'src/renderer_translator.js', 'src/model_info.js', 'src/autoscroll.js', 'src/usage_gauge.js', 'src/ask_question_nav.js', 'src/hide_system_messages.js',
   'src/turbo_approve.js', 'src/turbo_approve_main.js',
   'src/sidebar_tabs.js', 'src/sidebar_tabs_main.js', 'src/project_mode.js', 'src/project_mode_main.js', 'src/ct_compact_guard.js', 'src/ntfy_notifier.js',
   'src/computer_use_main.js', 'src/computer_use_setup.js', 'src/computer_use_mcp.js', 'src/computer_use_stream.js', 'src/secure_login_vault.js', 'src/computer_use_worker.ps1',

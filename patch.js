@@ -210,6 +210,7 @@ function apply() {
       .replace('/*__MODELS__*/{ families: [] }', () => models) + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'autoscroll.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'ask_question_nav.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8');
   const rt = rtBase + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'remote_media.js'), 'utf8') + '\n' +

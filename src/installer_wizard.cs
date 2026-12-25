@@ -422,17 +422,58 @@ namespace AntigravityKoInstaller
             }
         }
 
+        public static void AppendLog(string message)
+        {
+            try
+            {
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (string.IsNullOrEmpty(appData)) return;
+                string logDir = Path.Combine(appData, "Antigravity", "logs");
+                Directory.CreateDirectory(logDir);
+                string logFile = Path.Combine(logDir, "ko-self-update.log");
+                File.AppendAllText(logFile, "[" + DateTime.Now.ToString("s") + "] [installer] " + (message ?? "") + Environment.NewLine, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
         public static void LaunchAntigravity(string appDir)
         {
             string exe = Path.Combine(appDir, "Antigravity.exe");
             if (!File.Exists(exe)) return;
-            var psi = new ProcessStartInfo
+            try
             {
-                FileName = exe,
-                WorkingDirectory = appDir,
-                UseShellExecute = true
-            };
-            Process.Start(psi);
+                if (Process.GetProcessesByName("Antigravity").Length > 0) return;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    WorkingDirectory = appDir,
+                    UseShellExecute = false
+                };
+                if (psi.EnvironmentVariables.ContainsKey("ELECTRON_RUN_AS_NODE"))
+                    psi.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+                Process.Start(psi);
+                AppendLog("Antigravity relaunched: " + exe);
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Direct LaunchAntigravity failed: " + ex.Message);
+            }
+            try
+            {
+                var fallbackPsi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    WorkingDirectory = appDir,
+                    UseShellExecute = true
+                };
+                Process.Start(fallbackPsi);
+                AppendLog("Antigravity relaunched via ShellExecute: " + exe);
+            }
+            catch (Exception ex2)
+            {
+                AppendLog("ShellExecute LaunchAntigravity failed: " + ex2.Message);
+            }
         }
     }
 
@@ -687,6 +728,8 @@ namespace AntigravityKoInstaller
             string tempRoot = null;
             int currentStep = 0;
             bool succeeded = false;
+            bool stoppedApp = false;
+            InstallerCore.AppendLog("Installer workflow started (restore=" + restore + ", waitPid=" + _waitPid + ").");
             try
             {
                 // 1단계: 설치 폴더 탐색
@@ -737,6 +780,7 @@ namespace AntigravityKoInstaller
                 currentStep = 2;
                 SetStep(2, "active", names);
                 SetProgress(55, "실행 중인 Antigravity를 안전하게 종료하고 있습니다...");
+                stoppedApp = true;
                 if (_waitPid > 0) InstallerCore.WaitForPidExit(_waitPid, 6);
                 InstallerCore.StopRunningAntigravity();
                 SetStep(2, "done", names);
@@ -759,10 +803,12 @@ namespace AntigravityKoInstaller
                     ? "원본 복구가 완료되었습니다!"
                     : ("설치가 완료되었습니다!" + (sha.Length >= 7 ? " (버전 " + sha.Substring(0, 7) + ")" : ""));
                 SetProgress(100, doneMsg);
+                InstallerCore.AppendLog("Installer workflow succeeded: " + doneMsg);
                 succeeded = true;
             }
             catch (Exception ex)
             {
+                InstallerCore.AppendLog("Installer workflow error at step " + currentStep + ": " + ex.Message);
                 SetStep(currentStep, "fail", names);
                 SetProgress(null, "오류: " + ex.Message.Split('\n')[0]);
                 SafeUi(() =>
@@ -772,6 +818,11 @@ namespace AntigravityKoInstaller
             }
             finally
             {
+                // 자가 업데이트 또는 앱 종료 이후 단계에서 실패하더라도 Antigravity가 꺼진 채 끝나지 않도록 재실행 보장
+                if (!succeeded && (stoppedApp || _waitPid > 0) && !string.IsNullOrEmpty(_selectedAppDir))
+                {
+                    InstallerCore.LaunchAntigravity(_selectedAppDir);
+                }
                 InstallerCore.SafeDeleteDir(tempRoot);
                 SafeUi(() =>
                 {

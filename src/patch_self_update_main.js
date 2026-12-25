@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
-const { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP, PATCH_INSTALLER_URL } = require('./update_files');
+const { PATCH_FOLDER, PATCH_REPO_URL, PATCH_REPO_BRANCH, PATCH_REPO_ZIP } = require('./update_files');
 
 const CHECK_INTERVAL_MS = 2 * 60 * 1000;
 let installedCommit = null;
@@ -310,26 +310,46 @@ function getStatus() {
   return { available, currentCommit: current, latestCommit: latestCommit || '', updating, error: lastError };
 }
 
-const MIN_INSTALLER_BYTES = 50 * 1024;
+function resolveBundledScript(appDir, fileName) {
+  const candidates = [
+    path.join(__dirname, fileName),
+    path.join(appDir, PATCH_FOLDER, 'src', fileName),
+  ];
+  for (const cand of candidates) {
+    try {
+      if (fs.existsSync(cand)) return cand;
+    } catch {}
+  }
+  throw new Error(`패치 업데이트 워커 파일(${fileName})을 찾지 못했어요. install.cmd로 패치를 다시 적용해 주세요.`);
+}
 
-async function downloadInstallerExe(url, destPath) {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    headers: { 'User-Agent': 'antigravity-ko' },
-    signal: AbortSignal.timeout(30000),
-  });
-  if (res.status !== 200) {
-    throw new Error(`설치 프로그램 다운로드 실패 (HTTP ${res.status})`);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length < MIN_INSTALLER_BYTES) {
-    throw new Error(`설치 파일 크기가 비정상입니다 (${buf.length} bytes).`);
-  }
-  // Windows PE 실행 파일 매직 바이트('MZ') 검증
-  if (buf[0] !== 0x4d || buf[1] !== 0x5a) {
-    throw new Error('올바른 Windows 실행 파일(PE)이 아닙니다.');
-  }
-  fs.writeFileSync(destPath, buf);
+function prepareSelfUpdateJob({ appDir, userDataDir, ownerPid, targetCommit }) {
+  const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ko-selfupdate-'));
+  const srcDir = path.join(jobDir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+
+  const workerSrc = resolveBundledScript(appDir, 'self_update_worker.ps1');
+  const launcherSrc = resolveBundledScript(appDir, 'update_patch_launcher.vbs');
+  const workerScript = path.join(srcDir, 'self_update_worker.ps1');
+  const launcherScript = path.join(srcDir, 'update_patch_launcher.vbs');
+  fs.writeFileSync(workerScript, fs.readFileSync(workerSrc));
+  fs.writeFileSync(launcherScript, fs.readFileSync(launcherSrc));
+
+  const logsDir = path.join(userDataDir, 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  const logFile = path.join(logsDir, 'ko-self-update.log');
+
+  fs.writeFileSync(path.join(jobDir, 'job.json'), JSON.stringify({
+    appDir,
+    ownerPid,
+    logFile,
+    repoUrl: PATCH_REPO_URL,
+    repoBranch: PATCH_REPO_BRANCH,
+    repoZip: PATCH_REPO_ZIP,
+    targetCommit: targetCommit || '',
+  }), 'utf8');
+
+  return { jobDir, workerScript, launcherScript, logFile };
 }
 
 async function startSelfUpdate() {
@@ -338,19 +358,39 @@ async function startSelfUpdate() {
   const appDir = path.dirname(process.execPath);
   let jobDir;
   try {
-    jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ko-selfupdate-'));
-    const installerExePath = path.join(jobDir, 'Antigravity-ko-Installer.exe');
-    await downloadInstallerExe(PATCH_INSTALLER_URL, installerExePath);
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const powershell = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const launcher = path.join(sysRoot, 'System32', 'wscript.exe');
+    fs.accessSync(powershell);
+    fs.accessSync(launcher);
 
-    const worker = spawn(installerExePath, [
-      '--app-dir', appDir,
-      '--wait-pid', String(process.pid),
-    ], { cwd: jobDir, detached: true, windowsHide: false, stdio: 'ignore' });
+    const prepared = prepareSelfUpdateJob({
+      appDir,
+      userDataDir: app.getPath('userData'),
+      ownerPid: process.pid,
+      targetCommit: latestCommit || '',
+    });
+    jobDir = prepared.jobDir;
 
+    // 외부 미서명 exe 다운로드 대신 검증된 로컬 워커(wscript + PowerShell)를 띄우고 ready 핸드셰이크 후에만 종료한다.
+    const worker = spawn(launcher, [
+      '//B', '//Nologo', prepared.launcherScript,
+      powershell, prepared.workerScript,
+    ], { cwd: jobDir, detached: true, windowsHide: true, stdio: 'ignore' });
+
+    let stopped = false;
     let spawnErr = null;
-    worker.once('error', err => { spawnErr = err; });
-    await delay(100);
+    worker.once('error', err => { spawnErr = err; stopped = true; });
+    worker.once('exit', () => { stopped = true; });
+
+    const ready = path.join(jobDir, 'ready');
+    for (let attempt = 0; attempt < 50 && !stopped && !fs.existsSync(ready); attempt++) {
+      await delay(100);
+    }
     if (spawnErr) throw spawnErr;
+    if (stopped || !fs.existsSync(ready)) {
+      throw new Error('패치 업데이트 워커가 응답하지 않았어요. 다시 시도하거나 install.cmd를 실행해 주세요.');
+    }
 
     worker.unref();
     setTimeout(() => app.quit(), 200);
@@ -383,8 +423,8 @@ ipcMain.handle('ag-ko-patch-update-install', async (event) => {
   return startSelfUpdate();
 });
 
-setTimeout(() => { checkForPatchUpdate().catch(() => {}); }, 3000);
-setInterval(() => { checkForPatchUpdate().catch(() => {}); }, CHECK_INTERVAL_MS);
+setTimeout(() => { checkForPatchUpdate().catch(() => {}); }, 3000).unref();
+setInterval(() => { checkForPatchUpdate().catch(() => {}); }, CHECK_INTERVAL_MS).unref();
 
 module.exports = {
   parseCommitTitle,
@@ -392,4 +432,5 @@ module.exports = {
   translateEnToKo,
   localizeCommitItems,
   formatCommitItems,
+  prepareSelfUpdateJob,
 };

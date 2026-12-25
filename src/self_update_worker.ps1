@@ -1,18 +1,52 @@
 ﻿$ErrorActionPreference = 'Stop'
 
+$jobDir = Split-Path -Parent $PSScriptRoot
+$job = Get-Content -LiteralPath (Join-Path $jobDir 'job.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$appExe = Join-Path $job.appDir 'Antigravity.exe'
+$message = $null
+
+function Write-UpdateLog([string]$Text) {
+    if ($job.logFile) {
+        try {
+            $logParent = Split-Path -Parent $job.logFile
+            if ($logParent -and -not (Test-Path -LiteralPath $logParent)) {
+                New-Item -ItemType Directory -Path $logParent -Force | Out-Null
+            }
+            Add-Content -LiteralPath $job.logFile -Value "[$(Get-Date -Format s)] $Text" -Encoding UTF8 -ErrorAction SilentlyContinue
+        } catch {}
+    }
+}
+
 function Quote-Argument([string]$Value) {
     return '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
 
-function Wait-ForAntigravity([string]$Executable) {
+function Get-RunningAntigravityProcesses() {
+    # Windows에서 종료 중인 프로세스의 .Path 접근이 AccessDenied/$null을 낼 수 있어 프로세스 이름으로 집계한다.
+    return @(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID })
+}
+
+function Wait-ForAntigravity([string]$Executable, [int]$OwnerPid = 0) {
+    if ($OwnerPid -gt 0) {
+        try {
+            $owner = Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
+            if ($owner -and -not $owner.HasExited) {
+                [void]$owner.WaitForExit(8000)
+            }
+        } catch {}
+    }
+
     $softDeadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
-        $running = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
-        if ($running.Count -eq 0) { return }
+        $running = Get-RunningAntigravityProcesses
+        if ($running.Count -eq 0) {
+            Start-Sleep -Milliseconds 500
+            return
+        }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $softDeadline)
 
-    $remaining = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
+    $remaining = Get-RunningAntigravityProcesses
     if ($remaining.Count -gt 0) {
         Write-UpdateLog "Force-closing $($remaining.Count) lingering Antigravity process(es)."
         foreach ($p in $remaining) {
@@ -22,8 +56,11 @@ function Wait-ForAntigravity([string]$Executable) {
 
     $hardDeadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
-        $running = @(Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $Executable)
-        if ($running.Count -eq 0) { return }
+        $running = Get-RunningAntigravityProcesses
+        if ($running.Count -eq 0) {
+            Start-Sleep -Milliseconds 500
+            return
+        }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $hardDeadline)
     throw 'Antigravity가 종료되지 않았어요.'
@@ -77,11 +114,19 @@ function Get-LatestPatchScript([string]$JobDir, $Job) {
         $root = Get-ChildItem -LiteralPath $zipDir -Directory | Select-Object -First 1
         if ($root -and (Test-PatchDirectory $root.FullName)) {
             try {
-                $apiUrl = "https://api.github.com/repos/chdnl0420-svg/antigravity-ko/commits/$repoBranch"
-                $resp = Invoke-RestMethod -Uri $apiUrl -Headers @{ 'User-Agent' = 'antigravity-ko-updater'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 6
-                if ($resp -and $resp.sha -and ($resp.sha -match '^[a-f0-9]{40}$')) {
-                    $env:AG_KO_COMMIT_SHA = $resp.sha.ToLowerInvariant()
-                    $metaJson = (@{ commit = $env:AG_KO_COMMIT_SHA; builtAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
+                $sha = ''
+                if ($Job.targetCommit -and ($Job.targetCommit -match '^[a-f0-9]{40}$')) {
+                    $sha = $Job.targetCommit.ToLowerInvariant()
+                } else {
+                    $apiUrl = "https://api.github.com/repos/chdnl0420-svg/antigravity-ko/commits/$repoBranch"
+                    $resp = Invoke-RestMethod -Uri $apiUrl -Headers @{ 'User-Agent' = 'antigravity-ko-updater'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 6
+                    if ($resp -and $resp.sha -and ($resp.sha -match '^[a-f0-9]{40}$')) {
+                        $sha = $resp.sha.ToLowerInvariant()
+                    }
+                }
+                if ($sha) {
+                    $env:AG_KO_COMMIT_SHA = $sha
+                    $metaJson = (@{ commit = $sha; builtAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
                     Set-Content -LiteralPath (Join-Path $root.FullName 'ko_patch_meta.json') -Value $metaJson -Encoding UTF8
                 }
             } catch {}
@@ -95,28 +140,66 @@ function Get-LatestPatchScript([string]$JobDir, $Job) {
     return $null
 }
 
+function Invoke-PatchRunner([string]$FilePath, [string]$PatchScript, [string]$Tag) {
+    $outFile = Join-Path $jobDir "patch-$Tag-stdout.log"
+    $errFile = Join-Path $jobDir "patch-$Tag-stderr.log"
+    try {
+        $proc = Start-Process -FilePath $FilePath -ArgumentList (Quote-Argument $PatchScript) -WorkingDirectory (Split-Path -Parent $PatchScript) -WindowStyle Hidden -RedirectStandardOutput $outFile -RedirectStandardError $errFile -Wait -PassThru
+        $code = $proc.ExitCode
+        if (Test-Path -LiteralPath $outFile) {
+            $outText = (Get-Content -LiteralPath $outFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
+            if ($outText -and $outText.Trim()) { Write-UpdateLog "patch.js[$Tag] stdout: $($outText.Trim())" }
+        }
+        if (Test-Path -LiteralPath $errFile) {
+            $errText = (Get-Content -LiteralPath $errFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
+            if ($errText -and $errText.Trim()) { Write-UpdateLog "patch.js[$Tag] stderr: $($errText.Trim())" }
+        }
+        return $code
+    } catch {
+        Write-UpdateLog "patch.js[$Tag] spawn error: $($_.Exception.Message)"
+        return -1
+    }
+}
+
 function Invoke-PatchScript([string]$PatchScript, [string]$AppExe) {
     $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($node) {
-        $proc = Start-Process -FilePath $node.Source -ArgumentList (Quote-Argument $PatchScript) -WorkingDirectory (Split-Path -Parent $PatchScript) -WindowStyle Hidden -Wait -PassThru
-        return $proc.ExitCode
+        $nodeCode = Invoke-PatchRunner $node.Source $PatchScript 'node'
+        if ($nodeCode -eq 0) { return 0 }
+        Write-UpdateLog "node.exe patch failed (code $nodeCode); falling back to ELECTRON_RUN_AS_NODE."
     }
     $env:ELECTRON_RUN_AS_NODE = '1'
     try {
-        $proc = Start-Process -FilePath $AppExe -ArgumentList (Quote-Argument $PatchScript) -WorkingDirectory (Split-Path -Parent $PatchScript) -WindowStyle Hidden -Wait -PassThru
-        return $proc.ExitCode
+        return (Invoke-PatchRunner $AppExe $PatchScript 'electron')
     } finally {
         if (Test-Path Env:ELECTRON_RUN_AS_NODE) { Remove-Item Env:ELECTRON_RUN_AS_NODE }
     }
 }
 
-$jobDir = Split-Path -Parent $PSScriptRoot
-$job = Get-Content -LiteralPath (Join-Path $jobDir 'job.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$appExe = Join-Path $job.appDir 'Antigravity.exe'
-$message = $null
-
-function Write-UpdateLog([string]$Text) {
-    if ($job.logFile) { Add-Content -LiteralPath $job.logFile -Value "[$(Get-Date -Format s)] $Text" -Encoding UTF8 -ErrorAction SilentlyContinue }
+function Start-AntigravityReliably([string]$AppExe, [string]$AppDir) {
+    if (Test-Path Env:ELECTRON_RUN_AS_NODE) { Remove-Item Env:ELECTRON_RUN_AS_NODE }
+    if (-not (Test-Path -LiteralPath $AppExe)) {
+        Write-UpdateLog "Relaunch skipped: executable not found at $AppExe"
+        return
+    }
+    if ((Get-RunningAntigravityProcesses).Count -gt 0) {
+        Write-UpdateLog 'Relaunch skipped: Antigravity is already running.'
+        return
+    }
+    try {
+        Start-Process -FilePath $AppExe -WorkingDirectory $AppDir | Out-Null
+        Write-UpdateLog 'Antigravity relaunched via Start-Process.'
+        return
+    } catch {
+        Write-UpdateLog "Start-Process relaunch failed: $($_.Exception.Message); trying cmd.exe fallback."
+    }
+    try {
+        Start-Process -FilePath 'cmd.exe' -ArgumentList "/c start `"`" $(Quote-Argument $AppExe)" -WorkingDirectory $AppDir -WindowStyle Hidden | Out-Null
+        Write-UpdateLog 'Antigravity relaunched via cmd.exe fallback.'
+    } catch {
+        Write-UpdateLog "cmd.exe relaunch fallback failed: $($_.Exception.Message)"
+        throw
+    }
 }
 
 $script:ProgressForm = $null
@@ -205,7 +288,8 @@ New-Item -ItemType File -Path (Join-Path $jobDir 'ready') | Out-Null
 
 try {
     Show-UpdateProgress 15 'Antigravity 종료 대기 중...'
-    Wait-ForAntigravity $appExe
+    $ownerPidVal = if ($job.ownerPid) { [int]$job.ownerPid } else { 0 }
+    Wait-ForAntigravity $appExe $ownerPidVal
 
     Show-UpdateProgress 45 'GitHub에서 최신 패치 다운로드 중...'
     $remotePatchScript = Get-LatestPatchScript $jobDir $job
@@ -219,15 +303,16 @@ try {
     Show-UpdateProgress 95 'Antigravity 다시 실행 중...'
 } catch {
     $message = $_.Exception.Message
+    Write-UpdateLog "Self-update failed: $message"
 } finally {
     if (Test-Path Env:ELECTRON_RUN_AS_NODE) { Remove-Item Env:ELECTRON_RUN_AS_NODE }
     if (Test-Path Env:GIT_TERMINAL_PROMPT) { Remove-Item Env:GIT_TERMINAL_PROMPT }
+    if (Test-Path Env:AG_KO_COMMIT_SHA) { Remove-Item Env:AG_KO_COMMIT_SHA }
     try {
-        if ((Test-Path -LiteralPath $appExe) -and -not (Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object Path -eq $appExe)) {
-            Start-Process -FilePath $appExe -WorkingDirectory $job.appDir
-            Write-UpdateLog 'Antigravity relaunched.'
-        }
-    } catch { $message = $_.Exception.Message }
+        Start-AntigravityReliably $appExe $job.appDir
+    } catch {
+        if (-not $message) { $message = $_.Exception.Message }
+    }
 
     if (-not $message) {
         Show-UpdateProgress 100 '업데이트 완료!'
@@ -236,7 +321,6 @@ try {
     Close-UpdateProgress
 
     if ($message) {
-        Write-UpdateLog $message
         Add-Type -AssemblyName System.Windows.Forms
         [void][System.Windows.Forms.MessageBox]::Show($message, '패치 업데이트', 'OK', 'Warning')
     }
@@ -246,4 +330,11 @@ try {
         Set-Location -LiteralPath $tempRoot
         Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # 이전 실패로 남은 오래된 ag-ko-selfupdate-* 임시 폴더 정리 (1시간 이상 경과)
+    try {
+        $cutoff = [DateTime]::Now.AddHours(-1)
+        Get-ChildItem -LiteralPath $tempRoot -Directory -Filter 'ag-ko-selfupdate-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -ne $resolved -and $_.LastWriteTime -lt $cutoff } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    } catch {}
 }

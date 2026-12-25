@@ -20,6 +20,15 @@ const ASAR = path.join(RES, 'app.asar');
 const BACKUP = path.join(RES, 'app.asar.ko-backup');
 const MARK = 'dist/ko_main.js';
 
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms));
+  } catch {
+    const end = Date.now() + Math.max(1, ms);
+    while (Date.now() < end) {}
+  }
+}
+
 function running() {
   try {
     const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /FO CSV /NH', { encoding: 'utf8' });
@@ -29,6 +38,31 @@ function running() {
       return m && Number(m[1]) !== process.pid;
     });
   } catch { return false; }
+}
+
+function waitUntilNotRunning(maxWaitMs = 2500) {
+  const deadline = Date.now() + maxWaitMs;
+  while (running()) {
+    if (Date.now() >= deadline) return false;
+    sleepSync(400);
+  }
+  return true;
+}
+
+function renameWithRetry(srcPath, destPath, maxAttempts = 10, waitMs = 300) {
+  let lastErr = null;
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      fs.renameSync(srcPath, destPath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = err && err.code;
+      if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') throw err;
+      if (i + 1 < maxAttempts) sleepSync(waitMs);
+    }
+  }
+  throw lastErr;
 }
 
 function readAsar(file) {
@@ -275,6 +309,8 @@ function apply() {
     addFile('stream-computer-use-SKILL.md', fs.readFileSync(streamSkillPath));
   }
   addFile('patch_self_update_main.js', fs.readFileSync(path.join(HERE, 'src', 'patch_self_update_main.js')));
+  addFile('self_update_worker.ps1', fs.readFileSync(path.join(HERE, 'src', 'self_update_worker.ps1')));
+  addFile('update_patch_launcher.vbs', fs.readFileSync(path.join(HERE, 'src', 'update_patch_launcher.vbs')));
   addFile('update_files.js', fs.readFileSync(path.join(HERE, 'src', 'update_files.js')));
   const rcPreload = 'window.__agKoRemotePreload = true;\n' + rtBase + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'remote_project_mode.js'), 'utf8');
@@ -315,7 +351,7 @@ function installBundledAssets() {
 
   try {
     savePatchCopy(metaJson);
-    fs.renameSync(tmp, ASAR);
+    renameWithRetry(tmp, ASAR);
     installBundledAssets();
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
@@ -323,7 +359,7 @@ function installBundledAssets() {
   console.log(`적용 완료: 문구 ${Object.keys(dict).length}개, 템플릿 ${tpls.length}개`);
 }
 
-if (running()) {
+if (!waitUntilNotRunning(2500)) {
   console.error('Antigravity 가 실행 중이에요. 완전히 종료한 뒤 다시 실행하세요.');
   process.exit(1);
 }

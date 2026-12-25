@@ -338,18 +338,22 @@ function prepareSelfUpdateJob({ appDir, userDataDir, ownerPid, targetCommit }) {
   const logsDir = path.join(userDataDir, 'logs');
   fs.mkdirSync(logsDir, { recursive: true });
   const logFile = path.join(logsDir, 'ko-self-update.log');
+  const readyFile = path.join(jobDir, 'ready');
+  const goFile = path.join(jobDir, 'go');
 
   fs.writeFileSync(path.join(jobDir, 'job.json'), JSON.stringify({
     appDir,
     ownerPid,
     logFile,
+    readyFile,
+    goFile,
     repoUrl: PATCH_REPO_URL,
     repoBranch: PATCH_REPO_BRANCH,
     repoZip: PATCH_REPO_ZIP,
     targetCommit: targetCommit || '',
   }), 'utf8');
 
-  return { jobDir, workerScript, launcherScript, logFile };
+  return { jobDir, workerScript, launcherScript, logFile, readyFile, goFile };
 }
 
 async function startSelfUpdate() {
@@ -357,6 +361,8 @@ async function startSelfUpdate() {
   updating = true;
   const appDir = path.dirname(process.execPath);
   let jobDir;
+  let worker = null;
+  let handshakeDone = false;
   try {
     const sysRoot = process.env.SystemRoot || 'C:\\Windows';
     const powershell = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -372,32 +378,38 @@ async function startSelfUpdate() {
     });
     jobDir = prepared.jobDir;
 
-    // 외부 미서명 exe 다운로드 대신 검증된 로컬 워커(wscript + PowerShell)를 띄우고 ready 핸드셰이크 후에만 종료한다.
-    const worker = spawn(launcher, [
+    // 2단계 핸드셰이크(ready -> go) + cwd: os.tmpdir()로 jobDir 잠금과 타임아웃 고아 워커를 모두 차단한다.
+    worker = spawn(launcher, [
       '//B', '//Nologo', prepared.launcherScript,
       powershell, prepared.workerScript,
-    ], { cwd: jobDir, detached: true, windowsHide: true, stdio: 'ignore' });
+    ], { cwd: os.tmpdir(), detached: true, windowsHide: true, stdio: 'ignore' });
 
     let stopped = false;
     let spawnErr = null;
     worker.once('error', err => { spawnErr = err; stopped = true; });
     worker.once('exit', () => { stopped = true; });
 
-    const ready = path.join(jobDir, 'ready');
-    for (let attempt = 0; attempt < 50 && !stopped && !fs.existsSync(ready); attempt++) {
+    for (let attempt = 0; attempt < 120 && !stopped && !fs.existsSync(prepared.readyFile); attempt++) {
       await delay(100);
     }
     if (spawnErr) throw spawnErr;
-    if (stopped || !fs.existsSync(ready)) {
+    if (stopped || !fs.existsSync(prepared.readyFile)) {
       throw new Error('패치 업데이트 워커가 응답하지 않았어요. 다시 시도하거나 install.cmd를 실행해 주세요.');
     }
+
+    // ready가 확인된 경우에만 go 신호를 기록해 워커가 업데이트를 시작하게 한다.
+    fs.writeFileSync(prepared.goFile, '1', 'utf8');
+    handshakeDone = true;
 
     worker.unref();
     setTimeout(() => app.quit(), 200);
     return { ok: true };
   } catch (error) {
     updating = false;
-    if (jobDir) {
+    if (worker && !handshakeDone) {
+      try { worker.kill(); } catch {}
+    }
+    if (jobDir && !handshakeDone) {
       try { fs.rmSync(jobDir, { recursive: true, force: true }); } catch {}
     }
     const msg = error?.message || '패치 업데이트를 시작하지 못했어요.';

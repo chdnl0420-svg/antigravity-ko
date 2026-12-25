@@ -354,7 +354,7 @@ function installBundledAssets() {
     renameWithRetry(tmp, ASAR);
     installBundledAssets();
   } finally {
-    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
   }
   console.log(`적용 완료: 문구 ${Object.keys(dict).length}개, 템플릿 ${tpls.length}개`);
 }

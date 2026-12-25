@@ -4,6 +4,8 @@
 
   const STYLE_ID = 'ag-ko-ask-nav-style';
   const BAR_TESTID = 'ag-ko-ask-nav-bar';
+  const FORBIDDEN_NAV_TESTID_RE = /^(?:interaction-continue-button|interaction-skip-button|ask-question-collapse-button|ask-question-dismiss-button|ag-ko-ask-nav-bar)$/i;
+  const SAFE_ICON_TEXT_RE = /^(?:arrow_back|arrow_forward|chevron_left|chevron_right|navigate_before|navigate_next|[‹›←→<>])?$/i;
   const cardStateMap = new WeakMap();
 
   function parseAskQuestionProgress(rawText) {
@@ -31,36 +33,30 @@
     return null;
   }
 
+  function isSafeNativeNavButton(el) {
+    if (!el || String(el.tagName || '').toUpperCase() !== 'BUTTON') return false;
+    const tid = String(el.getAttribute?.('data-testid') || '').trim();
+    if (tid && FORBIDDEN_NAV_TESTID_RE.test(tid)) return false;
+    if (el.getAttribute?.('data-ag-ask-action') || el.getAttribute?.('data-ag-ask-idx')) return false;
+    const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    return SAFE_ICON_TEXT_RE.test(txt);
+  }
+
   function findNativePrevNextButtons(progressEl) {
     if (!progressEl || !progressEl.parentElement) return { prevBtn: null, nextBtn: null };
     const parent = progressEl.parentElement;
     const kids = Array.from(parent.children || []);
     const pIdx = kids.indexOf(progressEl);
-    let prevBtn = null;
-    let nextBtn = null;
+    if (pIdx < 0) return { prevBtn: null, nextBtn: null };
 
-    if (pIdx > 0) {
-      for (let i = pIdx - 1; i >= 0; i--) {
-        if (kids[i] && String(kids[i].tagName || '').toUpperCase() === 'BUTTON') {
-          prevBtn = kids[i];
-          break;
-        }
-      }
-    }
-    if (pIdx >= 0 && pIdx < kids.length - 1) {
-      for (let i = pIdx + 1; i < kids.length; i++) {
-        if (kids[i] && String(kids[i].tagName || '').toUpperCase() === 'BUTTON') {
-          nextBtn = kids[i];
-          break;
-        }
-      }
-    }
-    if (!prevBtn || !nextBtn) {
-      const btns = parent.querySelectorAll ? Array.from(parent.querySelectorAll('button')) : [];
-      if (!prevBtn && btns.length >= 1) prevBtn = btns[0];
-      if (!nextBtn && btns.length >= 2) nextBtn = btns[btns.length - 1];
-    }
-    return { prevBtn, nextBtn };
+    // pyd 원본 구조: <div class="flex items-center gap-1 shrink-0"><button(arrow_back) /><span data-testid="ask-question-progress" /><button(arrow_forward) /></div>
+    // 광역 부모의 임의 첫/끝 버튼 fallback 금지 — 오직 인접 직계 형제 아이콘 버튼만 인정
+    const prevCand = pIdx > 0 ? kids[pIdx - 1] : null;
+    const nextCand = pIdx < kids.length - 1 ? kids[pIdx + 1] : null;
+    return {
+      prevBtn: isSafeNativeNavButton(prevCand) ? prevCand : null,
+      nextBtn: isSafeNativeNavButton(nextCand) ? nextCand : null,
+    };
   }
 
   function detectCurrentQuestionAnswered(cardEl) {
@@ -72,6 +68,18 @@
       if (writeIn && String(writeIn.value || '').trim().length > 0) return true;
     } catch {}
     return false;
+  }
+
+  function isAllInsideOwnNavBar(mutations) {
+    if (!Array.isArray(mutations) || mutations.length === 0) return false;
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      if (!m || !m.target) return false;
+      const el = m.target.nodeType === 3 ? m.target.parentElement : m.target;
+      if (!el || typeof el.closest !== 'function') return false;
+      if (!el.closest(`[data-testid="${BAR_TESTID}"]`)) return false;
+    }
+    return true;
   }
 
   function detectLang(overrideLang) {
@@ -191,36 +199,65 @@
   function getCardState(cardEl) {
     let st = cardStateMap.get(cardEl);
     if (!st) {
-      st = { answeredSet: new Set(), jumpToken: 0, bound: false };
+      st = { answeredSet: new Set(), jumpToken: 0, bound: false, lastRenderSig: '' };
       cardStateMap.set(cardEl, st);
     }
     return st;
   }
 
-  function jumpToQuestion(cardEl, targetIdx, stepDelayMs = 35) {
+  function isCardCollapsed(cardEl) {
+    if (!cardEl || !cardEl.querySelector) return false;
+    const collapseBtn = cardEl.querySelector('[data-testid="ask-question-collapse-button"]');
+    return Boolean(collapseBtn && collapseBtn.getAttribute('aria-expanded') === 'false');
+  }
+
+  function jumpToQuestion(cardEl, targetIdx, opts) {
+    const pollMs = (opts && Number.isFinite(opts.pollMs)) ? Number(opts.pollMs) : 20;
+    const stepTimeoutMs = (opts && Number.isFinite(opts.stepTimeoutMs)) ? Number(opts.stepTimeoutMs) : 300;
     const st = getCardState(cardEl);
     const myToken = ++st.jumpToken;
-    let guard = 0;
+    let stepsDone = 0;
 
-    function step() {
-      if (st.jumpToken !== myToken || !cardEl.isConnected) return;
+    function runStep() {
+      if (st.jumpToken !== myToken || !cardEl.isConnected || isCardCollapsed(cardEl)) return;
       const progEl = cardEl.querySelector('[data-testid="ask-question-progress"]');
       const parsed = parseAskQuestionProgress(progEl?.textContent || '');
       if (!parsed || parsed.current === targetIdx) return;
-      if (guard >= parsed.total + 2) return;
-      guard++;
+      if (stepsDone >= parsed.total + 1) return;
 
       const { prevBtn, nextBtn } = findNativePrevNextButtons(progEl);
-      const btn = targetIdx < parsed.current ? prevBtn : nextBtn;
+      const dir = targetIdx < parsed.current ? -1 : 1;
+      const btn = dir < 0 ? prevBtn : nextBtn;
       if (!btn || btn.disabled) return;
+
+      const beforeCurrent = parsed.current;
+      stepsDone++;
       try { btn.click(); } catch { return; }
 
-      if (Math.abs(targetIdx - parsed.current) > 1) {
-        setTimeout(step, stepDelayMs);
+      if (beforeCurrent + dir === targetIdx) return;
+
+      // 실제 progress.current가 예상 방향으로 변경됐음을 확인한 뒤에만 다음 칸 클릭 (미변경 시 타임아웃 안전 중단)
+      const waitStart = Date.now();
+      function waitForAdvance() {
+        if (st.jumpToken !== myToken || !cardEl.isConnected || isCardCollapsed(cardEl)) return;
+        const liveProg = parseAskQuestionProgress(cardEl.querySelector('[data-testid="ask-question-progress"]')?.textContent || '');
+        if (!liveProg) return;
+        if (liveProg.current === targetIdx) return;
+        const movedTowardTarget = dir < 0 ? (liveProg.current < beforeCurrent) : (liveProg.current > beforeCurrent);
+        if (movedTowardTarget) {
+          runStep();
+          return;
+        }
+        if ((Date.now() - waitStart) >= stepTimeoutMs) {
+          return;
+        }
+        setTimeout(waitForAdvance, pollMs);
       }
+
+      setTimeout(waitForAdvance, pollMs);
     }
 
-    step();
+    runStep();
   }
 
   function syncAskQuestionCard(cardEl, opts = {}) {
@@ -228,27 +265,33 @@
     const doc = opts.doc || (typeof document !== 'undefined' ? document : null);
     if (!doc) return false;
     const lang = detectLang(opts.lang);
-    const stepDelayMs = Number.isFinite(opts.stepDelayMs) ? Number(opts.stepDelayMs) : 35;
+    const jumpOpts = {
+      pollMs: Number.isFinite(opts.pollMs) ? Number(opts.pollMs) : 20,
+      stepTimeoutMs: Number.isFinite(opts.stepTimeoutMs) ? Number(opts.stepTimeoutMs) : 300,
+    };
 
+    const st = getCardState(cardEl);
     const progEl = cardEl.querySelector('[data-testid="ask-question-progress"]');
     const parsed = parseAskQuestionProgress(progEl?.textContent || '');
-    const collapseBtn = cardEl.querySelector('[data-testid="ask-question-collapse-button"]');
-    const isCollapsed = Boolean(collapseBtn && collapseBtn.getAttribute('aria-expanded') === 'false');
+    const collapsed = isCardCollapsed(cardEl);
 
     const existingBar = cardEl.querySelector(`[data-testid="${BAR_TESTID}"]`);
-    if (!parsed || parsed.total < 2 || isCollapsed) {
+    if (!parsed || parsed.total < 2 || collapsed) {
       if (existingBar) existingBar.remove();
+      st.jumpToken++;
+      st.lastRenderSig = '';
       return false;
     }
 
     const { prevBtn, nextBtn } = findNativePrevNextButtons(progEl);
     if (!prevBtn && !nextBtn) {
       if (existingBar) existingBar.remove();
+      st.jumpToken++;
+      st.lastRenderSig = '';
       return false;
     }
 
     ensureStyle(doc);
-    const st = getCardState(cardEl);
     if (detectCurrentQuestionAnswered(cardEl)) {
       st.answeredSet.add(parsed.current);
     } else {
@@ -264,6 +307,16 @@
       cardEl.addEventListener('input', onAnswerChange, true);
     }
 
+    const prevDisabled = parsed.current <= 1 || !prevBtn || Boolean(prevBtn.disabled);
+    const nextDisabled = parsed.current >= parsed.total || !nextBtn || Boolean(nextBtn.disabled);
+    const answeredMask = Array.from(st.answeredSet).sort((a, b) => a - b).join(',');
+    const renderSig = `${parsed.current}|${parsed.total}|${prevDisabled ? 1 : 0}|${nextDisabled ? 1 : 0}|${answeredMask}|${lang}`;
+
+    // 상태가 직전과 동일하면 기존 DOM을 파괴·재생성하지 않아 클릭·포커스를 유지하고 무한 MutationObserver 루프를 원천 차단
+    if (existingBar && st.lastRenderSig === renderSig) {
+      return true;
+    }
+
     const host = cardEl.children && cardEl.children.length === 1 ? cardEl.children[0] : cardEl;
     let bar = existingBar;
     if (!bar) {
@@ -273,7 +326,7 @@
       host.appendChild(bar);
     }
 
-    // 기존 자식 정리 후 순수 DOM API로 안전하게 재구성 (Trusted Types 준수, .innerHTML 미사용)
+    // 순수 DOM API로 안전하게 재구성 (Trusted Types 준수, .innerHTML 미사용)
     while (bar.children && bar.children.length > 0) {
       bar.children[0].remove();
     }
@@ -284,12 +337,12 @@
     customPrev.className = 'ag-ask-nav-btn';
     customPrev.setAttribute('data-ag-ask-action', 'prev');
     customPrev.textContent = isEn ? '← Prev' : '← 이전 질문';
-    customPrev.disabled = parsed.current <= 1 || Boolean(prevBtn && prevBtn.disabled);
+    customPrev.disabled = prevDisabled;
     customPrev.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       const liveProg = parseAskQuestionProgress(cardEl.querySelector('[data-testid="ask-question-progress"]')?.textContent || '');
-      if (liveProg && liveProg.current > 1) jumpToQuestion(cardEl, liveProg.current - 1, stepDelayMs);
+      if (liveProg && liveProg.current > 1) jumpToQuestion(cardEl, liveProg.current - 1, jumpOpts);
     });
 
     const pillsWrap = doc.createElement('div');
@@ -314,7 +367,7 @@
         ev.preventDefault();
         ev.stopPropagation();
         const liveProg = parseAskQuestionProgress(cardEl.querySelector('[data-testid="ask-question-progress"]')?.textContent || '');
-        if (!liveProg || idx !== liveProg.current) jumpToQuestion(cardEl, idx, stepDelayMs);
+        if (!liveProg || idx !== liveProg.current) jumpToQuestion(cardEl, idx, jumpOpts);
       });
       pillsWrap.appendChild(pill);
     }
@@ -324,12 +377,12 @@
     customNext.className = 'ag-ask-nav-btn';
     customNext.setAttribute('data-ag-ask-action', 'next');
     customNext.textContent = isEn ? 'Next →' : '다음 질문 →';
-    customNext.disabled = parsed.current >= parsed.total || Boolean(nextBtn && nextBtn.disabled);
+    customNext.disabled = nextDisabled;
     customNext.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       const liveProg = parseAskQuestionProgress(cardEl.querySelector('[data-testid="ask-question-progress"]')?.textContent || '');
-      if (liveProg && liveProg.current < liveProg.total) jumpToQuestion(cardEl, liveProg.current + 1, stepDelayMs);
+      if (liveProg && liveProg.current < liveProg.total) jumpToQuestion(cardEl, liveProg.current + 1, jumpOpts);
     });
 
     bar.append(customPrev, pillsWrap, customNext);
@@ -343,6 +396,7 @@
       bar.appendChild(hint);
     }
 
+    st.lastRenderSig = renderSig;
     return true;
   }
 
@@ -359,8 +413,10 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       parseAskQuestionProgress,
+      isSafeNativeNavButton,
       findNativePrevNextButtons,
       detectCurrentQuestionAnswered,
+      isAllInsideOwnNavBar,
       syncAskQuestionCard,
       jumpToQuestion,
     };
@@ -379,7 +435,10 @@
     const start = () => {
       scanAllAskQuestionCards();
       try {
-        new MutationObserver(scheduleScan).observe(document.documentElement || document.body, {
+        new MutationObserver((mutations) => {
+          if (isAllInsideOwnNavBar(mutations)) return;
+          scheduleScan();
+        }).observe(document.documentElement || document.body, {
           childList: true,
           subtree: true,
           characterData: true,

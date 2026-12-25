@@ -212,6 +212,7 @@ function apply() {
     fs.readFileSync(path.join(HERE, 'src', 'usage_gauge.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'ask_question_nav.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'hide_system_messages.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(HERE, 'src', 'thought_leak_fold.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'turbo_approve.js'), 'utf8');
   const rt = rtBase + '\n' +
     fs.readFileSync(path.join(HERE, 'src', 'remote_media.js'), 'utf8') + '\n' +
@@ -264,6 +265,10 @@ function apply() {
   const ctGuardRulePath = path.join(HERE, 'rules', 'ct-persistent-guard.md');
   if (fs.existsSync(ctGuardRulePath)) {
     addFile('ct-persistent-guard.md', fs.readFileSync(ctGuardRulePath));
+  }
+  const koRespRulePath = path.join(HERE, 'rules', 'korean-response.md');
+  if (fs.existsSync(koRespRulePath)) {
+    addFile('korean-response.md', fs.readFileSync(koRespRulePath));
   }
   const streamSkillPath = path.join(HERE, 'skills', 'stream-computer-use', 'SKILL.md');
   if (fs.existsSync(streamSkillPath)) {

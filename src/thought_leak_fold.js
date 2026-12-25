@@ -1,0 +1,272 @@
+;/* ==== Antigravity KO: Fold Leaked English Thought Monologues (Zero Data Loss) ==== */
+(function () {
+  'use strict';
+
+  const STYLE_ID = 'ag-ko-thought-leak-style';
+  const FOLD_ATTR = 'data-ag-ko-thought-leak-folded';
+  const UI_ATTR = 'data-ag-ko-thought-leak-ui';
+
+  // 명백한 Thought-Leak 메타 전환구 (영문 내부 추론 직후 한국어 사용자 답변이 붙는 경계)
+  const LEAK_BOUNDARY_RE = /(?:First\s+inform\s+the\s+user(?:\s+briefly)?\s+in\s+Korean|Let's\s+(?:inform|update|tell|report\s+to)\s+the\s+user(?:\s+briefly)?\s+in\s+Korean|Now\s+(?:respond|reply|report|inform\s+the\s+user)(?:\s+briefly)?\s+in\s+Korean|Respond\s+(?:to\s+the\s+user\s+)?in\s+Korean)[\s.:!\-–—]*/i;
+
+  // 순수 영문 내부 추론 독백 시그니처 (정상 영어 답변·번역 결과 오탐 방지)
+  const STRONG_MONOLOGUE_RE = /\b(?:First inform the user|Let's inform the user|Let's re-arm|OR even simpler:\s*let's|Let's check manage_subagents|Let's call invoke_subagent|Let's call send_message|Let's inspect the exact)\b/i;
+  const THINKING_CUE_RE = /\b(?:LOOK AT|Why did .{2,60} not\b|Let's inspect|Let's verify|Let's check|Let's try|Wait\s*[—:-]|WAIT A SECOND|remember .{2,60} earlier\?!)/;
+  const AGENT_TECH_CUE_RE = /\b(?:tabId|schedule\(|invoke_subagent|send_message|manage_subagents|input\[type=|network endpoint|DOM|selector|credentials:\s*'include'|window\.__[a-zA-Z0-9_]+)\b/i;
+
+  function countKoreanChars(str) {
+    const m = String(str || '').match(/[가-힣]/g);
+    return m ? m.length : 0;
+  }
+
+  function countLatinChars(str) {
+    const m = String(str || '').match(/[A-Za-z]/g);
+    return m ? m.length : 0;
+  }
+
+  function splitThoughtLeakMixedText(rawText) {
+    const txt = String(rawText || '');
+    if (!txt) return null;
+    const m = LEAK_BOUNDARY_RE.exec(txt);
+    if (!m) return null;
+    const prefix = txt.slice(0, m.index + m[0].length).trim();
+    const suffix = txt.slice(m.index + m[0].length).trim();
+    if (!prefix || !suffix) return null;
+    // 앞부분은 영어 중심(최소 20자 영문), 뒷부분은 실제 한국어 답변(한글 5자 이상)일 때만 분리
+    if (countLatinChars(prefix) < 20) return null;
+    if (countKoreanChars(suffix) < 5) return null;
+    return { leakedPrefix: prefix, koreanBody: suffix };
+  }
+
+  function isPureEnglishThoughtLeak(rawText) {
+    const txt = String(rawText || '').trim();
+    if (txt.length < 40) return false;
+    const latin = countLatinChars(txt);
+    const korean = countKoreanChars(txt);
+    if (latin < 30) return false;
+    // 한국어 비율이 25% 이상이면 정상 한국어 기술 설명으로 간주 (오탐 방지)
+    if (korean > 0 && korean / (korean + latin) >= 0.25) return false;
+
+    if (STRONG_MONOLOGUE_RE.test(txt)) return true;
+    if (THINKING_CUE_RE.test(txt) && AGENT_TECH_CUE_RE.test(txt)) return true;
+    return false;
+  }
+
+  function ensureStyle(doc) {
+    if (!doc || !doc.head || (doc.getElementById && doc.getElementById(STYLE_ID))) return;
+    try {
+      const st = doc.createElement('style');
+      st.id = STYLE_ID;
+      st.textContent = `
+        [${FOLD_ATTR}="1"] {
+          display: none !important;
+        }
+        [${UI_ATTR}="1"] {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          margin: 4px 0;
+        }
+        [${UI_ATTR}="1"] .ag-tl-toggle {
+          align-self: flex-start;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 3px 9px;
+          border-radius: 999px;
+          border: 1px solid rgba(148, 163, 184, 0.28);
+          background: rgba(148, 163, 184, 0.08);
+          color: inherit;
+          opacity: 0.72;
+          font-size: 11.5px;
+          cursor: pointer;
+          transition: opacity 120ms ease, background 120ms ease;
+        }
+        [${UI_ATTR}="1"] .ag-tl-toggle:hover {
+          opacity: 1;
+          background: rgba(148, 163, 184, 0.16);
+        }
+        [${UI_ATTR}="1"] .ag-tl-clean-body {
+          margin: 0;
+          white-space: pre-wrap;
+          line-height: inherit;
+        }
+      `;
+      doc.head.appendChild(st);
+    } catch {}
+  }
+
+  function findOwnSiblingUi(el) {
+    const next = el && el.nextElementSibling;
+    if (next && next.getAttribute && next.getAttribute(UI_ATTR) === '1') return next;
+    return null;
+  }
+
+  function cleanupOwnSiblingUi(el) {
+    const ui = findOwnSiblingUi(el);
+    if (ui && typeof ui.remove === 'function') ui.remove();
+    if (el && el.hasAttribute && el.hasAttribute(FOLD_ATTR)) {
+      el.removeAttribute(FOLD_ATTR);
+    }
+    if (el && el.dataset) {
+      delete el.dataset.agTlSig;
+      delete el.dataset.agTlExpanded;
+    }
+  }
+
+  function mountFoldUi(doc, targetEl, koreanBody) {
+    let ui = findOwnSiblingUi(targetEl);
+    if (!ui) {
+      ui = doc.createElement('div');
+      ui.setAttribute(UI_ATTR, '1');
+      ui.setAttribute('data-ag-ko-skip', '1');
+      ui.setAttribute('data-testid', koreanBody ? 'ag-ko-thought-leak-clean' : 'ag-ko-thought-leak-toggle');
+      if (targetEl.parentElement && typeof targetEl.parentElement.insertBefore === 'function') {
+        targetEl.parentElement.insertBefore(ui, targetEl.nextElementSibling || null);
+      } else {
+        return;
+      }
+    }
+
+    while (ui.children && ui.children.length > 0) {
+      ui.children[0].remove();
+    }
+
+    const isExpanded = Boolean(targetEl.dataset && targetEl.dataset.agTlExpanded === '1');
+    const toggleBtn = doc.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'ag-tl-toggle';
+    toggleBtn.textContent = isExpanded
+      ? '💭 내부 추론 접기'
+      : (koreanBody ? '💭 내부 추론 보기' : '💭 내부 추론 과정 (눌러서 보기)');
+
+    let cleanP = null;
+    if (koreanBody) {
+      cleanP = doc.createElement('p');
+      cleanP.className = 'ag-tl-clean-body';
+      cleanP.textContent = koreanBody;
+      cleanP.style.display = isExpanded ? 'none' : '';
+    }
+
+    toggleBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const nowExp = !(targetEl.dataset && targetEl.dataset.agTlExpanded === '1');
+      if (targetEl.dataset) targetEl.dataset.agTlExpanded = nowExp ? '1' : '0';
+      if (nowExp) {
+        targetEl.removeAttribute(FOLD_ATTR);
+        toggleBtn.textContent = '💭 내부 추론 접기';
+        if (cleanP) cleanP.style.display = 'none';
+      } else {
+        targetEl.setAttribute(FOLD_ATTR, '1');
+        toggleBtn.textContent = koreanBody ? '💭 내부 추론 보기' : '💭 내부 추론 과정 (눌러서 보기)';
+        if (cleanP) cleanP.style.display = '';
+      }
+    });
+
+    ui.appendChild(toggleBtn);
+    if (cleanP) ui.appendChild(cleanP);
+
+    if (isExpanded) {
+      targetEl.removeAttribute(FOLD_ATTR);
+    } else {
+      targetEl.setAttribute(FOLD_ATTR, '1');
+    }
+  }
+
+  function scanAndFoldThoughtLeaks(doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    if (!d || typeof d.querySelectorAll !== 'function') return 0;
+    ensureStyle(d);
+
+    const roots = d.querySelectorAll('[data-testid="agent-response"] [data-markdown-root], [data-markdown-root]');
+    const seen = new Set();
+    let foldedCount = 0;
+
+    for (let i = 0; i < roots.length; i++) {
+      const root = roots[i];
+      if (!root || seen.has(root)) continue;
+      if (root.closest && root.closest('[data-testid="user-message"], [data-testid="user-message-bubble"]')) continue;
+      seen.add(root);
+
+      const rawText = String(root.textContent || '');
+      const sig = `${rawText.length}:${rawText.slice(0, 64)}:${rawText.slice(-32)}`;
+      if (root.dataset && root.dataset.agTlSig === sig) {
+        if (root.getAttribute(FOLD_ATTR) === '1' || findOwnSiblingUi(root)) foldedCount++;
+        continue;
+      }
+
+      const mixed = splitThoughtLeakMixedText(rawText);
+      if (mixed) {
+        if (root.dataset) root.dataset.agTlSig = sig;
+        mountFoldUi(d, root, mixed.koreanBody);
+        foldedCount++;
+        continue;
+      }
+
+      if (isPureEnglishThoughtLeak(rawText)) {
+        if (root.dataset) root.dataset.agTlSig = sig;
+        mountFoldUi(d, root, '');
+        foldedCount++;
+        continue;
+      }
+
+      // 가상 스크롤/스트리밍으로 정상 한국어 답변으로 바뀌었으면 즉시 복원
+      cleanupOwnSiblingUi(root);
+      if (root.dataset) root.dataset.agTlSig = sig;
+    }
+
+    return foldedCount;
+  }
+
+  function isAllInsideOwnThoughtLeakUi(mutations) {
+    if (!Array.isArray(mutations) || mutations.length === 0) return false;
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      if (!m || !m.target) return false;
+      if (m.type === 'attributes' && m.attributeName === FOLD_ATTR) continue;
+      const el = m.target.nodeType === 3 ? m.target.parentElement : m.target;
+      if (!el || typeof el.closest !== 'function' || !el.closest(`[${UI_ATTR}="1"]`)) return false;
+    }
+    return true;
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      splitThoughtLeakMixedText,
+      isPureEnglishThoughtLeak,
+      scanAndFoldThoughtLeaks,
+      isAllInsideOwnThoughtLeakUi,
+    };
+  }
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__agKoThoughtLeakFoldInstalled) {
+    window.__agKoThoughtLeakFoldInstalled = true;
+    let timer = null;
+    const scheduleScan = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        try { scanAndFoldThoughtLeaks(document); } catch {}
+      }, 80);
+    };
+    const start = () => {
+      try { scanAndFoldThoughtLeaks(document); } catch {}
+      try {
+        new MutationObserver((mutations) => {
+          if (isAllInsideOwnThoughtLeakUi(mutations)) return;
+          scheduleScan();
+        }).observe(document.documentElement || document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      } catch {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start, { once: true });
+    } else {
+      start();
+    }
+  }
+})();

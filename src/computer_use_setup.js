@@ -165,8 +165,9 @@ function syncRuntimeFiles({ runtimeDir, srcDir, assetsDir } = {}) {
   }
 }
 
-function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
+function syncRulesFile({ homeDir, rulesDir, fallbackFile, lang } = {}) {
   const dstDir = path.join(homeDir, '.gemini', 'config', 'rules');
+  const isEnOnly = String(lang || '').trim().toLowerCase().startsWith('en');
   let changed = false;
   const cuCandidates = [];
   if (rulesDir) cuCandidates.push(path.join(rulesDir, 'computer-use.md'));
@@ -181,6 +182,15 @@ function syncRulesFile({ homeDir, rulesDir, fallbackFile } = {}) {
   const srcCtRule = ctCandidates.find(p => p && fs.existsSync(p));
   if (srcCtRule && copyFileIfChanged(srcCtRule, path.join(dstDir, 'ct-persistent-guard.md'))) {
     changed = true;
+  }
+  if (!isEnOnly) {
+    const koCandidates = [];
+    if (rulesDir) koCandidates.push(path.join(rulesDir, 'korean-response.md'));
+    if (fallbackFile) koCandidates.push(path.join(path.dirname(fallbackFile), 'korean-response.md'));
+    const srcKoRule = koCandidates.find(p => p && fs.existsSync(p));
+    if (srcKoRule && copyFileIfChanged(srcKoRule, path.join(dstDir, 'korean-response.md'))) {
+      changed = true;
+    }
   }
   return changed;
 }

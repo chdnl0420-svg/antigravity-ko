@@ -215,11 +215,19 @@
     const pollMs = (opts && Number.isFinite(opts.pollMs)) ? Number(opts.pollMs) : 20;
     const stepTimeoutMs = (opts && Number.isFinite(opts.stepTimeoutMs)) ? Number(opts.stepTimeoutMs) : 300;
     const st = getCardState(cardEl);
+    const startBar = cardEl.querySelector ? cardEl.querySelector(`[data-testid="${BAR_TESTID}"]`) : null;
     const myToken = ++st.jumpToken;
     let stepsDone = 0;
 
+    const isJumpAlive = () => (
+      st.jumpToken === myToken
+      && cardEl.isConnected
+      && !isCardCollapsed(cardEl)
+      && (!startBar || startBar.isConnected)
+    );
+
     function runStep() {
-      if (st.jumpToken !== myToken || !cardEl.isConnected || isCardCollapsed(cardEl)) return;
+      if (!isJumpAlive()) return;
       const progEl = cardEl.querySelector('[data-testid="ask-question-progress"]');
       const parsed = parseAskQuestionProgress(progEl?.textContent || '');
       if (!parsed || parsed.current === targetIdx) return;
@@ -239,7 +247,7 @@
       // 실제 progress.current가 예상 방향으로 변경됐음을 확인한 뒤에만 다음 칸 클릭 (미변경 시 타임아웃 안전 중단)
       const waitStart = Date.now();
       function waitForAdvance() {
-        if (st.jumpToken !== myToken || !cardEl.isConnected || isCardCollapsed(cardEl)) return;
+        if (!isJumpAlive()) return;
         const liveProg = parseAskQuestionProgress(cardEl.querySelector('[data-testid="ask-question-progress"]')?.textContent || '');
         if (!liveProg) return;
         if (liveProg.current === targetIdx) return;

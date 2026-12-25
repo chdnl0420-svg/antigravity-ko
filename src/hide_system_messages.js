@@ -144,6 +144,30 @@
         target.removeAttribute(HIDE_ATTR);
       }
     }
+
+    // Antigravity v2.43+에서는 타이머/서브에이전트 <USER_REQUEST><SYSTEM_MESSAGE>가 일반 <p> / [data-markdown-root]로도 렌더링됨
+    const bareParagraphs = d.querySelectorAll('[data-markdown-root] > p, [data-testid="conversation-view"] p, p');
+    for (let i = 0; i < bareParagraphs.length; i++) {
+      const p = bareParagraphs[i];
+      if (!p || seen.has(p)) continue;
+      seen.add(p);
+      // 코드 블록(<pre>/<code>)이나 이미 user-message 단위로 처리된 내부 문단은 건드리지 않음
+      if (typeof p.closest === 'function' && p.closest('pre, code, [data-testid="user-message"], [data-testid="user-message-bubble"]')) {
+        continue;
+      }
+      const txt = String(p.textContent || '');
+      // 빠른 사전 필터: <SYSTEM_MESSAGE> 또는 [CT-REINJECT-MARKER:가 없는 일반 문단은 즉시 복원/스킵
+      const maybeSys = txt.includes('<SYSTEM_MESSAGE>') || txt.includes('[CT-REINJECT-MARKER:');
+      const shouldHide = maybeSys && isPureInternalSystemMessage(txt);
+      if (shouldHide) {
+        if (p.getAttribute(HIDE_ATTR) !== '1') {
+          p.setAttribute(HIDE_ATTR, '1');
+        }
+        hiddenCount++;
+      } else if (p.hasAttribute(HIDE_ATTR)) {
+        p.removeAttribute(HIDE_ATTR);
+      }
+    }
     return hiddenCount;
   }
 
@@ -172,7 +196,7 @@
       timer = setTimeout(() => {
         timer = null;
         try { scanAndHideSystemMessages(document); } catch {}
-      }, 60);
+      }, 150);
     };
     const start = () => {
       try { scanAndHideSystemMessages(document); } catch {}
@@ -183,7 +207,6 @@
         }).observe(document.documentElement || document.body, {
           childList: true,
           subtree: true,
-          characterData: true,
         });
       } catch {}
     };

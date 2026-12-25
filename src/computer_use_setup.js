@@ -183,14 +183,23 @@ function syncRulesFile({ homeDir, rulesDir, fallbackFile, lang } = {}) {
   if (srcCtRule && copyFileIfChanged(srcCtRule, path.join(dstDir, 'ct-persistent-guard.md'))) {
     changed = true;
   }
+  const dstKoRule = path.join(dstDir, 'korean-response.md');
   if (!isEnOnly) {
     const koCandidates = [];
     if (rulesDir) koCandidates.push(path.join(rulesDir, 'korean-response.md'));
     if (fallbackFile) koCandidates.push(path.join(path.dirname(fallbackFile), 'korean-response.md'));
     const srcKoRule = koCandidates.find(p => p && fs.existsSync(p));
-    if (srcKoRule && copyFileIfChanged(srcKoRule, path.join(dstDir, 'korean-response.md'))) {
+    if (srcKoRule && copyFileIfChanged(srcKoRule, dstKoRule)) {
       changed = true;
     }
+  } else {
+    try {
+      const st = fs.lstatSync(dstKoRule);
+      if (st.isFile() && !st.isSymbolicLink()) {
+        fs.unlinkSync(dstKoRule);
+        changed = true;
+      }
+    } catch {}
   }
   return changed;
 }
